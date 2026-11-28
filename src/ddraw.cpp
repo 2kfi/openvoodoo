@@ -1528,7 +1528,7 @@ HRESULT OV_STDCALL drawEnumDisplayModes1(void *object, u32 flags, abi::SurfaceDe
                                          HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc *, void *)) {
   if (!callback)
     return E_INVALIDARG;
-  if (filter && filter->size != sizeof(*filter))
+  if (filter && filter->size < 16)
     return E_INVALIDARG;
   DrawObject *draw = drawFace(object)->object;
   const PixelFormat format = displayFormat(draw->state->bpp);
@@ -1538,7 +1538,7 @@ HRESULT OV_STDCALL drawEnumDisplayModes1(void *object, u32 flags, abi::SurfaceDe
         continue;
       if ((filter->flags & abi::DDSD_HEIGHT) && filter->height != mode.height)
         continue;
-      if ((filter->flags & abi::DDSD_PIXELFORMAT) &&
+      if (filter->size >= sizeof(*filter) && (filter->flags & abi::DDSD_PIXELFORMAT) &&
           !modeFormatMatches(filter->pixelFormat.bitCount, format))
         continue;
     }
@@ -1589,11 +1589,13 @@ HRESULT OV_STDCALL drawGetCaps1(void *object, abi::Caps3 *driver, abi::Caps3 *he
 }
 
 HRESULT OV_STDCALL drawGetDisplayMode1(void *object, abi::SurfaceDesc *desc) {
-  if (!desc || desc->size != sizeof(*desc))
+  if (!desc || desc->size < sizeof(*desc))
     return E_INVALIDARG;
+  const u32 size = desc->size;
   DrawObject *draw = drawFace(object)->object;
   Surface dummy(draw->state->width, draw->state->height, displayFormat(draw->state->bpp));
   fillSurfaceDesc1(*desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+  desc->size = size;
   return S_OK;
 }
 

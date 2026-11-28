@@ -873,11 +873,17 @@ void testDisplayModeEnumerationShim() {
   void *draw1 = nullptr;
   CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw1, &draw1) == ov::S_OK);
   CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, nullptr, nullptr, nullptr) == ov::E_INVALIDARG);
-  ov::abi::SurfaceDesc legacyBad{};
-  legacyBad.size = 16;
+  ov::abi::SurfaceDesc legacyMinimal{};
+  legacyMinimal.size = 16;
+  ModeEnum1Context legacyMinimalModes;
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, &legacyMinimal, &legacyMinimalModes,
+                                     collectModes1) == ov::S_OK);
+  CHECK(legacyMinimalModes.modes.size() == 3);
+  ov::abi::SurfaceDesc legacyTooSmall{};
+  legacyTooSmall.size = 15;
   ModeEnum1Context legacyRejected;
-  CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, &legacyBad, &legacyRejected, collectModes1) ==
-        ov::E_INVALIDARG);
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, &legacyTooSmall, &legacyRejected,
+                                     collectModes1) == ov::E_INVALIDARG);
   CHECK(legacyRejected.modes.empty());
   ModeEnum1Context legacyAll;
   CHECK(method<EnumModes1>(draw1, 8)(draw1, ov::abi::DDEDM_REFRESHRATES, nullptr, &legacyAll,
@@ -904,6 +910,43 @@ void testDisplayModeEnumerationShim() {
   legacyStopped.stopAfter = 1;
   CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, nullptr, &legacyStopped, collectModes1) == ov::S_OK);
   CHECK(legacyStopped.modes.size() == 1);
+
+  CHECK(method<Release>(draw1, 2)(draw1) == 1);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testV1LargerDescriptorCompatibility() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  CHECK(method<SetDisplayMode5>(draw, 21)(draw, 800, 600, 32, 75, 0) == ov::S_OK);
+  void *draw1 = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw1, &draw1) == ov::S_OK);
+
+  ov::abi::SurfaceDesc2 largeMode{};
+  largeMode.size = sizeof(largeMode);
+  auto *legacyMode = reinterpret_cast<ov::abi::SurfaceDesc *>(&largeMode);
+  CHECK(method<GetMode1>(draw1, 12)(draw1, legacyMode) == ov::S_OK);
+  CHECK(largeMode.size == sizeof(largeMode));
+  CHECK(legacyMode->width == 800 && legacyMode->height == 600 && legacyMode->pitch == 800 * 4);
+  CHECK(legacyMode->pixelFormat.bitCount == 32);
+  CHECK((legacyMode->caps & ov::abi::DDSCAPS_PRIMARYSURFACE) != 0);
+
+  ov::abi::SurfaceDesc2 largeFilter{};
+  largeFilter.size = sizeof(largeFilter);
+  largeFilter.flags = ov::abi::DDSD_WIDTH | ov::abi::DDSD_HEIGHT | ov::abi::DDSD_PIXELFORMAT;
+  largeFilter.width = 800;
+  largeFilter.height = 600;
+  largeFilter.pixelFormat.bitCount = 32;
+  auto *legacyFilter = reinterpret_cast<ov::abi::SurfaceDesc *>(&largeFilter);
+  ModeEnum1Context matched;
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, ov::abi::DDEDM_REFRESHRATES, legacyFilter, &matched,
+                                     collectModes1) == ov::S_OK);
+  CHECK(matched.modes.size() == 1);
+  CHECK(matched.modes[0].size == sizeof(ov::abi::SurfaceDesc));
+  CHECK(matched.modes[0].width == 800 && matched.modes[0].height == 600);
+  CHECK((matched.modes[0].flags & ov::abi::DDSD_REFRESHRATE) != 0);
+  CHECK(matched.modes[0].refreshRate == 75);
 
   CHECK(method<Release>(draw1, 2)(draw1) == 1);
   CHECK(method<Release>(draw, 2)(draw) == 0);
@@ -991,6 +1034,7 @@ int main() {
   testSurfaceBehavior();
   testDisplayModeStateAndCooperativeLevel();
   testDisplayModeEnumerationShim();
+  testV1LargerDescriptorCompatibility();
   testDuplicateGdiAndCompact();
   if (ddrawtest::failures != 0) {
     std::fprintf(stderr, "%d DirectDraw check(s) failed\n", ddrawtest::failures);
