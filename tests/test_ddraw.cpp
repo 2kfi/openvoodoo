@@ -1,0 +1,652 @@
+#include "ov/backend.h"
+#include "ov/compat/com_stubs.h"
+#include "ov/compat/win32_abi.h"
+#include "ov/surface.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace ddrawtest {
+
+int failures = 0;
+
+void check(bool condition, const char *expression, int line) {
+  if (!condition) {
+    std::fprintf(stderr, "FAIL line %d: %s\n", line, expression);
+    ++failures;
+  }
+}
+
+enum class FactoryMode { Hardware, Software, RealFallback };
+
+FactoryMode mode = FactoryMode::Hardware;
+
+struct Stats {
+  int injectedCalls = 0;
+  int initialize = 0;
+  int createTexture = 0;
+  int updateTexture = 0;
+  int createBuffer = 0;
+  int updateBuffer = 0;
+  int destroyResource = 0;
+  int saveState = 0;
+  int restoreState = 0;
+  int clear = 0;
+  int draw = 0;
+  int present = 0;
+};
+
+Stats stats;
+
+void reset() {
+  mode = FactoryMode::Hardware;
+  stats = Stats{};
+}
+
+struct Texture {
+  ov::Surface surface;
+  ov::PixelFormat format = ov::PixelFormat::ARGB8888;
+};
+
+class TrackingBackend final : public ov::Backend {
+public:
+  TrackingBackend(ov::BackendKind kind, bool fail = false) : kind_(kind), fail_(fail) {}
+
+  ov::BackendKind kind() const override { return kind_; }
+
+  ov::Status initialize(const ov::BackendDesc &desc) override {
+    ++stats.initialize;
+    if (fail_)
+      return ov::Status::Unsupported;
+    if (desc.width <= 0 || desc.height <= 0)
+      return ov::Status::InvalidArgument;
+    front_.create(desc.width, desc.height, desc.format);
+    initialized_ = true;
+    return ov::Status::Ok;
+  }
+
+  bool available() const override { return initialized_ && !fail_; }
+
+  const char *unavailableReason() const override { return "mock backend unavailable"; }
+
+  ov::Status createTexture(int width, int height, ov::PixelFormat format, const void *data,
+                           ov::u64 *handle) override {
+    ++stats.createTexture;
+    if (!initialized_ || !handle || width <= 0 || height <= 0)
+      return ov::Status::InvalidArgument;
+    Texture texture;
+    texture.format = format;
+    texture.surface.create(width, height, format);
+    if (data)
+      std::memcpy(texture.surface.pixels(), data,
+                  static_cast<size_t>(width) * static_cast<size_t>(height) *
+                      ov::bytesPerPixel(format));
+    const ov::u64 id = next_++;
+    textures_[id] = std::move(texture);
+    *handle = id;
+    return ov::Status::Ok;
+  }
+
+  ov::Status updateTexture(ov::u64 handle, int width, int height, const void *data) override {
+    ++stats.updateTexture;
+    auto it = textures_.find(handle);
+    if (it == textures_.end() || !data)
+      return ov::Status::InvalidArgument;
+    const size_t bytes = static_cast<size_t>(width) * static_cast<size_t>(height) *
+                         ov::bytesPerPixel(it->second.format);
+    std::memcpy(it->second.surface.pixels(), data, bytes);
+    return ov::Status::Ok;
+  }
+
+  ov::Status createBuffer(const void *data, size_t bytes, ov::u64 *handle) override {
+    ++stats.createBuffer;
+    if (!handle)
+      return ov::Status::InvalidArgument;
+    const ov::u64 id = next_++;
+    buffers_[id].assign(static_cast<const unsigned char *>(data),
+                        static_cast<const unsigned char *>(data) + bytes);
+    *handle = id;
+    return ov::Status::Ok;
+  }
+
+  ov::Status updateBuffer(ov::u64 handle, const void *data, size_t bytes) override {
+    ++stats.updateBuffer;
+    auto it = buffers_.find(handle);
+    if (it == buffers_.end())
+      return ov::Status::InvalidArgument;
+    it->second.assign(static_cast<const unsigned char *>(data),
+                      static_cast<const unsigned char *>(data) + bytes);
+    return ov::Status::Ok;
+  }
+
+  ov::Status destroyResource(ov::u64 handle) override {
+    ++stats.destroyResource;
+    textures_.erase(handle);
+    buffers_.erase(handle);
+    return ov::Status::Ok;
+  }
+
+  ov::Status saveState(ov::BackendState *state) const override {
+    ++stats.saveState;
+    if (!state)
+      return ov::Status::InvalidArgument;
+    *state = ov::BackendState{};
+    return ov::Status::Ok;
+  }
+
+  ov::Status restoreState(const ov::BackendState &) override {
+    ++stats.restoreState;
+    return ov::Status::Ok;
+  }
+
+  ov::Status clear(const ov::Color &color, float depth) override {
+    ++stats.clear;
+    front_.clear(color);
+    (void)depth;
+    return ov::Status::Ok;
+  }
+
+  ov::Status draw(ov::BackendPrimitive, const ov::BackendVertex *vertices, size_t count,
+                  ov::u64, const ov::u32 *, size_t) override {
+    ++stats.draw;
+    if (count == 0 || (!vertices && count != 4))
+      return ov::Status::InvalidArgument;
+    return ov::Status::Ok;
+  }
+
+  ov::Status present() override {
+    ++stats.present;
+    return ov::Status::Ok;
+  }
+
+  ov::Surface *frontSurface() override { return initialized_ ? &front_ : nullptr; }
+
+private:
+  ov::BackendKind kind_;
+  bool fail_ = false;
+  bool initialized_ = false;
+  ov::u64 next_ = 1;
+  ov::Surface front_;
+  std::map<ov::u64, Texture> textures_;
+  std::map<ov::u64, std::vector<unsigned char>> buffers_;
+};
+
+} // namespace ddrawtest
+
+#define CHECK(expr) ddrawtest::check(static_cast<bool>(expr), #expr, __LINE__)
+
+namespace ov {
+namespace ddraw {
+
+std::unique_ptr<Backend> createInjectedBackend(BackendKind *selected, const char **reason) {
+  ++ddrawtest::stats.injectedCalls;
+  if (ddrawtest::mode == ddrawtest::FactoryMode::Hardware) {
+    if (selected)
+      *selected = BackendKind::Vulkan;
+    if (reason)
+      *reason = nullptr;
+    return std::make_unique<ddrawtest::TrackingBackend>(BackendKind::Vulkan);
+  }
+  if (ddrawtest::mode == ddrawtest::FactoryMode::Software) {
+    if (selected)
+      *selected = BackendKind::Software;
+    if (reason)
+      *reason = "injected software mirror";
+    return std::make_unique<ddrawtest::TrackingBackend>(BackendKind::Software);
+  }
+  return nullptr;
+}
+
+} // namespace ddraw
+} // namespace ov
+
+namespace {
+
+using Fn = ov::compat::Fn;
+using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+using Release = ov::ULONG (*)(void *);
+using CreateSurface = ov::HRESULT (*)(void *, ov::abi::SurfaceDesc2 *, void **, void *);
+using EnumSurfaces = ov::HRESULT (*)(void *, ov::u32, ov::abi::SurfaceDesc2 *, void *,
+                                     ov::HRESULT(OV_STDCALL *)(ov::abi::SurfaceDesc2 *, void *));
+using EnumModes = ov::HRESULT (*)(void *, ov::u32, ov::abi::SurfaceDesc2 *, void *,
+                                  ov::HRESULT(OV_STDCALL *)(ov::abi::SurfaceDesc2 *, void *));
+using GetSurfaceFromDC = ov::HRESULT (*)(void *, void *, void **);
+using GetCaps = ov::HRESULT (*)(void *, void *, void *);
+using DeviceId = ov::HRESULT (*)(void *, ov::abi::DeviceIdentifier2 *, ov::u32);
+using Lock = ov::HRESULT (*)(void *, ov::Rect *, ov::abi::SurfaceDesc2 *, ov::u32, void *);
+using Unlock = ov::HRESULT (*)(void *, ov::Rect *);
+using Blt = ov::HRESULT (*)(void *, ov::Rect *, void *, ov::Rect *, ov::u32, ov::abi::BltFx *);
+using BltFast = ov::HRESULT (*)(void *, ov::u32, ov::u32, void *, ov::Rect *, ov::u32);
+using Flip = ov::HRESULT (*)(void *, void *, ov::u32);
+using Duplicate = ov::HRESULT (*)(void *, void *, void **);
+using GetAttached = ov::HRESULT (*)(void *, ov::abi::Caps2 *, void **);
+using GetDesc = ov::HRESULT (*)(void *, ov::abi::SurfaceDesc2 *);
+using SetColorKey = ov::HRESULT (*)(void *, ov::u32, ov::abi::ColorKey *);
+using SetOverlayPosition = ov::HRESULT (*)(void *, ov::abi::LONG, ov::abi::LONG);
+using UpdateOverlay = ov::HRESULT (*)(void *, ov::Rect *, void *, ov::Rect *, ov::u32, void *);
+using UpdateOverlayDisplay = ov::HRESULT (*)(void *, ov::u32);
+using UpdateOverlayZOrder = ov::HRESULT (*)(void *, ov::u32, void *);
+using GetDC = ov::HRESULT (*)(void *, void **);
+using ReleaseDC = ov::HRESULT (*)(void *, void *);
+using GetClipper = ov::HRESULT (*)(void *, void **);
+using SetClipper = ov::HRESULT (*)(void *, void *);
+using GetPalette = ov::HRESULT (*)(void *, void **);
+using SetPalette = ov::HRESULT (*)(void *, void *);
+using StatusCall = ov::HRESULT (*)(void *, ov::u32);
+using GetDDInterface = ov::HRESULT (*)(void *, void **);
+using PageCall = ov::HRESULT (*)(void *, ov::u32);
+using AddAttached = ov::HRESULT (*)(void *, void *);
+using DeleteAttached = ov::HRESULT (*)(void *, ov::u32, void *);
+using EnumAttached = ov::HRESULT (*)(void *, void *,
+                                     ov::HRESULT(OV_STDCALL *)(ov::abi::SurfaceDesc2 *, void *));
+using OverlayZOrders = ov::HRESULT (*)(void *, ov::u32, void *,
+                                          ov::HRESULT(OV_STDCALL *)(ov::abi::SurfaceDesc2 *,
+                                                                    void *));
+using CreatePalette = ov::HRESULT (*)(void *, ov::u32, ov::abi::PaletteEntry *, void **, void *);
+using ClipperSetHWnd = ov::HRESULT (*)(void *, ov::u32, void *);
+using ClipperGetHWnd = ov::HRESULT (*)(void *, void **);
+using GetPriority = ov::HRESULT (*)(void *, ov::u32 *);
+using SetPriority = ov::HRESULT (*)(void *, ov::u32);
+
+template <typename Signature> Signature method(void *face, size_t index) {
+  return reinterpret_cast<Signature>((*reinterpret_cast<Fn **>(face))[index]);
+}
+
+Fn *tableOf(void *face) { return *reinterpret_cast<Fn **>(face); }
+
+template <size_t N>
+void checkVtbl(void *face, const int (&arity)[N], std::initializer_list<size_t> implemented,
+               const char *label) {
+  Fn *table = tableOf(face);
+  for (size_t i = 0; i < N; ++i) {
+    const bool stub = table[i] == ov::compat::stubFor(arity[i]);
+    const bool expected = std::find(implemented.begin(), implemented.end(), i) != implemented.end();
+    if (stub == expected) {
+      std::fprintf(stderr, "FAIL %s slot %zu: stub=%d implemented=%d\n", label, i, stub, expected);
+      ++ddrawtest::failures;
+    }
+  }
+}
+
+constexpr ov::u32 DDENUMSURFACES_MATCH = 0x00000002;
+constexpr ov::u32 DDENUMSURFACES_DOESEXIST = 0x00000010;
+constexpr ov::u32 DDGBS_CANBLT = 0x00000001;
+constexpr ov::u32 DDGFS_CANFLIP = 0x00000001;
+constexpr ov::u32 DDSCAPS_OVERLAY = 0x00000080;
+
+const ov::Guid surface1Iid = {0x6c14db81, 0xa733, 0x11ce,
+                              {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
+const ov::Guid surface2Iid = {0x57805885, 0x6eec, 0x11cf,
+                              {0x94, 0x41, 0xa8, 0x23, 0x03, 0xc1, 0x0e, 0x27}};
+const ov::Guid surface3Iid = {0xda044e00, 0x69b2, 0x11d0,
+                              {0xa1, 0xd5, 0x00, 0xaa, 0x00, 0xb8, 0xdf, 0xbb}};
+const ov::Guid surface4Iid = {0x0b2b8630, 0xad35, 0x11d0,
+                              {0x8e, 0xa6, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b}};
+const ov::Guid surface7Iid = {0x06675a80, 0x3b9b, 0x11d2,
+                              {0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b}};
+const ov::Guid paletteIid = {0x6c14db84, 0xa733, 0x11ce,
+                             {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
+const ov::Guid clipperIid = {0x6c14db85, 0xa733, 0x11ce,
+                             {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
+
+void *createSurface(void *draw, int width, int height, ov::u32 caps, bool backBuffer = false) {
+  ov::abi::SurfaceDesc2 desc{};
+  desc.size = sizeof(desc);
+  desc.flags = ov::abi::DDSD_CAPS | ov::abi::DDSD_WIDTH | ov::abi::DDSD_HEIGHT |
+               ov::abi::DDSD_PIXELFORMAT;
+  desc.width = static_cast<ov::u32>(width);
+  desc.height = static_cast<ov::u32>(height);
+  desc.caps.caps = caps;
+  desc.pixelFormat.size = sizeof(desc.pixelFormat);
+  desc.pixelFormat.flags = ov::abi::DDPF_RGB;
+  desc.pixelFormat.bitCount = 32;
+  desc.pixelFormat.rMask = 0x00ff0000;
+  desc.pixelFormat.gMask = 0x0000ff00;
+  desc.pixelFormat.bMask = 0x000000ff;
+  if (backBuffer) {
+    desc.flags |= ov::abi::DDSD_BACKBUFFERCOUNT;
+    desc.backBufferCount = 1;
+    desc.caps.caps |= ov::abi::DDSCAPS_COMPLEX | ov::abi::DDSCAPS_FLIP;
+  }
+  void *surface = nullptr;
+  CHECK(method<CreateSurface>(draw, 6)(draw, &desc, &surface, nullptr) == ov::S_OK);
+  return surface;
+}
+
+ov::u32 readPixel(void *surface, int x, int y) {
+  ov::abi::SurfaceDesc2 desc{};
+  desc.size = sizeof(desc);
+  CHECK(method<Lock>(surface, 25)(surface, nullptr, &desc, 0, nullptr) == ov::S_OK);
+  const ov::u32 *pixels = static_cast<const ov::u32 *>(desc.surface);
+  const ov::u32 value = pixels[static_cast<size_t>(y) * desc.pitch / 4 + x];
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == ov::S_OK);
+  return value;
+}
+
+void writePixel(void *surface, int x, int y, ov::u32 value) {
+  ov::abi::SurfaceDesc2 desc{};
+  desc.size = sizeof(desc);
+  CHECK(method<Lock>(surface, 25)(surface, nullptr, &desc, 0, nullptr) == ov::S_OK);
+  ov::u32 *pixels = static_cast<ov::u32 *>(desc.surface);
+  pixels[static_cast<size_t>(y) * desc.pitch / 4 + x] = value;
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == ov::S_OK);
+}
+
+struct EnumContext {
+  int count = 0;
+  bool primary = false;
+};
+
+ov::HRESULT OV_STDCALL countSurfaces(ov::abi::SurfaceDesc2 *desc, void *context) {
+  auto *state = static_cast<EnumContext *>(context);
+  ++state->count;
+  if (desc->caps.caps & ov::abi::DDSCAPS_PRIMARYSURFACE)
+    state->primary = true;
+  return ov::S_OK;
+}
+
+ov::HRESULT OV_STDCALL countModes(ov::abi::SurfaceDesc2 *, void *context) {
+  ++*static_cast<int *>(context);
+  return ov::S_OK;
+}
+
+void testVtables() {
+  const int draw1Arity[23] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2,
+                              1, 2, 1, 1, 1, 1, 1, 0, 2, 3, 2};
+  const int draw2Arity[24] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2,
+                              1, 2, 1, 1, 1, 1, 1, 0, 2, 5, 2, 3};
+  const int draw3Arity[25] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2,
+                              1, 2, 1, 1, 1, 1, 1, 0, 2, 5, 2, 3, 2};
+  const int draw4Arity[28] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2, 1, 2,
+                              1, 1, 1, 1, 1, 0, 2, 5, 2, 3, 2, 0, 0, 2};
+  const int draw7Arity[30] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2, 1, 2, 1,
+                              1, 1, 1, 1, 0, 2, 5, 2, 3, 2, 0, 0, 2, 3, 2};
+  const int surfaceArity[49] = {
+      2, 0, 0, 1, 1, 5, 3, 5, 2, 2, 3, 2, 2, 1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 2, 0, 4,
+      1, 0, 1, 2, 2, 1, 1, 5, 1, 2, 1, 1, 1, 2, 4, 3, 1, 1, 0, 1, 1, 1, 1};
+
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  void *draw1 = nullptr;
+  void *draw2 = nullptr;
+  void *draw3 = nullptr;
+  void *draw4 = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw1, &draw1) == ov::S_OK);
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw2, &draw2) == ov::S_OK);
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw3, &draw3) == ov::S_OK);
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw4, &draw4) == ov::S_OK);
+
+  checkVtbl(draw1, draw1Arity, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                                17, 18, 19, 20, 21, 22},
+            "draw1");
+  checkVtbl(draw2, draw2Arity, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                                17, 18, 19, 20, 21, 22, 23},
+            "draw2");
+  checkVtbl(draw3, draw3Arity, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                                17, 18, 19, 20, 21, 22, 23, 24},
+            "draw3");
+  checkVtbl(draw4, draw4Arity, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                                17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27},
+            "draw4");
+  checkVtbl(draw, draw7Arity, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                               17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27},
+            "draw7");
+
+  void *surface = createSurface(draw, 8, 8, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  checkVtbl(surface, surfaceArity,
+            {0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+             24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 45, 46},
+            "surface7");
+
+  for (const ov::Guid &iid : {surface1Iid, surface2Iid, surface3Iid, surface4Iid, surface7Iid}) {
+    void *other = nullptr;
+    CHECK(method<Query>(surface, 0)(surface, iid, &other) == ov::S_OK);
+    CHECK(other == surface);
+    CHECK(method<Release>(other, 2)(other) == 1);
+  }
+
+  CHECK(method<Release>(surface, 2)(surface) == 0);
+  CHECK(method<Release>(draw4, 2)(draw4) == 4);
+  CHECK(method<Release>(draw3, 2)(draw3) == 3);
+  CHECK(method<Release>(draw2, 2)(draw2) == 2);
+  CHECK(method<Release>(draw1, 2)(draw1) == 1);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testBackendSelection() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  CHECK(ddrawtest::stats.injectedCalls == 1);
+  CHECK(ddrawtest::stats.initialize == 1);
+  CHECK(ddrawtest::stats.createBuffer == 1);
+
+  ov::abi::Caps caps{};
+  caps.size = sizeof(caps);
+  ov::abi::Caps hel{};
+  hel.size = sizeof(hel);
+  CHECK(method<GetCaps>(draw, 11)(draw, &caps, &hel) == ov::S_OK);
+  ov::abi::DeviceIdentifier2 id{};
+  CHECK(method<DeviceId>(draw, 27)(draw, &id, 0) == ov::S_OK);
+  CHECK(std::strcmp(id.driver, "opencode-ddraw") == 0);
+  CHECK(std::strstr(id.description, "Vulkan") != nullptr);
+  CHECK(std::strstr(id.description, "accelerated") != nullptr);
+
+  void *surface = createSurface(draw, 16, 16, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  CHECK(ddrawtest::stats.createTexture == 1);
+  writePixel(surface, 0, 0, 0xffabcdef);
+  CHECK(ddrawtest::stats.updateTexture == 1);
+  CHECK(method<Release>(surface, 2)(surface) == 0);
+  CHECK(ddrawtest::stats.destroyResource == 1);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+  CHECK(ddrawtest::stats.destroyResource == 2);
+
+  ddrawtest::reset();
+  ddrawtest::mode = ddrawtest::FactoryMode::Software;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  CHECK(ddrawtest::stats.injectedCalls == 1);
+  CHECK(ddrawtest::stats.initialize == 1);
+  CHECK(ddrawtest::stats.createBuffer == 1);
+  CHECK(method<DeviceId>(draw, 27)(draw, &id, 0) == ov::S_OK);
+  CHECK(std::strstr(id.description, "Software") != nullptr);
+  CHECK(std::strstr(id.description, "software mirror") != nullptr);
+  surface = createSurface(draw, 4, 4, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  writePixel(surface, 1, 1, 0xff112233);
+  CHECK(readPixel(surface, 1, 1) == 0xff112233);
+  CHECK(method<Release>(surface, 2)(surface) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+
+  ddrawtest::reset();
+  ddrawtest::mode = ddrawtest::FactoryMode::RealFallback;
+  ov::BackendKind expectedKind = ov::BackendKind::Software;
+  auto probe = ov::createBestBackend(&expectedKind, nullptr);
+  CHECK(probe != nullptr);
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  CHECK(ddrawtest::stats.injectedCalls == 1);
+  CHECK(method<DeviceId>(draw, 27)(draw, &id, 0) == ov::S_OK);
+  CHECK(std::strcmp(id.driver, "opencode-ddraw") == 0);
+  CHECK(std::strstr(id.description, ov::backendKindName(expectedKind)) != nullptr);
+  if (expectedKind == ov::BackendKind::Software)
+    CHECK(std::strstr(id.description, "software mirror") != nullptr);
+  else
+    CHECK(std::strstr(id.description, "accelerated") != nullptr);
+  surface = createSurface(draw, 4, 4, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  writePixel(surface, 1, 1, 0xff112233);
+  CHECK(readPixel(surface, 1, 1) == 0xff112233);
+  CHECK(method<Release>(surface, 2)(surface) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testSurfaceBehavior() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  void *primary = createSurface(draw, 32, 32, ov::abi::DDSCAPS_PRIMARYSURFACE, true);
+  void *back = nullptr;
+  ov::abi::Caps2 backCaps{};
+  backCaps.caps = ov::abi::DDSCAPS_BACKBUFFER;
+  CHECK(method<GetAttached>(primary, 12)(primary, &backCaps, &back) == ov::S_OK);
+  CHECK(back != nullptr);
+
+  const int presentBefore = ddrawtest::stats.present;
+  ov::abi::BltFx fx{};
+  fx.value[20] = 0xff101010;
+  ov::Rect fill{0, 0, 32, 32};
+  CHECK(method<Blt>(primary, 5)(primary, &fill, nullptr, nullptr, ov::abi::DDBLT_COLORFILL, &fx) ==
+        ov::S_OK);
+  CHECK(ddrawtest::stats.present > presentBefore);
+  CHECK(readPixel(primary, 0, 0) == 0xff101010);
+
+  void *src = createSurface(draw, 8, 8, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  writePixel(src, 0, 0, 0xff000000);
+  writePixel(src, 1, 1, 0xffff0000);
+  ov::abi::ColorKey key{0xff000000, 0xff000000};
+  CHECK(method<SetColorKey>(src, 29)(src, ov::abi::DDCKEY_SRCBLT, &key) == ov::S_OK);
+  ov::Rect srcRect{0, 0, 2, 2};
+  CHECK(method<BltFast>(primary, 7)(primary, 8, 8, src, &srcRect,
+                                    ov::abi::DDBLTFAST_SRCCOLORKEY) == ov::S_OK);
+  CHECK(readPixel(primary, 8, 8) == 0xff101010);
+  CHECK(readPixel(primary, 9, 9) == 0xffff0000);
+
+  void *duplicate = nullptr;
+  CHECK(method<Duplicate>(draw, 7)(draw, src, &duplicate) == ov::S_OK);
+  ov::abi::SurfaceDesc2 described{};
+  described.size = sizeof(described);
+  CHECK(method<GetDesc>(duplicate, 22)(duplicate, &described) == ov::S_OK);
+  CHECK(described.width == 8 && described.height == 8);
+  CHECK(readPixel(duplicate, 1, 1) == 0xffff0000);
+  CHECK(method<Release>(duplicate, 2)(duplicate) == 0);
+
+  EnumContext surfaces{};
+  ov::abi::SurfaceDesc2 filter{};
+  filter.caps.caps = ov::abi::DDSCAPS_PRIMARYSURFACE;
+  CHECK(method<EnumSurfaces>(draw, 9)(draw, DDENUMSURFACES_MATCH | DDENUMSURFACES_DOESEXIST,
+                                      &filter, &surfaces, countSurfaces) == ov::S_OK);
+  CHECK(surfaces.count >= 1 && surfaces.primary);
+
+  int modes = 0;
+  ov::abi::SurfaceDesc2 modeFilter{};
+  modeFilter.flags = ov::abi::DDSD_WIDTH;
+  modeFilter.width = 640;
+  CHECK(method<EnumModes>(draw, 8)(draw, 0, &modeFilter, &modes, countModes) == ov::S_OK);
+  CHECK(modes == 1);
+  modeFilter.width = 999;
+  modes = 0;
+  CHECK(method<EnumModes>(draw, 8)(draw, 0, &modeFilter, &modes, countModes) == ov::S_OK);
+  CHECK(modes == 0);
+
+  void *dc = nullptr;
+  CHECK(method<GetDC>(primary, 17)(primary, &dc) == ov::S_OK);
+  void *fromDc = nullptr;
+  CHECK(method<GetSurfaceFromDC>(draw, 24)(draw, dc, &fromDc) == ov::S_OK);
+  CHECK(fromDc == primary);
+  CHECK(method<Release>(fromDc, 2)(fromDc) == 2);
+  CHECK(method<ReleaseDC>(primary, 26)(primary, dc) == 1);
+  CHECK(method<GetSurfaceFromDC>(draw, 24)(draw, nullptr, &fromDc) == ov::E_NOTIMPL);
+
+  CHECK(method<StatusCall>(primary, 13)(primary, DDGBS_CANBLT) == ov::S_OK);
+  CHECK(method<StatusCall>(primary, 18)(primary, DDGFS_CANFLIP) == ov::S_OK);
+  CHECK(method<StatusCall>(primary, 13)(primary, 0xffffffffu) == ov::E_INVALIDARG);
+  void *ddraw = nullptr;
+  CHECK(method<GetDDInterface>(primary, 36)(primary, &ddraw) == ov::S_OK);
+  CHECK(ddraw != nullptr);
+  CHECK(method<Release>(ddraw, 2)(ddraw) == 1);
+  CHECK(method<PageCall>(primary, 37)(primary, 0) == ov::S_OK);
+  CHECK(method<PageCall>(primary, 38)(primary, 0) == ov::S_OK);
+
+  void *palette = nullptr;
+  ov::abi::PaletteEntry entries[16] = {};
+  entries[0] = {1, 2, 3, 0};
+  CHECK(method<CreatePalette>(draw, 5)(draw, ov::abi::DDPCAPS_INITIALIZE | ov::abi::DDPCAPS_4BIT,
+                                        entries, &palette, nullptr) == ov::S_OK);
+  void *paletteOther = nullptr;
+  CHECK(method<Query>(palette, 0)(palette, paletteIid, &paletteOther) == ov::S_OK);
+  CHECK(paletteOther == palette);
+  CHECK(method<Release>(paletteOther, 2)(paletteOther) == 1);
+  CHECK(method<SetPalette>(primary, 31)(primary, palette) == ov::S_OK);
+  void *readPalette = nullptr;
+  CHECK(method<GetPalette>(primary, 20)(primary, &readPalette) == ov::S_OK);
+  CHECK(readPalette == palette);
+  CHECK(method<Release>(readPalette, 2)(readPalette) == 1);
+
+  void *clipper = nullptr;
+  CHECK(ov::DirectDrawCreateClipper(0, &clipper, nullptr) == ov::S_OK);
+  void *clipperOther = nullptr;
+  CHECK(method<Query>(clipper, 0)(clipper, clipperIid, &clipperOther) == ov::S_OK);
+  CHECK(clipperOther == clipper);
+  CHECK(method<Release>(clipperOther, 2)(clipperOther) == 1);
+  void *fakeWindow = reinterpret_cast<void *>(0x1234);
+  CHECK(method<ClipperSetHWnd>(clipper, 8)(clipper, 0, fakeWindow) == ov::S_OK);
+  void *window = nullptr;
+  CHECK(method<ClipperGetHWnd>(clipper, 4)(clipper, &window) == ov::S_OK);
+  CHECK(window == fakeWindow);
+  CHECK(method<SetClipper>(primary, 28)(primary, clipper) == ov::S_OK);
+  void *readClipper = nullptr;
+  CHECK(method<GetClipper>(primary, 15)(primary, &readClipper) == ov::S_OK);
+  CHECK(readClipper == clipper);
+  CHECK(method<Release>(readClipper, 2)(readClipper) == 2);
+  CHECK(method<SetClipper>(primary, 28)(primary, nullptr) == ov::S_OK);
+  CHECK(method<Release>(clipper, 2)(clipper) == 0);
+  CHECK(method<Release>(palette, 2)(palette) == 0);
+
+  ov::u32 priority = 0;
+  CHECK(method<GetPriority>(primary, 46)(primary, &priority) == ov::S_OK);
+  CHECK(method<SetPriority>(primary, 45)(primary, 7) == ov::S_OK);
+  CHECK(method<GetPriority>(primary, 46)(primary, &priority) == ov::S_OK);
+  CHECK(priority == 7);
+
+  EnumContext attached{};
+  CHECK(method<EnumAttached>(primary, 9)(primary, &attached, countSurfaces) == ov::S_OK);
+  CHECK(attached.count == 1);
+  CHECK(method<DeleteAttached>(primary, 8)(primary, 0, back) == ov::S_OK);
+  attached.count = 0;
+  CHECK(method<EnumAttached>(primary, 9)(primary, &attached, countSurfaces) == ov::S_OK);
+  CHECK(attached.count == 0);
+  CHECK(method<AddAttached>(primary, 3)(primary, back) == ov::S_OK);
+  attached.count = 0;
+  CHECK(method<EnumAttached>(primary, 9)(primary, &attached, countSurfaces) == ov::S_OK);
+  CHECK(attached.count == 1);
+
+  void *overlay = createSurface(draw, 8, 8, DDSCAPS_OVERLAY);
+  writePixel(overlay, 0, 0, 0xff00ff00);
+  CHECK(method<SetOverlayPosition>(overlay, 30)(overlay, 4, 4) == ov::S_OK);
+  CHECK(method<UpdateOverlay>(overlay, 33)(overlay, nullptr, primary, nullptr,
+                                           ov::abi::DDOVER_SHOW, nullptr) == ov::S_OK);
+  CHECK(method<UpdateOverlayDisplay>(primary, 34)(primary, 0) == ov::S_OK);
+  CHECK(readPixel(primary, 4, 4) == 0xff00ff00);
+  EnumContext overlays{};
+  CHECK(method<OverlayZOrders>(primary, 10)(primary, 0, &overlays, countSurfaces) == ov::S_OK);
+  CHECK(overlays.count >= 1);
+  CHECK(method<UpdateOverlayZOrder>(overlay, 35)(overlay, 0, nullptr) == ov::S_OK);
+  CHECK(method<UpdateOverlay>(overlay, 33)(overlay, nullptr, primary, nullptr,
+                                           ov::abi::DDOVER_HIDE, nullptr) == ov::S_OK);
+
+  CHECK(method<Flip>(primary, 11)(primary, nullptr, 0) == ov::S_OK);
+  CHECK(method<Release>(overlay, 2)(overlay) == 0);
+  CHECK(method<Release>(back, 2)(back) == 1);
+  CHECK(method<Release>(back, 2)(back) == 0);
+  CHECK(method<Release>(src, 2)(src) == 0);
+  CHECK(method<Release>(primary, 2)(primary) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+} // namespace
+
+int main() {
+  testVtables();
+  testBackendSelection();
+  testSurfaceBehavior();
+  if (ddrawtest::failures != 0) {
+    std::fprintf(stderr, "%d DirectDraw check(s) failed\n", ddrawtest::failures);
+    return 1;
+  }
+  std::puts("DirectDraw ABI and behavior checks passed");
+  return 0;
+}
