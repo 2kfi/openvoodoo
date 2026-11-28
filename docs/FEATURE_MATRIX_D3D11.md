@@ -62,16 +62,20 @@ below.
 
 ## Implemented vtable slots
 
-- Device: 0-3, 5, 7, 9-12, 15, 20-24, 30, 37-40.
-- Immediate context: 0-3, 8-19, 24, 33, 35-36, 43-45, 48, 50, 53, 83, 95-96,
+- Device: 0-3, 5, 7, 9-12, 15, 20-24, 30, 34-40.
+- Immediate context: 0-6, 8-19, 24, 33, 35-36, 43-45, 48, 50, 53, 83, 95-96,
   110-113.
-- Swapchain: 0-2, 7-9, 12.
-- Resource: 0-2, 7, 10 (`GetDesc` on buffer/texture objects).
-- View: 0-2, 7.
-- State/input-layout/shader/query objects: 0-2.
+- Swapchain: 0-5, 7-9, 12.
+- Resource: 0-2, 4-7, 10 (`GetDesc` on buffer/texture objects).
+- View: 0-2, 4-7.
+- State/input-layout/shader/query objects: 0-2, 4-6.
 
-Swapchain slot 3 (`IDXGIObject::SetPrivateData`) is an arity-correct
-`E_NOTIMPL` stub; slot 7 (`IDXGIDeviceSubObject::GetDevice`) returns the owning
+Private data uses one GUID-keyed CPU-side store per shim object. `SetPrivateData`
+copies bytes, a null or zero-size set clears the tag, `GetPrivateData` supports
+size queries and rejects short buffers without a partial copy, and
+`SetPrivateDataInterface` AddRefs/Releases an external `IUnknown` through vtable
+slots 1/2. This is shim memory only; it is not visible to the backend or driver.
+Swapchain slot 7 (`IDXGIDeviceSubObject::GetDevice`) still returns the owning
 D3D11 device for `IID_IUnknown` and `IID_ID3D11Device`. On buffers, textures and
 state/layout/shader/query objects, slot 3 (`GetDevice`) is assigned but writes
 `nullptr`; the matrix scores those rows `Approximated`, so the slot is assigned
@@ -89,17 +93,17 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
 | Device | 4, 6 | 1D/3D textures; only `CreateTexture2D` is implemented. |
 | Device | 8 | `CreateUnorderedAccessView`; UAV creation is not exposed. |
 | Device | 13, 14, 16-19 | Geometry, hull, domain and compute shaders, stream output; bytecode objects are opaque and only VS/PS creation is accepted. |
-| Device | 25-29, 31-36, 41-42 | Predicates, counters, deferred contexts, shared resources, format/counter/feature queries, private data, exception mode. |
-| Context | 4-7, 16 | Private data and constant buffers. |
+| Device | 25-29, 31-33, 41-42 | Predicates, counters, deferred contexts, shared resources, format/counter/feature queries, exception mode. |
+| Context | 7, 16 | Constant buffers; private data is implemented via the CPU-side store. |
 | Context | 20-23, 25-32 | Instanced/indirect draws, GS bindings, VS/GS shader resources and samplers, begin/end queries, predication. |
 | Context | 34, 37-42 | UAV binding, stream output, draw-auto, compute dispatch. |
 | Context | 46-47, 49, 51-52, 54-58 | Copies, structure counts, UAV clears, mip generation, resource LOD, resolve, command lists. |
 | Context | 59-82, 84-94, 97-109 | Shader-stage setters/getters other than PS/VS shaders, PS resources/samplers, topology and viewport/scissor getters. |
 | Context | 114 | `FinishCommandList`; deferred execution is unsupported. |
-| Swapchain | 3-6, 10-11, 13-17 | Private data/parent, fullscreen state, resize, output, frame statistics and present count. |
-| Resource | 4-6, 8-9 | Private data and eviction priority. |
-| View | 4-6, 8 | Private data and view `GetDesc`. |
-| State object | 4-6, 7 | Private data and state `GetDesc` (kept as a stub because the existing core ABI test asserts `E_NOTIMPL`). |
+| Swapchain | 6, 10-11, 13-17 | Parent, fullscreen state, resize, output, frame statistics and present count. |
+| Resource | 8-9 | Eviction priority. |
+| View | 8 | View `GetDesc`. |
+| State object | 7 | State `GetDesc` (kept as a stub because the existing core ABI test asserts `E_NOTIMPL`). |
 
 ## Known gaps and failure modes
 
@@ -115,6 +119,9 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
   indirect and auto draws are stubs.
 - Queries and predicates are opaque objects; `Begin`, `End`, `GetData` and
   predication are stubs.
+- Private data lives only in the shim's CPU-side map; it is not propagated to
+  the selected backend or driver. Storing a shim object as its own private
+  interface can create a lifetime cycle.
 - Deferred and compute contexts are not created; `CreateDeferredContext` is a
   stub and all compute/UAV slots are stubs.
 - Multisampling is rejected: `CreateTexture2D` and swapchain creation require
@@ -147,4 +154,7 @@ clang++ -std=c++17 -Wall -Wextra -Wpedantic -rdynamic -Iinclude \
 It uses `ov::d3d11::setBackendSelectorForTests` to inject a `FakeBackend` for
 hardware and software present paths, forces the in-shim fallback through the
 same hook, and separately checks the real `ov::createBestBackend` fallback plus
-actual clear/draw/present pixels in this headless build.
+actual clear/draw/present pixels in this headless build. Private-data checks use
+SDK-literal GUIDs from `d3dcommon.h`/`d3d11.h`, cover device, context,
+swapchain, resources, views and all state/layout/shader/query objects, and
+verify CPU-side shim storage rather than backend or driver private data.

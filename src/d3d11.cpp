@@ -450,11 +450,130 @@ struct SwapChainObject;
 struct ViewObject;
 struct StateObject;
 
+using AddRefFn = ULONG (OV_STDCALL *)(void *);
+using ReleaseFn = ULONG (OV_STDCALL *)(void *);
+
+void retainInterface(void *object) {
+  if (!object)
+    return;
+  void **table = *reinterpret_cast<void ***>(object);
+  reinterpret_cast<AddRefFn>(table[1])(object);
+}
+
+void releaseInterface(void *object) {
+  if (!object)
+    return;
+  void **table = *reinterpret_cast<void ***>(object);
+  reinterpret_cast<ReleaseFn>(table[2])(object);
+}
+
+struct PrivateValue {
+  std::vector<u8> bytes;
+  void *interfaceObject = nullptr;
+};
+
+struct PrivateData {
+  std::unordered_map<Guid, PrivateValue> values;
+
+  ~PrivateData() {
+    for (auto &item : values)
+      releaseInterface(item.second.interfaceObject);
+  }
+};
+
+void replacePrivateValue(PrivateData &store, const Guid &tag, PrivateValue &&value) {
+  auto it = store.values.find(tag);
+  if (it == store.values.end()) {
+    store.values.emplace(tag, std::move(value));
+    return;
+  }
+  releaseInterface(it->second.interfaceObject);
+  it->second = std::move(value);
+}
+
+void clearPrivateValue(PrivateData &store, const Guid &tag) {
+  auto it = store.values.find(tag);
+  if (it == store.values.end())
+    return;
+  releaseInterface(it->second.interfaceObject);
+  store.values.erase(it);
+}
+
+HRESULT setPrivateBytes(PrivateData &store, const Guid &tag, u32 size, const void *data) {
+  if (!data && size)
+    return E_INVALIDARG;
+  if (!data || size == 0) {
+    clearPrivateValue(store, tag);
+    return S_OK;
+  }
+  const auto *bytes = static_cast<const u8 *>(data);
+  PrivateValue value;
+  value.bytes.assign(bytes, bytes + size);
+  replacePrivateValue(store, tag, std::move(value));
+  return S_OK;
+}
+
+HRESULT setPrivateInterface(PrivateData &store, const Guid &tag, const void *object) {
+  if (!object) {
+    clearPrivateValue(store, tag);
+    return S_OK;
+  }
+  void *held = const_cast<void *>(object);
+  retainInterface(held); // AddRef first so replacing the same pointer cannot drop its last reference.
+  PrivateValue value;
+  const auto *bytes = reinterpret_cast<const u8 *>(&held);
+  value.bytes.assign(bytes, bytes + sizeof(held));
+  value.interfaceObject = held;
+  replacePrivateValue(store, tag, std::move(value));
+  return S_OK;
+}
+
+HRESULT getPrivateBytes(PrivateData &store, const Guid &tag, u32 *size, void *data) {
+  if (!size)
+    return E_INVALIDARG;
+  const auto it = store.values.find(tag);
+  if (it == store.values.end()) {
+    *size = 0;
+    return E_FAIL;
+  }
+  const u32 stored = static_cast<u32>(it->second.bytes.size());
+  if (!data) {
+    *size = stored;
+    return S_OK;
+  }
+  if (*size < stored)
+    return E_FAIL;
+  if (stored)
+    std::memcpy(data, it->second.bytes.data(), stored);
+  *size = stored;
+  return S_OK;
+}
+
+template <typename T> PrivateData &privateDataOf(void *face) {
+  return static_cast<T *>(static_cast<Face *>(face)->object)->privateData;
+}
+
+template <typename T>
+HRESULT OV_STDCALL objectSetPrivateData(void *face, const Guid &tag, u32 size, const void *data) {
+  return setPrivateBytes(privateDataOf<T>(face), tag, size, data);
+}
+
+template <typename T>
+HRESULT OV_STDCALL objectSetPrivateDataInterface(void *face, const Guid &tag, const void *object) {
+  return setPrivateInterface(privateDataOf<T>(face), tag, object);
+}
+
+template <typename T>
+HRESULT OV_STDCALL objectGetPrivateData(void *face, const Guid &tag, u32 *size, void *data) {
+  return getPrivateBytes(privateDataOf<T>(face), tag, size, data);
+}
+
 struct ResourceObject {
   static Vtbl bufferVtbl;
   static Vtbl textureVtbl;
   Face face{};
   ULONG refs = 1;
+  PrivateData privateData;
   u32 dimension = 0;
   abi11::BufferDesc bufferDesc{};
   abi11::Texture2DDesc textureDesc{};
@@ -473,6 +592,7 @@ struct ViewObject {
   static Vtbl depthStencilVtbl;
   Face face{};
   ULONG refs = 1;
+  PrivateData privateData;
   ViewKind kind = ViewRenderTarget;
   std::shared_ptr<ResourceObject> resource;
   std::shared_ptr<ViewObject> keeper;
@@ -500,6 +620,7 @@ struct StateObject {
   static Vtbl queryVtbl;
   Face face{};
   ULONG refs = 1;
+  PrivateData privateData;
   ObjectKind kind = ObjectBlend;
   BlendDesc blendDesc{};
   DepthStencilDesc depthDesc{};
@@ -515,6 +636,7 @@ struct DeviceObject {
   static Vtbl vtbl;
   Face face{};
   ULONG refs = 1;
+  PrivateData privateData;
   u32 flags = 0;
   u32 level = abi11::D3D_FEATURE_LEVEL_11_0;
   ContextObject *context = nullptr;
@@ -532,6 +654,7 @@ struct ContextObject {
   static Vtbl vtbl;
   Face face{};
   ULONG refs = 1;
+  PrivateData privateData;
   DeviceObject *device = nullptr;
   std::shared_ptr<ResourceObject> vertexBuffer;
   std::shared_ptr<ResourceObject> indexBuffer;
@@ -565,6 +688,7 @@ struct SwapChainObject {
   static Vtbl vtbl;
   Face face{};
   ULONG refs = 1;
+  PrivateData privateData;
   DeviceObject *device = nullptr;
   abi11::SwapChainDesc desc{};
   std::unique_ptr<Surface> front;
@@ -1697,6 +1821,9 @@ void initResourceVtbl(Vtbl &table) {
   set<1>(table, resourceAddRef);
   set<2>(table, resourceRelease);
   set<3>(table, resourceGetDevice);
+  set<4>(table, objectGetPrivateData<ResourceObject>);
+  set<5>(table, objectSetPrivateData<ResourceObject>);
+  set<6>(table, objectSetPrivateDataInterface<ResourceObject>);
   set<7>(table, resourceGetType);
 }
 
@@ -1705,6 +1832,9 @@ void initViewVtbl(Vtbl &table) {
   set<0>(table, viewQuery);
   set<1>(table, viewAddRef);
   set<2>(table, viewRelease);
+  set<4>(table, objectGetPrivateData<ViewObject>);
+  set<5>(table, objectSetPrivateData<ViewObject>);
+  set<6>(table, objectSetPrivateDataInterface<ViewObject>);
   set<7>(table, viewGetResource);
 }
 
@@ -1714,6 +1844,9 @@ void initStateVtbl(Vtbl &table) {
   set<1>(table, stateAddRef);
   set<2>(table, stateRelease);
   set<3>(table, stateGetDevice);
+  set<4>(table, objectGetPrivateData<StateObject>);
+  set<5>(table, objectSetPrivateData<StateObject>);
+  set<6>(table, objectSetPrivateDataInterface<StateObject>);
 }
 
 void initVtables() {
@@ -1735,6 +1868,9 @@ void initVtables() {
   set<23>(DeviceObject::vtbl, deviceCreateSamplerState);
   set<24>(DeviceObject::vtbl, deviceCreateQuery);
   set<30>(DeviceObject::vtbl, deviceCheckMultisampleQualityLevels);
+  set<34>(DeviceObject::vtbl, objectGetPrivateData<DeviceObject>);
+  set<35>(DeviceObject::vtbl, objectSetPrivateData<DeviceObject>);
+  set<36>(DeviceObject::vtbl, objectSetPrivateDataInterface<DeviceObject>);
   set<37>(DeviceObject::vtbl, deviceGetFeatureLevel);
   set<38>(DeviceObject::vtbl, deviceGetCreationFlags);
   set<39>(DeviceObject::vtbl, deviceGetDeviceRemovedReason);
@@ -1745,6 +1881,9 @@ void initVtables() {
   set<1>(ContextObject::vtbl, contextAddRef);
   set<2>(ContextObject::vtbl, contextRelease);
   set<3>(ContextObject::vtbl, contextGetDevice);
+  set<4>(ContextObject::vtbl, objectGetPrivateData<ContextObject>);
+  set<5>(ContextObject::vtbl, objectSetPrivateData<ContextObject>);
+  set<6>(ContextObject::vtbl, objectSetPrivateDataInterface<ContextObject>);
   set<8>(ContextObject::vtbl, contextPSSetShaderResources);
   set<9>(ContextObject::vtbl, contextPSSetShader);
   set<10>(ContextObject::vtbl, contextPSSetSamplers);
@@ -1778,7 +1917,9 @@ void initVtables() {
   set<0>(SwapChainObject::vtbl, swapQuery);
   set<1>(SwapChainObject::vtbl, swapAddRef);
   set<2>(SwapChainObject::vtbl, swapRelease);
-  // Slot 3 is IDXGIObject::SetPrivateData; it stays an arity-correct stub.
+  set<3>(SwapChainObject::vtbl, objectSetPrivateData<SwapChainObject>);
+  set<4>(SwapChainObject::vtbl, objectSetPrivateDataInterface<SwapChainObject>);
+  set<5>(SwapChainObject::vtbl, objectGetPrivateData<SwapChainObject>);
   set<7>(SwapChainObject::vtbl, swapGetDevice);
   set<8>(SwapChainObject::vtbl, swapPresent);
   set<9>(SwapChainObject::vtbl, swapGetBuffer);
