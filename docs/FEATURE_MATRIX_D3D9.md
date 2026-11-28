@@ -1,0 +1,98 @@
+# D3D9 feature matrix
+
+Scope: the D3D9 portions of `src/d3d.cpp`, `tests/test_d3d9.cpp`, and this matrix.
+D3D7/D3D8 behaviour in `src/d3d.cpp` is unchanged. Slot numbers are zero-based
+Wine `IDirect3DDevice9` vtable slots.
+
+## ABI and layout
+
+- `IDirect3DDevice9` 119 slots, `IDirect3D9` 17 slots, `IDirect3DTexture9` 22
+  slots, `IDirect3DSurface9` 17 slots, `IDirect3DStateBlock9` 6 slots,
+  `IDirect3DQuery9` 8 slots, `IDirect3DVertexBuffer9`/`IDirect3DIndexBuffer9`
+  14 slots. Arity tables and slot order audited against Wine `d3d9.h` /
+  `d3d9types.h`; `tests/test_d3d9.cpp` checks the tables and GUIDs.
+- GUIDs checked: `IDirect3D9`, `IDirect3DDevice9`, `IDirect3DTexture9`,
+  `IDirect3DSurface9`, `IDirect3DStateBlock9`, `IDirect3DQuery9`,
+  `IDirect3DVertexBuffer9`.
+- D3D9 render-state tokens are Wine D3D9 values, not the older D3D7 constants:
+  `ALPHAREF=24`, `FOGENABLE=28`, `FOGCOLOR=34`, `FOGSTART=36`, `FOGEND=37`,
+  `AMBIENT=139`, `SCISSORTESTENABLE=174`.
+- Slots without an explicit handler retain the shared `Vtbl` stub with the
+  correct arity; they are not silently removed or reordered.
+
+## Backend routing and fallback
+
+- D3D9 device creation selects a backend through
+  `ov::createBestBackend(BackendKind *, const char **)`. `src/d3d.cpp` declares
+  that factory weak so a standalone D3D9-only build links; when
+  `src/backend.cpp` is linked, its strong definition wins.
+- The selected backend receives device state (`restoreState`/`saveState`),
+  textures and buffers (`createTexture`/`updateTexture`,
+  `createBuffer`/`updateBuffer`/`destroyResource`), clears, all four draw
+  paths (`draw`), and `Present` (`present`). CPU-visible front-buffer reads use
+  `Backend::frontSurface()` when available and the device's CPU target surface
+  otherwise.
+- `D3d9SoftwareBackend` is a local `ov::Backend` implementation used **only**
+  when the factory is null or returns no usable backend. It is explicitly
+  labelled `BackendKind::Software`; it never reports hardware.
+- `ov::d3d::d3d9SetBackendFactoryForTests` is a test-only injection hook.
+  `tests/test_d3d9.cpp` uses it for a null-factory fallback check and for an
+  injected counting backend that records `restoreState`/`draw`/`present`
+  calls. The test double reports Vulkan only to prove routing; it does not
+  create a Vulkan device and no `VkResult` value appears in tests.
+- Host status: this environment has no Vulkan ICD. Normal runs select the
+  software backend with a truthful reason string (`d3d9DeviceBackendReason`);
+  no hardware acceleration is claimed here. Hardware becomes available only
+  when a linked factory reports it.
+
+## Implemented
+
+| Area | Slots / API | Notes |
+| --- | --- | --- |
+| Device lifecycle | 3-7, 16, 17 | Cooperative level, texture memory, caps/display mode, `Reset`, `Present`. |
+| Textures and buffers | 23, 26, 27, 36 | `CreateTexture`, vertex/index buffer, offscreen plain surface; registered with backend. |
+| Surface copies | 30-35 | Update surface/texture, render-target and front-buffer data, stretch rect, colour fill. |
+| State | 41-69, 75, 76 | Scene, transforms, viewport, material, lights, render states, clip status, textures, texture-stage/sampler state, scissor rect. |
+| State blocks | 59-61 | `CreateStateBlock` captures the full state (render/stage states, FVF, backend state, clip status, light enables, sampler states). Legacy `BeginStateBlock`/`EndStateBlock` records render/stage state only, matching the shared D3D7/8 test contract. |
+| FVF and vertices | 89, 90, 100, 101, 104, 105 | FVF decode for `XYZ`/`XYZRHW`, normal, diffuse, specular and texture coordinates; stream source and indices. |
+| Draws | 81-84 | Point list, line list/strip, triangle list/strip/fan; index ranges validated. |
+| Queries | 118, query interface slots 0-7 | Type 8 (`EVENT`) returns real event serial data; `Issue` accepts flags 1 (begin) and 2 (end). Other types return `D3DERR_NOTAVAILABLE` from `GetData`. |
+| Surfaced memory | texture/surface slots | `LockRect`/`UnlockRect`/`AddDirtyRect` copy CPU pixels and mark backend textures dirty. |
+
+Default blend is no blending (`SRCBLEND=ONE`, `DESTBLEND=ZERO`). Unset render
+states (zero) are treated as those D3D9 defaults; explicit alpha/additive
+blend values map to `BlendMode::Alpha`/`Additive`.
+
+## Explicitly unsupported (no silent success)
+
+All entries below return `D3DERR_NOTAVAILABLE` with output pointers cleared
+where applicable (slot 116 keeps the shared arity-correct stub and returns
+`E_NOTIMPL`); out-of-range arguments on supported methods return
+`D3DERR_INVALIDCALL` or `E_INVALIDARG`.
+
+| Slots | Wine method(s) | Reason |
+| --- | --- | --- |
+| 18 | `GetBackBuffer` | swap-chain surfaces not exposed |
+| 19 | `GetRasterStatus` | no swap-chain raster status |
+| 20 | `SetDialogBoxMode` | window integration not implemented |
+| 24 | `CreateVolumeTexture` | volume textures not in `ov::Backend` |
+| 25 | `CreateCubeTexture` | cube textures not in `ov::Backend` |
+| 28, 29 | `CreateRenderTarget`, `CreateDepthStencilSurface` | arbitrary render targets/depth stencils not in this surface set |
+| 37, 38 | `SetRenderTarget`, `GetRenderTarget` | single implicit back buffer only |
+| 39 | `SetDepthStencilSurface` | no selectable depth surface |
+| 55, 56 | `SetClipPlane`, `GetClipPlane` | user clip planes not translated |
+| 85 | `ProcessVertices` | shader/vertex-declaration pipeline absent |
+| 86-88 | `CreateVertexDeclaration`, `SetVertexDeclaration`, `GetVertexDeclaration` | no declaration support in `ov::Backend` |
+| 91-99 | vertex shader create/set/get and F/I/B constants | no shader support in `ov::Backend` |
+| 106-114 | pixel shader create/set/get and F/I/B constants | no shader support in `ov::Backend` |
+| 115, 117 | `DrawRectPatch`, `DeletePatch` | patch tessellation not implemented |
+| 116 | `DrawTriPatch` | arity-correct stub returns `E_NOTIMPL`, shared ABI contract |
+
+Additional stubs with correct arity (no functionality): slots 9-15
+(creation parameters, cursor and swap-chain access), 21-22 (gamma ramp),
+40 (`GetDepthStencilSurface`), 71-74 (palette access), 77-80 (software vertex
+processing and NPatch mode), 102-103 (stream source frequency).
+
+`D3DRS_*` values outside the D3D9 set, invalid primitive types, invalid
+index formats and out-of-range vertex/index references are rejected rather
+than approximated.
