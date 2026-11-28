@@ -1913,6 +1913,7 @@ void testDrawV1Semantics() {
   CHECK(method<Lock>(primary, 25)(primary, nullptr, &flipped, 0, nullptr) == ov::S_OK);
   CHECK(static_cast<ov::u32 *>(flipped.surface)[0] == 0xff222222);
   CHECK(method<Release>(back, 2)(back) == 1);
+  CHECK(method<Release>(back, 2)(back) == 0);
   CHECK(method<Release>(primary, 2)(primary) == 0);
   CHECK(method<Release>(draw, 2)(draw) == 0);
 }
