@@ -314,6 +314,118 @@ void testCapi() {
   ov_surface_destroy(surface);
 }
 
+void testCapiBreadth() {
+  CHECK(std::strcmp(ov_version(), "0.1.0") == 0);
+
+  OVSurface *sized = ov_surface_create(7, 5, OV_FORMAT_ARGB8888);
+  CHECK(sized != nullptr);
+  CHECK(ov_surface_width(sized) == 7);
+  CHECK(ov_surface_height(sized) == 5);
+  ov_surface_clear(sized, 0xff000000);
+  ov_surface_set(sized, 2, 1, 0xff00aabb);
+  CHECK(ov_surface_pixel(sized, 2, 1) == 0xff00aabb);
+  CHECK(ov_surface_pixel(sized, 3, 1) == 0xff000000);
+  ov_surface_destroy(sized);
+
+  OVSurface *src = ov_surface_create(2, 2, OV_FORMAT_ARGB8888);
+  OVSurface *dst = ov_surface_create(4, 4, OV_FORMAT_ARGB8888);
+  CHECK(src != nullptr && dst != nullptr);
+  ov_surface_clear(src, 0xff000000);
+  ov_surface_set(src, 0, 0, 0xffff0000);
+  ov_surface_set(src, 1, 1, 0xff00ff00);
+  ov_surface_clear(dst, 0xff0000ff);
+  CHECK(ov_surface_blit(dst, src, 0, 0, 2, 2, 1, 1, 2, 2, 0) == 1);
+  CHECK(ov_surface_pixel(dst, 1, 1) == 0xffff0000);
+  CHECK(ov_surface_pixel(dst, 2, 2) == 0xff00ff00);
+  CHECK(ov_surface_blit(dst, src, 0, 0, 2, 2, 0, 0, 4, 4, 0) == 0);
+  CHECK(ov_surface_blit(dst, src, 0, 0, 0, 0, 0, 0, 0, 0, 0) == 0);
+  CHECK(ov_surface_blit(dst, src, 0, 0, 2, 2, 0, 0, 4, 4, 4) == 1);
+  CHECK(ov_surface_pixel(dst, 3, 3) == 0xff00ff00);
+  ov_surface_destroy(src);
+  ov_surface_destroy(dst);
+
+  auto setVertex = [](float *v, float x, float y, float z, ov::u32 argb) {
+    v[0] = x;
+    v[1] = y;
+    v[2] = z;
+    v[3] = 1;
+    v[4] = 0;
+    v[5] = 0;
+    v[6] = 1;
+    std::memcpy(&v[7], &argb, sizeof(argb));
+    v[8] = 0;
+    v[9] = 0;
+  };
+  float line[20];
+  setVertex(&line[0], -1, 0, 0, 0xffff0000);
+  setVertex(&line[10], 1, 0, 0, 0xffff0000);
+
+  OVSurface *target = ov_surface_create(32, 32, OV_FORMAT_ARGB8888);
+  CHECK(target != nullptr);
+  OVRasterizer *raster = ov_rasterizer_create(target);
+  CHECK(raster != nullptr);
+  ov_rasterizer_clear(raster, 0xff000000, 1.0f);
+  ov_rasterizer_set_depth_test(raster, 0);
+  ov_rasterizer_draw_lines(raster, line, 2);
+  CHECK(ov_surface_pixel(target, 16, 16) == 0xffff0000);
+  CHECK(ov_surface_pixel(target, 16, 4) == 0xff000000);
+
+  ov_surface_clear(target, 0xff000000);
+  ov_rasterizer_set_viewport(raster, 8, 8, 16, 16);
+  ov_rasterizer_draw_lines(raster, line, 2);
+  CHECK(ov_surface_pixel(target, 16, 16) == 0xffff0000);
+  CHECK(ov_surface_pixel(target, 4, 16) == 0xff000000);
+  CHECK(ov_surface_pixel(target, 28, 16) == 0xff000000);
+  ov_rasterizer_destroy(raster);
+  ov_surface_destroy(target);
+
+  float triangle[30];
+  setVertex(&triangle[0], -1, -1, 0.8f, 0xffff0000);
+  setVertex(&triangle[10], 1, -1, 0.8f, 0xffff0000);
+  setVertex(&triangle[20], 0, 1, 0.8f, 0xffff0000);
+  target = ov_surface_create(64, 64, OV_FORMAT_ARGB8888);
+  CHECK(target != nullptr);
+  raster = ov_rasterizer_create(target);
+  CHECK(raster != nullptr);
+  ov_rasterizer_clear(raster, 0xff000000, 1.0f);
+  ov_rasterizer_set_depth_test(raster, 0);
+  ov_rasterizer_set_fog(raster, 1, 0xff00ff00, 0.0f, 0.5f);
+  ov_rasterizer_draw_triangles(raster, triangle, 3);
+  const ov::u32 fogPixel = ov_surface_pixel(target, 32, 32);
+  CHECK(((fogPixel >> 8) & 0xff) > 0x80);
+  CHECK(((fogPixel >> 16) & 0xff) < 0x40);
+  ov_surface_clear(target, 0xff000000);
+  ov_rasterizer_set_fog(raster, 0, 0xff00ff00, 0.0f, 0.5f);
+  ov_rasterizer_draw_triangles(raster, triangle, 3);
+  CHECK(((ov_surface_pixel(target, 32, 32) >> 16) & 0xff) > 0x80);
+  ov_rasterizer_destroy(raster);
+  ov_surface_destroy(target);
+
+  const char *path = "/tmp/opencode/ov_test_capi_config.ini";
+  std::FILE *file = std::fopen(path, "w");
+  CHECK(file != nullptr);
+  if (file != nullptr) {
+    std::fputs("[general]\nfullscreen=true\nbackend=software\n", file);
+    std::fclose(file);
+  }
+  OVConfig *config = ov_config_load(path);
+  CHECK(config != nullptr);
+  if (config != nullptr) {
+    CHECK(ov_config_get_bool(config, "general.fullscreen", 0) == 1);
+    CHECK(ov_config_get_bool(config, "general.missing", 1) == 1);
+    CHECK(ov_config_get_bool(config, "general.missing", 0) == 0);
+    ov_config_set_bool(config, "general.fullscreen", 0);
+    CHECK(ov_config_get_bool(config, "general.fullscreen", 1) == 0);
+    ov_config_set_bool(config, "general.fullscreen", 1);
+    CHECK(ov_config_get_bool(config, "general.fullscreen", 0) == 1);
+    CHECK(std::strcmp(ov_config_get_string(config, "general.backend", "fallback"), "software") == 0);
+    CHECK(std::strcmp(ov_config_get_string(config, "general.missing", "fallback"), "fallback") == 0);
+    ov_config_set_string(config, "general.backend", "vulkan");
+    CHECK(std::strcmp(ov_config_get_string(config, "general.backend", "fallback"), "vulkan") == 0);
+    ov_config_free(config);
+  }
+}
+
 void testD3dAbi() {
   using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
   using Release = ov::ULONG (*)(void *);
@@ -2595,6 +2707,7 @@ int main() {
   testDrawV1Semantics();
   testDraw2345Abi();
   testCapi();
+  testCapiBreadth();
   testD3dAbi();
   testD3d7VertexBuffer();
   testD3d7StateBlocks();
