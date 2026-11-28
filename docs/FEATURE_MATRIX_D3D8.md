@@ -47,8 +47,10 @@
 | 85 | `SetIndices` | stub for legacy test/vtable compatibility |
 | 87–96 | pixel shaders, patches, and patch deletion | stub |
 
-`DrawIndexedPrimitive` (slot 71) reads the bound index buffer; because slot 85 is a stub, use
-`DrawIndexedPrimitiveUP` (slot 73) for indexed draws. `GetIndices` (slot 86) reports no buffer.
+`DrawIndexedPrimitive` (slot 71) decodes and submits bound-index draws; because slot 85
+(`SetIndices`) is a stub, a D3D8 caller cannot bind an index buffer, so the matrix scores it
+`Approximated`. `DrawIndexedPrimitiveUP` (slot 73) takes indices directly and is fully usable.
+`GetIndices` (slot 86) reports no buffer.
 
 Other approximations:
 
