@@ -1,0 +1,708 @@
+#include "ov/backend.h"
+#include "ov/compat/com_stubs.h"
+#include "ov/compat/d3d12_abi.h"
+#include <cassert>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#if defined(__linux__)
+#include <dlfcn.h>
+#endif
+
+#define CHECK(expr)                                                                                \
+  do {                                                                                             \
+    if (!(expr)) {                                                                                 \
+      std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr);                                 \
+      ++failures;                                                                                  \
+    }                                                                                              \
+  } while (0)
+
+namespace A = ov::abi;
+
+namespace ov {
+namespace d3d12 {
+
+using Vtbl = compat::Vtbl<64>;
+enum class ObjectKind {
+  Device,
+  Resource,
+  DescriptorHeap,
+  CommandAllocator,
+  CommandList,
+  CommandQueue,
+  Debug,
+  PipelineState,
+  RootSignature,
+  Fence,
+  QueryHeap,
+  NativeHeap
+};
+const int *arityTable(ObjectKind kind, size_t *count);
+const Vtbl *vtblFor(ObjectKind kind);
+std::shared_ptr<Backend> selectBackend(BackendKind *selected, const char **reason);
+HRESULT presentSurface(const Surface &surface, Backend *backend, BackendKind *selected);
+bool listState(void *face, BackendState *out);
+
+} // namespace d3d12
+} // namespace ov
+
+namespace {
+
+int failures = 0;
+
+template <typename Fn> Fn method(void *face, size_t slot) {
+  return reinterpret_cast<Fn>((*reinterpret_cast<void ***>(face))[slot]);
+}
+
+using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+using Ref = ov::ULONG (*)(void *);
+using NoArgs = ov::HRESULT (*)(void *);
+
+bool fakeEnabled = false;
+ov::BackendKind fakeKind = ov::BackendKind::Vulkan;
+int factoryCalls = 0;
+
+class FakeBackend final : public ov::Backend {
+public:
+  explicit FakeBackend(ov::BackendKind kind) : kind_(kind) {}
+
+  ov::BackendKind kind() const override { return kind_; }
+  ov::Status initialize(const ov::BackendDesc &desc) override {
+    initialized = true;
+    lastDesc = desc;
+    return ov::Status::Ok;
+  }
+  bool available() const override { return true; }
+  const char *unavailableReason() const override { return "none"; }
+  ov::Status createTexture(int width, int height, ov::PixelFormat, const void *data,
+                           ov::u64 *handle) override {
+    ++createTextureCalls;
+    if (!handle)
+      return ov::Status::InvalidArgument;
+    *handle = ++nextHandle;
+    if (data)
+      lastPixels.assign(static_cast<const unsigned char *>(data),
+                        static_cast<const unsigned char *>(data) +
+                            static_cast<size_t>(width) * height * 4);
+    return ov::Status::Ok;
+  }
+  ov::Status updateTexture(ov::u64, int, int, const void *) override { return ov::Status::Ok; }
+  ov::Status createBuffer(const void *data, size_t bytes, ov::u64 *handle) override {
+    ++createBufferCalls;
+    if (!handle)
+      return ov::Status::InvalidArgument;
+    *handle = ++nextHandle;
+    if (data)
+      lastPixels.assign(static_cast<const unsigned char *>(data),
+                        static_cast<const unsigned char *>(data) + bytes);
+    return ov::Status::Ok;
+  }
+  ov::Status updateBuffer(ov::u64, const void *, size_t) override { return ov::Status::Ok; }
+  ov::Status destroyResource(ov::u64 handle) override {
+    if (!handle)
+      return ov::Status::InvalidArgument;
+    ++destroyCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status saveState(ov::BackendState *state) const override {
+    if (!state)
+      return ov::Status::InvalidArgument;
+    *state = saved;
+    return ov::Status::Ok;
+  }
+  ov::Status restoreState(const ov::BackendState &state) override {
+    saved = state;
+    ++restoreCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status clear(const ov::Color &, float) override { return ov::Status::Ok; }
+  ov::Status draw(ov::BackendPrimitive primitive, const ov::BackendVertex *, size_t count,
+                  ov::u64, const ov::u32 *, size_t) override {
+    ++drawCalls;
+    lastPrimitive = primitive;
+    lastCount = count;
+    return ov::Status::Ok;
+  }
+  ov::Status present() override {
+    ++presentCalls;
+    return ov::Status::Ok;
+  }
+  ov::Surface *frontSurface() override { return nullptr; }
+
+  ov::BackendKind kind_;
+  bool initialized = false;
+  ov::BackendDesc lastDesc{};
+  ov::BackendState saved{};
+  std::vector<unsigned char> lastPixels;
+  ov::u64 nextHandle = 0;
+  int createTextureCalls = 0;
+  int createBufferCalls = 0;
+  int destroyCalls = 0;
+  int restoreCalls = 0;
+  int drawCalls = 0;
+  int presentCalls = 0;
+  ov::BackendPrimitive lastPrimitive = ov::BackendPrimitive::TriangleList;
+  size_t lastCount = 0;
+};
+
+constexpr ov::u32 D3D12_CULL_BACK_VALUE = 3;
+constexpr ov::u32 D3D12_DEPTH_WRITE_ALL_VALUE = 1;
+constexpr ov::u32 D3D12_BLEND_SRC_ALPHA_VALUE = 5;
+constexpr ov::u32 D3D12_BLEND_INV_SRC_ALPHA_VALUE = 6;
+constexpr ov::u32 D3D12_BLEND_OP_ADD_VALUE = 1;
+constexpr ov::u32 D3D12_FILL_SOLID_VALUE = 3;
+constexpr ov::u32 D3D12_CULL_NONE_VALUE = 1;
+
+const ov::Guid IID_ID3D12PipelineStateForTest = {
+    0x765a30f3, 0xf624, 0x4c6f, {0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45}};
+
+struct RenderTargetBlend {
+  ov::u32 blendEnable = 0;
+  ov::u32 logicOpEnable = 0;
+  ov::u32 srcBlend = 0;
+  ov::u32 destBlend = 0;
+  ov::u32 blendOp = 0;
+  ov::u32 srcBlendAlpha = 0;
+  ov::u32 destBlendAlpha = 0;
+  ov::u32 blendOpAlpha = 0;
+  ov::u32 logicOp = 0;
+  ov::u8 writeMask = 0;
+  ov::u8 padding[3]{};
+};
+
+struct BlendDesc {
+  ov::u32 alphaToCoverage = 0;
+  ov::u32 independentBlend = 0;
+  RenderTargetBlend target[8]{};
+};
+
+struct RasterizerDesc {
+  ov::u32 fillMode = D3D12_FILL_SOLID_VALUE;
+  ov::u32 cullMode = D3D12_CULL_NONE_VALUE;
+  ov::u32 frontCounterClockwise = 0;
+  ov::i32 depthBias = 0;
+  float depthBiasClamp = 0;
+  float slopeScaledDepthBias = 0;
+  ov::u32 depthClipEnable = 1;
+  ov::u32 multisampleEnable = 0;
+  ov::u32 antialiasedLineEnable = 0;
+  ov::u32 forcedSampleCount = 0;
+  ov::u32 conservativeRaster = 0;
+};
+
+struct DepthStencilOp {
+  ov::u32 failOp = 1;
+  ov::u32 depthFailOp = 1;
+  ov::u32 passOp = 1;
+  ov::u32 func = 3;
+};
+
+struct DepthStencilDesc {
+  ov::u32 depthEnable = 0;
+  ov::u32 depthWriteMask = 0;
+  ov::u32 depthFunc = 3;
+  ov::u32 stencilEnable = 0;
+  ov::u8 stencilReadMask = 0xff;
+  ov::u8 stencilWriteMask = 0xff;
+  ov::u8 padding[2]{};
+  DepthStencilOp front{};
+  DepthStencilOp back{};
+};
+
+struct ShaderByteCode {
+  const void *bytecode = nullptr;
+  size_t length = 0;
+};
+
+struct StreamOutput {
+  const void *declaration = nullptr;
+  ov::u32 entryCount = 0;
+  ov::u32 padding0 = 0;
+  const void *strides = nullptr;
+  ov::u32 strideCount = 0;
+  ov::u32 rasterizedStream = 0;
+};
+
+struct PipelinePrefix {
+  const void *rootSignature = nullptr;
+  ShaderByteCode vs{};
+  ShaderByteCode ps{};
+  ShaderByteCode ds{};
+  ShaderByteCode hs{};
+  ShaderByteCode gs{};
+  StreamOutput streamOutput{};
+  BlendDesc blend{};
+  ov::u32 sampleMask = 0;
+  ov::u32 padding0 = 0;
+  RasterizerDesc rasterizer{};
+  DepthStencilDesc depthStencil{};
+};
+
+static_assert(sizeof(PipelinePrefix) == 552, "pipeline prefix layout");
+
+void testLayoutAndArity() {
+  static_assert(sizeof(A::D3D12SampleDesc) == 8, "D3D12_SAMPLE_DESC");
+  static_assert(sizeof(A::D3D12CommandQueueDesc) == 16, "D3D12_COMMAND_QUEUE_DESC");
+  static_assert(sizeof(A::D3D12HeapProperties) == 20, "D3D12_HEAP_PROPERTIES");
+  static_assert(sizeof(A::D3D12ResourceDesc) == 56, "D3D12_RESOURCE_DESC");
+  static_assert(sizeof(A::D3D12DescriptorHeapDesc) == 16, "D3D12_DESCRIPTOR_HEAP_DESC");
+  static_assert(sizeof(A::D3D12Range) == 16, "D3D12_RANGE");
+  static_assert(sizeof(A::D3D12CpuDescriptorHandle) == 8, "D3D12_CPU_DESCRIPTOR_HANDLE");
+  static_assert(sizeof(A::D3D12GpuDescriptorHandle) == 8, "D3D12_GPU_DESCRIPTOR_HANDLE");
+  static_assert(sizeof(A::D3D12VertexBufferView) == 16, "D3D12_VERTEX_BUFFER_VIEW");
+  static_assert(sizeof(A::D3D12Viewport) == 24, "D3D12_VIEWPORT");
+  static_assert(offsetof(A::D3D12ResourceDesc, dimension) == 0, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, alignment) == 8, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, width) == 16, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, height) == 24, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, depthOrArraySize) == 28, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, mipLevels) == 30, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, format) == 32, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, sampleDesc) == 36, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, layout) == 44, "field order");
+  static_assert(offsetof(A::D3D12ResourceDesc, flags) == 48, "field order");
+  static_assert(offsetof(A::D3D12VertexBufferView, bufferLocation) == 0, "field order");
+  static_assert(offsetof(A::D3D12VertexBufferView, sizeInBytes) == 8, "field order");
+  static_assert(offsetof(A::D3D12VertexBufferView, strideInBytes) == 12, "field order");
+
+  const ov::Guid deviceGuid = {0x189819f1, 0x1db6, 0x4b57,
+                               {0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7}};
+  const ov::Guid queueGuid = {0x0ec870a6, 0x5d7e, 0x4c22,
+                              {0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed}};
+  const ov::Guid resourceGuid = {0x696442be, 0xa72e, 0x4059,
+                                 {0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad}};
+  const ov::Guid heapGuid = {0x8efb471d, 0x616c, 0x4f49,
+                             {0x90, 0xf7, 0x12, 0x7b, 0xb7, 0x63, 0xfa, 0x51}};
+  const ov::Guid allocatorGuid = {0x6102dee4, 0xaf59, 0x4b09,
+                                  {0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24}};
+  const ov::Guid listGuid = {0x5b160d0f, 0xac1b, 0x4185,
+                             {0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55}};
+  const ov::Guid debugGuid = {0x344488b7, 0x6846, 0x474b,
+                              {0xb9, 0x89, 0xf0, 0x27, 0x44, 0x82, 0x45, 0xe0}};
+  CHECK(A::IID_ID3D12Device == deviceGuid);
+  CHECK(A::IID_ID3D12CommandQueue == queueGuid);
+  CHECK(A::IID_ID3D12Resource == resourceGuid);
+  CHECK(A::IID_ID3D12DescriptorHeap == heapGuid);
+  CHECK(A::IID_ID3D12CommandAllocator == allocatorGuid);
+  CHECK(A::IID_ID3D12GraphicsCommandList == listGuid);
+  CHECK(A::IID_ID3D12Debug == debugGuid);
+
+  const int deviceExpected[44] = {
+      2, 0, 0, 3, 3, 2, 1, 0, 3, 3, 3, 3, 6, 3, 3, 1, 5, 2, 3, 4, 3, 3,
+      2, 7, 4, 5, 4, 7, 3, 7, 5, 5, 3, 3, 2, 2, 3, 0, 8, 3, 1, 4, 7, 1};
+  const int resourceExpected[15] = {2, 0, 0, 3, 3, 2, 1, 2, 3, 2, 1, 0, 5, 5, 2};
+  const int heapExpected[11] = {2, 0, 0, 3, 3, 2, 1, 2, 1, 1, 1};
+  const int allocatorExpected[9] = {2, 0, 0, 3, 3, 2, 1, 2, 0};
+  const int listExpected[60] = {
+      2, 0, 0, 3, 3, 2, 1, 2, 0, 0, 2, 1, 4, 5, 3, 5, 6, 2, 6, 5, 1, 2, 2, 1, 1, 1,
+      2, 1, 2, 1, 1, 2, 2, 3, 3, 4, 4, 2, 2, 2, 2, 2, 2, 1, 3, 3, 4, 6, 4, 6,
+      6, 2, 3, 3, 6, 3, 3, 3, 0, 6};
+  const int queueExpected[19] = {2, 0, 0, 3, 3, 2, 1, 2, 10, 6, 2, 3, 3, 0, 2, 2, 1, 2, 1};
+  const int debugExpected[4] = {2, 0, 0, 0};
+
+  struct Table {
+    ov::d3d12::ObjectKind kind;
+    size_t count;
+    const int *expected;
+  };
+  const Table tables[] = {
+      {ov::d3d12::ObjectKind::Device, 44, deviceExpected},
+      {ov::d3d12::ObjectKind::Resource, 15, resourceExpected},
+      {ov::d3d12::ObjectKind::DescriptorHeap, 11, heapExpected},
+      {ov::d3d12::ObjectKind::CommandAllocator, 9, allocatorExpected},
+      {ov::d3d12::ObjectKind::CommandList, 60, listExpected},
+      {ov::d3d12::ObjectKind::CommandQueue, 19, queueExpected},
+      {ov::d3d12::ObjectKind::Debug, 4, debugExpected},
+  };
+  void *device = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) == ov::S_OK);
+  for (const Table &table : tables) {
+    size_t count = 0;
+    const int *arity = ov::d3d12::arityTable(table.kind, &count);
+    CHECK(arity != nullptr);
+    CHECK(count == table.count);
+    const ov::d3d12::Vtbl *vtbl = ov::d3d12::vtblFor(table.kind);
+    CHECK(vtbl != nullptr);
+    for (size_t i = 0; i < count; ++i) {
+      CHECK(arity[i] == table.expected[i]);
+      CHECK((*vtbl)[i] != nullptr);
+    }
+  }
+
+  auto callStub = [](void *face, size_t slot) {
+    using Stub = ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *,
+                                 void *, void *, void *);
+    const auto fn = method<Stub>(face, slot);
+    return fn(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+              nullptr, nullptr);
+  };
+  const size_t deviceImplemented[] = {0,  1,  2,  7,  8,  9,  10, 12, 14, 15, 16, 17,
+                                      18, 19, 20, 21, 22, 23, 24, 27, 28, 36, 39};
+  for (size_t slot = 0; slot < 44; ++slot) {
+    bool implemented = false;
+    for (size_t index : deviceImplemented)
+      if (index == slot)
+        implemented = true;
+    if (!implemented)
+      CHECK(callStub(device, slot) == ov::E_NOTIMPL);
+  }
+  CHECK(method<NoArgs>(device, 37)(device) == ov::E_NOTIMPL);
+  CHECK(method<Ref>(device, 2)(device) == 0);
+}
+
+void testResourceLifecycle() {
+  void *device = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) == ov::S_OK);
+
+  A::D3D12HeapProperties properties{};
+  properties.type = A::D3D12_HEAP_TYPE_DEFAULT;
+  A::D3D12ResourceDesc desc{};
+  desc.dimension = A::D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  desc.width = 8;
+  desc.height = 8;
+  desc.depthOrArraySize = 1;
+  desc.mipLevels = 1;
+  desc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.sampleDesc.count = 1;
+  desc.layout = A::D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+  void *resource = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12HeapProperties *, ov::u32,
+                               const A::D3D12ResourceDesc *, ov::u32, const void *,
+                               const ov::Guid &, void **)>(device, 27)(
+            device, &properties, A::D3D12_HEAP_FLAG_NONE, &desc, A::D3D12_RESOURCE_STATE_COMMON,
+            nullptr, A::IID_ID3D12Resource, &resource) == ov::S_OK);
+  CHECK(resource != nullptr);
+
+  A::D3D12ResourceDesc roundTrip{};
+  CHECK(method<ov::HRESULT (*)(void *, A::D3D12ResourceDesc *)>(resource, 10)(resource,
+                                                                               &roundTrip) == ov::S_OK);
+  CHECK(roundTrip.width == 8 && roundTrip.height == 8 && roundTrip.format == desc.format);
+
+  void *bytes = nullptr;
+  using Map = ov::HRESULT (*)(void *, ov::UINT, const A::D3D12Range *, void **);
+  CHECK(method<Map>(resource, 8)(resource, 0, nullptr, &bytes) == ov::S_OK);
+  CHECK(bytes != nullptr);
+  CHECK(method<ov::u64 (*)(void *)>(resource, 11)(resource) == reinterpret_cast<ov::u64>(bytes));
+  static_cast<ov::u32 *>(bytes)[0] = 0xff123456;
+  method<void (*)(void *, ov::UINT, const A::D3D12Range *)>(resource, 9)(resource, 0, nullptr);
+  CHECK(static_cast<ov::u32 *>(bytes)[0] == 0xff123456);
+
+  void *qi = nullptr;
+  CHECK(method<Query>(resource, 0)(resource, A::IID_ID3D12Pageable, &qi) == ov::S_OK);
+  CHECK(method<Ref>(qi, 2)(qi) == 1);
+  CHECK(method<Ref>(resource, 2)(resource) == 0);
+
+  A::D3D12DescriptorHeapDesc heapDesc{};
+  heapDesc.type = A::D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+  heapDesc.numDescriptors = 2;
+  void *heap = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12DescriptorHeapDesc *, const ov::Guid &,
+                               void **)>(device, 14)(device, &heapDesc,
+                                                     A::IID_ID3D12DescriptorHeap, &heap) == ov::S_OK);
+  const auto cpu = method<A::D3D12CpuDescriptorHandle (*)(void *)>(heap, 9)(heap);
+  const ov::UINT increment = method<ov::UINT (*)(void *, ov::u32)>(device, 15)(
+      device, A::D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+  A::D3D12CpuDescriptorHandle second = cpu;
+  second.ptr += increment;
+  CHECK(cpu.ptr != 0 && second.ptr > cpu.ptr);
+  A::D3D12DescriptorHeapDesc readBack{};
+  CHECK(method<ov::HRESULT (*)(void *, A::D3D12DescriptorHeapDesc *)>(heap, 8)(heap, &readBack) ==
+        ov::S_OK);
+  CHECK(readBack.numDescriptors == 2);
+  CHECK(method<Ref>(heap, 2)(heap) == 0);
+  CHECK(method<Ref>(device, 2)(device) == 0);
+}
+
+void testCommandReplay() {
+  fakeEnabled = false;
+  void *device = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) == ov::S_OK);
+
+  A::D3D12CommandQueueDesc queueDesc{};
+  queueDesc.type = A::D3D12_COMMAND_LIST_TYPE_DIRECT;
+  void *queue = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12CommandQueueDesc *, const ov::Guid &,
+                               void **)>(device, 8)(device, &queueDesc, A::IID_ID3D12CommandQueue,
+                                                    &queue) == ov::S_OK);
+  void *allocator = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::u32, const ov::Guid &, void **)>(device, 9)(
+            device, A::D3D12_COMMAND_LIST_TYPE_DIRECT, A::IID_ID3D12CommandAllocator,
+            &allocator) == ov::S_OK);
+  void *list = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, ov::u32, void *, void *, const ov::Guid &,
+                               void **)>(device, 12)(device, 0,
+                                                     A::D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                                     nullptr, A::IID_ID3D12GraphicsCommandList,
+                                                     &list) == ov::S_OK);
+
+  A::D3D12HeapProperties props{};
+  props.type = A::D3D12_HEAP_TYPE_DEFAULT;
+  auto createTexture = [&](int size, ov::u32 flags, void **out) {
+    A::D3D12ResourceDesc desc{};
+    desc.dimension = A::D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.width = static_cast<ov::u64>(size);
+    desc.height = static_cast<ov::u32>(size);
+    desc.depthOrArraySize = 1;
+    desc.mipLevels = 1;
+    desc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.sampleDesc.count = 1;
+    desc.layout = A::D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    desc.flags = flags;
+    return method<ov::HRESULT (*)(void *, const A::D3D12HeapProperties *, ov::u32,
+                                  const A::D3D12ResourceDesc *, ov::u32, const void *,
+                                  const ov::Guid &, void **)>(device, 27)(
+        device, &props, A::D3D12_HEAP_FLAG_NONE, &desc, A::D3D12_RESOURCE_STATE_COMMON, nullptr,
+        A::IID_ID3D12Resource, out);
+  };
+  void *target = nullptr;
+  void *copy = nullptr;
+  CHECK(createTexture(64, A::D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, &target) == ov::S_OK);
+  CHECK(createTexture(64, 0, &copy) == ov::S_OK);
+
+  A::D3D12ResourceDesc vbDesc{};
+  vbDesc.dimension = A::D3D12_RESOURCE_DIMENSION_BUFFER;
+  vbDesc.width = 30;
+  vbDesc.height = 1;
+  vbDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  vbDesc.sampleDesc.count = 1;
+  vbDesc.layout = A::D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  void *verticesResource = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12HeapProperties *, ov::u32,
+                               const A::D3D12ResourceDesc *, ov::u32, const void *,
+                               const ov::Guid &, void **)>(device, 27)(
+            device, &props, A::D3D12_HEAP_FLAG_NONE, &vbDesc, A::D3D12_RESOURCE_STATE_COMMON,
+            nullptr, A::IID_ID3D12Resource, &verticesResource) == ov::S_OK);
+
+  void *mapped = nullptr;
+  using Map = ov::HRESULT (*)(void *, ov::UINT, const A::D3D12Range *, void **);
+  CHECK(method<Map>(verticesResource, 8)(verticesResource, 0, nullptr, &mapped) == ov::S_OK);
+  float vertices[30] = {-1, -1, 0, 1, 0, 0, 1, 0, 0, 0,  1, -1, 0, 1, 0, 0, 1, 0, 1, 0,
+                        0,  1,  0, 1, 0, 0, 1, 0, 0, 0.5f};
+  const ov::u32 red = 0xffff0000;
+  for (int i = 0; i < 3; ++i)
+    std::memcpy(&vertices[i * 10 + 7], &red, sizeof(red));
+  std::memcpy(mapped, vertices, sizeof(vertices));
+  method<void (*)(void *, ov::UINT, const A::D3D12Range *)>(verticesResource, 9)(verticesResource, 0,
+                                                                                 nullptr);
+
+  A::D3D12DescriptorHeapDesc heapDesc{};
+  heapDesc.type = A::D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+  heapDesc.numDescriptors = 1;
+  void *heap = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12DescriptorHeapDesc *, const ov::Guid &,
+                               void **)>(device, 14)(device, &heapDesc,
+                                                     A::IID_ID3D12DescriptorHeap, &heap) == ov::S_OK);
+  const auto rtv = method<A::D3D12CpuDescriptorHandle (*)(void *)>(heap, 9)(heap);
+  method<void (*)(void *, void *, const void *, A::D3D12CpuDescriptorHandle)>(device, 20)(
+      device, target, nullptr, rtv);
+
+  method<void (*)(void *, ov::u32)>(list, 20)(list, A::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  const A::D3D12Viewport viewport{0, 0, 64, 64, 0, 1};
+  method<void (*)(void *, ov::UINT, const A::D3D12Viewport *)>(list, 21)(list, 1, &viewport);
+  const ov::Rect scissor{0, 0, 64, 64};
+  method<void (*)(void *, ov::UINT, const ov::Rect *)>(list, 22)(list, 1, &scissor);
+  A::D3D12VertexBufferView view{};
+  view.bufferLocation = reinterpret_cast<ov::u64>(mapped);
+  view.sizeInBytes = sizeof(vertices);
+  view.strideInBytes = 10 * sizeof(float);
+  method<void (*)(void *, ov::UINT, ov::UINT, const A::D3D12VertexBufferView *)>(list, 44)(
+      list, 0, 1, &view);
+  const A::D3D12CpuDescriptorHandle targets[1] = {rtv};
+  method<void (*)(void *, ov::UINT, const A::D3D12CpuDescriptorHandle *, ov::BOOL,
+                  const A::D3D12CpuDescriptorHandle *)>(list, 46)(list, 1, targets, 0, nullptr);
+  const float green[4] = {0, 1, 0, 1};
+  method<void (*)(void *, A::D3D12CpuDescriptorHandle, const float *, ov::UINT,
+                  const ov::Rect *)>(list, 48)(list, rtv, green, 0, nullptr);
+  method<void (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::UINT)>(list, 12)(list, 3, 1, 0, 0);
+  CHECK(method<NoArgs>(list, 9)(list) == ov::S_OK);
+
+  void *lists[1] = {list};
+  method<void (*)(void *, ov::UINT, void *const *)>(queue, 10)(queue, 1, lists);
+  void *pixels = nullptr;
+  CHECK(method<Map>(target, 8)(target, 0, nullptr, &pixels) == ov::S_OK);
+  const auto *words = static_cast<const ov::u32 *>(pixels);
+  CHECK(words[32 * 64 + 32] == red);
+  CHECK(words[0] == 0xff00ff00);
+
+  // CopyResource replays through the same queue and mirrors the result.
+  void *copyList = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, ov::u32, void *, void *, const ov::Guid &,
+                               void **)>(device, 12)(device, 0,
+                                                     A::D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                                     nullptr, A::IID_ID3D12GraphicsCommandList,
+                                                     &copyList) == ov::S_OK);
+  method<void (*)(void *, void *, void *)>(copyList, 17)(copyList, copy, target);
+  CHECK(method<NoArgs>(copyList, 9)(copyList) == ov::S_OK);
+  lists[0] = copyList;
+  method<void (*)(void *, ov::UINT, void *const *)>(queue, 10)(queue, 1, lists);
+  void *copied = nullptr;
+  CHECK(method<Map>(copy, 8)(copy, 0, nullptr, &copied) == ov::S_OK);
+  CHECK(static_cast<const ov::u32 *>(copied)[0] == 0xff00ff00);
+
+  CHECK(method<Ref>(copyList, 2)(copyList) == 0);
+  CHECK(method<Ref>(list, 2)(list) == 0);
+  CHECK(method<Ref>(heap, 2)(heap) == 0);
+  CHECK(method<Ref>(verticesResource, 2)(verticesResource) == 0);
+  CHECK(method<Ref>(copy, 2)(copy) == 0);
+  CHECK(method<Ref>(target, 2)(target) == 0);
+  CHECK(method<Ref>(allocator, 2)(allocator) == 0);
+  CHECK(method<Ref>(queue, 2)(queue) == 0);
+  CHECK(method<Ref>(device, 2)(device) == 0);
+}
+
+void testStateRoundTrip() {
+  fakeEnabled = true;
+  fakeKind = ov::BackendKind::Vulkan;
+  factoryCalls = 0;
+
+  void *device = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) == ov::S_OK);
+  CHECK(factoryCalls > 0);
+
+  void *allocator = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::u32, const ov::Guid &, void **)>(device, 9)(
+            device, A::D3D12_COMMAND_LIST_TYPE_DIRECT, A::IID_ID3D12CommandAllocator,
+            &allocator) == ov::S_OK);
+  void *list = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, ov::u32, void *, void *, const ov::Guid &,
+                               void **)>(device, 12)(device, 0,
+                                                     A::D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                                     nullptr, A::IID_ID3D12GraphicsCommandList,
+                                                     &list) == ov::S_OK);
+
+  const A::D3D12Viewport viewport{2, 3, 40, 30, 0, 1};
+  method<void (*)(void *, ov::UINT, const A::D3D12Viewport *)>(list, 21)(list, 1, &viewport);
+  const ov::Rect scissor{4, 5, 24, 20};
+  method<void (*)(void *, ov::UINT, const ov::Rect *)>(list, 22)(list, 1, &scissor);
+  method<void (*)(void *, ov::u32)>(list, 20)(list, A::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+
+  PipelinePrefix prefix{};
+  prefix.blend.target[0].blendEnable = 1;
+  prefix.blend.target[0].srcBlend = D3D12_BLEND_SRC_ALPHA_VALUE;
+  prefix.blend.target[0].destBlend = D3D12_BLEND_INV_SRC_ALPHA_VALUE;
+  prefix.blend.target[0].blendOp = D3D12_BLEND_OP_ADD_VALUE;
+  prefix.rasterizer.cullMode = D3D12_CULL_BACK_VALUE;
+  prefix.depthStencil.depthEnable = 1;
+  prefix.depthStencil.depthWriteMask = D3D12_DEPTH_WRITE_ALL_VALUE;
+  void *pso = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const void *, const ov::Guid &, void **)>(device, 10)(
+            device, &prefix, IID_ID3D12PipelineStateForTest, &pso) == ov::S_OK);
+  CHECK(pso != nullptr);
+  method<void (*)(void *, void *)>(list, 25)(list, pso);
+
+  ov::BackendState state{};
+  CHECK(ov::d3d12::listState(list, &state));
+  CHECK(state.viewport.left == 2 && state.viewport.top == 3);
+  CHECK(state.viewport.right == 42 && state.viewport.bottom == 33);
+  CHECK(state.scissor.left == 4 && state.scissor.top == 5);
+  CHECK(state.scissor.right == 24 && state.scissor.bottom == 20);
+  CHECK(state.blend == ov::BlendMode::Alpha);
+  CHECK(state.cull == ov::CullMode::CounterClockwise);
+  CHECK(state.depthTest && state.depthWrite);
+
+  auto backend = ov::d3d12::selectBackend(nullptr, nullptr);
+  CHECK(backend != nullptr);
+  if (backend) {
+    CHECK(backend->restoreState(state) == ov::Status::Ok);
+    ov::BackendState roundTrip{};
+    CHECK(backend->saveState(&roundTrip) == ov::Status::Ok);
+    CHECK(roundTrip.viewport.left == state.viewport.left);
+    CHECK(roundTrip.scissor.right == state.scissor.right);
+    CHECK(roundTrip.blend == state.blend);
+    CHECK(roundTrip.cull == state.cull);
+    CHECK(roundTrip.depthTest == state.depthTest && roundTrip.depthWrite == state.depthWrite);
+  }
+  CHECK(method<Ref>(pso, 2)(pso) == 0);
+  CHECK(method<Ref>(list, 2)(list) == 0);
+  CHECK(method<Ref>(allocator, 2)(allocator) == 0);
+  CHECK(method<Ref>(device, 2)(device) == 0);
+  fakeEnabled = false;
+}
+
+void testPresentSelection() {
+  ov::Surface surface(4, 4, ov::PixelFormat::ARGB8888);
+  surface.clear(ov::makeColor(0xff112233));
+
+  fakeEnabled = true;
+  fakeKind = ov::BackendKind::Software;
+  ov::BackendKind selected = ov::BackendKind::Vulkan;
+  const char *reason = nullptr;
+  CHECK(ov::d3d12::selectBackend(&selected, &reason) == nullptr);
+  CHECK(selected == ov::BackendKind::Software);
+  CHECK(reason != nullptr);
+  auto software = std::make_unique<FakeBackend>(ov::BackendKind::Software);
+  CHECK(ov::d3d12::presentSurface(surface, software.get(), &selected) == ov::E_FAIL);
+  CHECK(software->presentCalls == 0);
+  CHECK(selected == ov::BackendKind::Software);
+
+  fakeKind = ov::BackendKind::Vulkan;
+  auto hardware = ov::d3d12::selectBackend(&selected, &reason);
+  CHECK(hardware != nullptr);
+  CHECK(selected == ov::BackendKind::Vulkan);
+  CHECK(ov::d3d12::presentSurface(surface, hardware.get(), &selected) == ov::S_OK);
+  CHECK(selected == ov::BackendKind::Vulkan);
+  auto *fake = static_cast<FakeBackend *>(hardware.get());
+  CHECK(fake->presentCalls == 1);
+  CHECK(fake->createTextureCalls >= 1);
+  CHECK(fake->lastDesc.width == 4 && fake->lastDesc.height == 4);
+  CHECK(fake->lastPixels.size() == 64);
+  CHECK(ov::d3d12::presentSurface(surface, nullptr, &selected) == ov::E_FAIL);
+
+  fakeEnabled = false;
+  reason = nullptr;
+  CHECK(ov::d3d12::selectBackend(&selected, &reason) == nullptr);
+  CHECK(reason != nullptr);
+}
+
+void testUnmangledExports() {
+  CHECK(&ov::D3D12CreateDevice != nullptr);
+  CHECK(&ov::D3D12GetDebugInterface != nullptr);
+#if defined(__linux__)
+  void *lib = dlopen("./libopenvoodoo.so", RTLD_NOW | RTLD_LOCAL);
+  void *handle = lib ? lib : RTLD_DEFAULT;
+  void *create = dlsym(handle, "D3D12CreateDevice");
+  void *debug = dlsym(handle, "D3D12GetDebugInterface");
+  CHECK(create == reinterpret_cast<void *>(&ov::D3D12CreateDevice));
+  CHECK(debug == reinterpret_cast<void *>(&ov::D3D12GetDebugInterface));
+  if (lib)
+    dlclose(lib);
+#endif
+}
+
+} // namespace
+
+// Weak so a real backend factory from backend.cpp wins when linked alongside.
+namespace ov {
+std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason)
+    __attribute__((weak));
+std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason) {
+  ++factoryCalls;
+  if (selected)
+    *selected = fakeEnabled ? fakeKind : BackendKind::Software;
+  if (reason)
+    *reason = fakeEnabled ? "fake backend" : "no fake backend";
+  if (!fakeEnabled)
+    return {};
+  return std::unique_ptr<Backend>(new FakeBackend(fakeKind));
+}
+} // namespace ov
+
+int main() {
+  testLayoutAndArity();
+  testResourceLifecycle();
+  testCommandReplay();
+  testStateRoundTrip();
+  testPresentSelection();
+  testUnmangledExports();
+  if (failures) {
+    std::fprintf(stderr, "%d checks failed\n", failures);
+    return 1;
+  }
+  std::printf("all D3D12 checks passed\n");
+  return 0;
+}
