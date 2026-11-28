@@ -1,0 +1,823 @@
+#include "ov/compat/com_stubs.h"
+#include "ov/compat/d3d_abi.h"
+#include "ov/rasterizer.h"
+#include <algorithm>
+#include <cstring>
+#include <memory>
+
+namespace ov {
+namespace d3d {
+
+using Vtbl = compat::Vtbl<128>;
+using compat::fillStubs;
+using compat::set;
+
+struct Face {
+  const Vtbl *vtbl;
+  void *object;
+};
+
+struct D3DObject;
+struct DeviceObject;
+
+struct TextureObject {
+  static Vtbl vtbl8;
+  static Vtbl vtbl9;
+  Face face;
+  ULONG refs = 1;
+  Surface surface;
+  std::shared_ptr<TextureObject> keeper;
+};
+
+struct BufferObject {
+  static Vtbl vtbl7;
+  static Vtbl vtbl89;
+  Face face;
+  ULONG refs = 1;
+  DWORD fvf = 0;
+  std::vector<u8> bytes;
+  std::shared_ptr<BufferObject> keeper;
+};
+
+struct DeviceObject {
+  static Vtbl vtbl7;
+  static Vtbl vtbl8;
+  static Vtbl vtbl9;
+  Face face;
+  ULONG refs = 1;
+  int version = 0;
+  D3DObject *d3d = nullptr;
+  Surface target;
+  Rasterizer raster;
+  std::shared_ptr<TextureObject> texture;
+  std::shared_ptr<BufferObject> stream;
+  DWORD states[512] = {};
+  DWORD fvf = 0;
+  UINT stride = 0;
+  DeviceObject() : target(640, 480, PixelFormat::ARGB8888), raster(target) {}
+};
+
+struct D3DObject {
+  static Vtbl vtbl7;
+  static Vtbl vtbl8;
+  static Vtbl vtbl9;
+  Face face;
+  ULONG refs = 1;
+  int version = 0;
+};
+
+namespace {
+
+D3DObject *asD3D(void *face) { return static_cast<D3DObject *>(static_cast<Face *>(face)->object); }
+DeviceObject *asDevice(void *face) {
+  return static_cast<DeviceObject *>(static_cast<Face *>(face)->object);
+}
+TextureObject *asTexture(void *face) {
+  return static_cast<TextureObject *>(static_cast<Face *>(face)->object);
+}
+BufferObject *asBuffer(void *face) {
+  return static_cast<BufferObject *>(static_cast<Face *>(face)->object);
+}
+
+const Guid &d3dIid(int version) {
+  return version == 7 ? abi::IID_IDirect3D7 : version == 8 ? abi::IID_IDirect3D8 : abi::IID_IDirect3D9;
+}
+
+const Guid &deviceIid(int version) {
+  return version == 7 ? IID_IDirect3DDevice7
+                      : version == 8 ? abi::IID_IDirect3DDevice8 : abi::IID_IDirect3DDevice9;
+}
+
+const Vtbl *textureVtbl(int version) {
+  return version == 8 ? &TextureObject::vtbl8 : &TextureObject::vtbl9;
+}
+
+ULONG OV_STDCALL d3dAddRef(void *face);
+ULONG OV_STDCALL textureAddRef(void *face);
+ULONG OV_STDCALL textureRelease(void *face);
+
+HRESULT OV_STDCALL d3dQuery(void *face, const Guid &iid, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  D3DObject *d3d = asD3D(face);
+  if (iid == IID_IUnknown || iid == d3dIid(d3d->version))
+    *result = &d3d->face;
+  if (*result)
+    d3dAddRef(face);
+  return *result ? S_OK : E_NOINTERFACE;
+}
+
+ULONG OV_STDCALL d3dAddRef(void *face) { return ++asD3D(face)->refs; }
+
+ULONG OV_STDCALL d3dRelease(void *face) {
+  D3DObject *d3d = asD3D(face);
+  const ULONG refs = --d3d->refs;
+  if (refs == 0)
+    delete d3d;
+  return refs;
+}
+
+UINT OV_STDCALL d3dAdapterCount(void *) { return 1; }
+
+HRESULT OV_STDCALL d3dDisplayMode(void *, UINT, abi::D3DDisplayMode *mode) {
+  if (!mode)
+    return E_INVALIDARG;
+  *mode = {640, 480, 60, abi::D3DFMT_A8R8G8B8};
+  return S_OK;
+}
+
+HRESULT OV_STDCALL d3dCheck(void *, UINT, UINT, UINT, UINT, int) { return S_OK; }
+HRESULT OV_STDCALL d3dCheckFormat(void *, UINT, UINT, UINT, DWORD, UINT, DWORD) { return S_OK; }
+
+HRESULT OV_STDCALL zeroCaps(void *caps) {
+  if (!caps)
+    return E_INVALIDARG;
+  u32 *size = static_cast<u32 *>(caps);
+  const u32 bytes = std::min(*size, 1024u);
+  std::memset(caps, 0, bytes);
+  *size = bytes;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL d3dGetCaps(void *, void *, void *, void *caps) { return zeroCaps(caps); }
+HRESULT OV_STDCALL deviceGetCaps(void *, void *caps) { return zeroCaps(caps); }
+
+HRESULT OV_STDCALL deviceDisplayMode(void *, abi::D3DDisplayMode *mode) {
+  if (!mode)
+    return E_INVALIDARG;
+  *mode = {640, 480, 60, abi::D3DFMT_A8R8G8B8};
+  return S_OK;
+}
+
+DeviceObject *makeDevice(int version, D3DObject *d3d, const Vtbl *vtbl) {
+  auto *device = new DeviceObject();
+  device->version = version;
+  device->d3d = d3d;
+  device->face = {vtbl, device};
+  d3dAddRef(&d3d->face);
+  return device;
+}
+
+void releaseDeviceTexture(DeviceObject *device) {
+  if (!device->texture)
+    return;
+  textureRelease(&device->texture->face);
+  device->texture.reset();
+  device->raster.setTexture(nullptr);
+}
+
+HRESULT OV_STDCALL d3dCreateDevice7(void *face, void *, void *, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = &makeDevice(7, asD3D(face), &DeviceObject::vtbl7)->face;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL d3dCreateDevice89(void *face, UINT, UINT, void *, DWORD,
+                                     abi::D3DPresentParameters *pp, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  D3DObject *d3d = asD3D(face);
+  auto *device = makeDevice(d3d->version, d3d,
+                            d3d->version == 8 ? &DeviceObject::vtbl8 : &DeviceObject::vtbl9);
+  if (pp && pp->backBufferWidth && pp->backBufferHeight) {
+    device->target.create(static_cast<int>(pp->backBufferWidth),
+                          static_cast<int>(pp->backBufferHeight), PixelFormat::ARGB8888);
+    device->raster.resize();
+  }
+  *result = &device->face;
+  return S_OK;
+}
+
+ULONG OV_STDCALL deviceAddRef(void *face);
+
+HRESULT OV_STDCALL deviceQuery(void *face, const Guid &iid, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  DeviceObject *device = asDevice(face);
+  if (iid == IID_IUnknown || iid == deviceIid(device->version))
+    *result = &device->face;
+  if (*result)
+    deviceAddRef(face);
+  return *result ? S_OK : E_NOINTERFACE;
+}
+
+ULONG OV_STDCALL deviceAddRef(void *face) { return ++asDevice(face)->refs; }
+
+ULONG OV_STDCALL deviceRelease(void *face) {
+  DeviceObject *device = asDevice(face);
+  const ULONG refs = --device->refs;
+  if (refs == 0) {
+    D3DObject *d3d = device->d3d;
+    releaseDeviceTexture(device);
+    delete device;
+    d3dRelease(&d3d->face);
+  }
+  return refs;
+}
+
+HRESULT OV_STDCALL deviceGetD3D(void *face, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  DeviceObject *device = asDevice(face);
+  *result = &device->d3d->face;
+  d3dAddRef(*result);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceBegin(void *) { return S_OK; }
+HRESULT OV_STDCALL deviceEnd(void *) { return S_OK; }
+
+HRESULT OV_STDCALL deviceClear(void *face, DWORD, Rect *, DWORD, DWORD color, float depth, DWORD) {
+  asDevice(face)->raster.clear(makeColor(color), depth);
+  return S_OK;
+}
+
+TransformState transformState(DWORD state) {
+  if (state == abi::D3DTS_VIEW)
+    return TransformState::View;
+  if (state == abi::D3DTS_PROJECTION)
+    return TransformState::Projection;
+  return TransformState::World;
+}
+
+HRESULT OV_STDCALL deviceSetTransform(void *face, DWORD state, const abi::D3DMatrix *matrix) {
+  if (!matrix)
+    return E_INVALIDARG;
+  Mat4 value{};
+  std::memcpy(value.m, matrix->m, sizeof(value.m));
+  asDevice(face)->raster.setTransform(transformState(state), value);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetTransform(void *face, DWORD state, abi::D3DMatrix *matrix) {
+  if (!matrix)
+    return E_INVALIDARG;
+  const Mat4 &value = asDevice(face)->raster.transform(transformState(state));
+  std::memcpy(matrix->m, value.m, sizeof(value.m));
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetViewport(void *face, const abi::D3DViewport *viewport) {
+  if (!viewport)
+    return E_INVALIDARG;
+  const Rect rect{static_cast<int>(viewport->x), static_cast<int>(viewport->y),
+                  static_cast<int>(viewport->x + viewport->width),
+                  static_cast<int>(viewport->y + viewport->height)};
+  DeviceObject *device = asDevice(face);
+  device->raster.setViewport(rect);
+  device->raster.setScissor(rect);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetViewport(void *face, abi::D3DViewport *viewport) {
+  if (!viewport)
+    return E_INVALIDARG;
+  const Rect rect = asDevice(face)->raster.viewport();
+  *viewport = {static_cast<u32>(rect.left), static_cast<u32>(rect.top),
+               static_cast<u32>(rect.right - rect.left), static_cast<u32>(rect.bottom - rect.top),
+               0, 1};
+  return S_OK;
+}
+
+void applyRenderState(DeviceObject *device, DWORD state, DWORD value) {
+  switch (state) {
+  case abi::D3DRS_ZENABLE:
+    device->raster.setDepthTest(value != 0);
+    break;
+  case abi::D3DRS_ZWRITEENABLE:
+    device->raster.setDepthWrite(value != 0);
+    break;
+  case abi::D3DRS_ALPHATESTENABLE:
+    device->raster.setAlphaTest(value ? static_cast<u8>(device->states[abi::D3DRS_ALPHAREF]) : 0);
+    break;
+  case abi::D3DRS_ALPHAREF:
+    if (device->states[abi::D3DRS_ALPHATESTENABLE])
+      device->raster.setAlphaTest(static_cast<u8>(value));
+    break;
+  case abi::D3DRS_CULLMODE:
+    device->raster.setCullMode(value == 1 ? CullMode::Clockwise
+                               : value == 2 ? CullMode::CounterClockwise
+                                            : CullMode::None);
+    break;
+  case abi::D3DRS_SRCBLEND:
+  case abi::D3DRS_DESTBLEND: {
+    const DWORD src = device->states[abi::D3DRS_SRCBLEND];
+    const DWORD dst = device->states[abi::D3DRS_DESTBLEND];
+    if (src == 2 && dst == 1)
+      device->raster.setBlendMode(BlendMode::Alpha);
+    else if (src == 1 && dst == 1)
+      device->raster.setBlendMode(BlendMode::Additive);
+    else if (src == 0 && dst == 0)
+      device->raster.setBlendMode(BlendMode::None);
+    else
+      device->raster.setBlendMode(BlendMode::Multiply);
+    break;
+  }
+  default:
+    break;
+  }
+}
+
+HRESULT OV_STDCALL deviceSetRenderState(void *face, DWORD state, DWORD value) {
+  DeviceObject *device = asDevice(face);
+  if (state < 512)
+    device->states[state] = value;
+  applyRenderState(device, state, value);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetRenderState(void *face, DWORD state, DWORD *value) {
+  if (!value)
+    return E_INVALIDARG;
+  *value = state < 512 ? asDevice(face)->states[state] : 0;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetTexture(void *face, DWORD stage, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  if (stage != 0)
+    return E_FAIL;
+  DeviceObject *device = asDevice(face);
+  if (!device->texture)
+    return E_FAIL;
+  *result = &device->texture->face;
+  textureAddRef(*result);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetTexture(void *face, DWORD stage, void *texture) {
+  if (stage != 0)
+    return E_INVALIDARG;
+  DeviceObject *device = asDevice(face);
+  if (device->version == 7)
+    return S_OK;
+  releaseDeviceTexture(device);
+  if (texture) {
+    device->texture = std::static_pointer_cast<TextureObject>(asTexture(texture)->keeper);
+    device->raster.setTexture(&device->texture->surface);
+    textureAddRef(texture);
+  }
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetFVF(void *face, DWORD fvf) {
+  asDevice(face)->fvf = fvf;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetFVF(void *face, DWORD *fvf) {
+  if (!fvf)
+    return E_INVALIDARG;
+  *fvf = asDevice(face)->fvf;
+  return S_OK;
+}
+
+HRESULT setStreamSource(void *face, void *stream, UINT stride) {
+  DeviceObject *device = asDevice(face);
+  device->stream.reset();
+  device->stride = stride;
+  if (stream) {
+    device->stream = std::static_pointer_cast<BufferObject>(asBuffer(stream)->keeper);
+    device->fvf = device->stream->fvf;
+  }
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetStreamSource(void *face, UINT, void *stream, UINT stride) {
+  return setStreamSource(face, stream, stride);
+}
+
+HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT, void *stream, UINT, UINT stride) {
+  return setStreamSource(face, stream, stride);
+}
+
+size_t fvfStride(DWORD fvf) {
+  size_t stride = 0;
+  if (fvf & (abi::D3DFVF_XYZ | abi::D3DFVF_XYZRHW))
+    stride += 12;
+  if (fvf & abi::D3DFVF_XYZRHW)
+    stride += 4;
+  if (fvf & abi::D3DFVF_NORMAL)
+    stride += 12;
+  if (fvf & abi::D3DFVF_DIFFUSE)
+    stride += 4;
+  if (fvf & abi::D3DFVF_SPECULAR)
+    stride += 4;
+  return stride + ((fvf >> 8) & 7) * 8;
+}
+
+Vertex decodeFvfVertex(const u8 *p, DWORD fvf) {
+  Vertex v;
+  size_t offset = 0;
+  auto load = [&](float &dst) {
+    std::memcpy(&dst, p + offset, sizeof(dst));
+    offset += sizeof(dst);
+  };
+  if (fvf & (abi::D3DFVF_XYZ | abi::D3DFVF_XYZRHW)) {
+    load(v.position.x);
+    load(v.position.y);
+    load(v.position.z);
+  }
+  if (fvf & abi::D3DFVF_XYZRHW)
+    load(v.position.w);
+  if (fvf & abi::D3DFVF_NORMAL) {
+    load(v.normal.x);
+    load(v.normal.y);
+    load(v.normal.z);
+  }
+  if (fvf & abi::D3DFVF_DIFFUSE) {
+    u32 color = 0;
+    std::memcpy(&color, p + offset, sizeof(color));
+    offset += sizeof(color);
+    v.diffuse = makeColor(color);
+  }
+  if (fvf & abi::D3DFVF_SPECULAR)
+    offset += 4;
+  if ((fvf >> 8) & 7) {
+    std::memcpy(&v.u, p + offset, sizeof(v.u));
+    offset += sizeof(v.u);
+    std::memcpy(&v.v, p + offset, sizeof(v.v));
+  }
+  return v;
+}
+
+void drawVertices(DeviceObject *device, const u8 *data, size_t stride, DWORD primitiveType,
+                  size_t count, DWORD fvf) {
+  if (!data || count == 0)
+    return;
+  const size_t step = stride ? stride : fvfStride(fvf);
+  std::vector<Vertex> vertices;
+  vertices.reserve(count);
+  for (size_t i = 0; i < count; ++i)
+    vertices.push_back(decodeFvfVertex(data + i * step, fvf));
+  if (primitiveType == abi::D3DPT_POINTLIST || primitiveType == abi::D3DPT_LINELIST ||
+      primitiveType == abi::D3DPT_LINESTRIP)
+    device->raster.drawLines(vertices.data(), vertices.size());
+  else
+    device->raster.drawTriangles(vertices.data(), vertices.size());
+}
+
+HRESULT OV_STDCALL deviceDrawPrimitive7(void *face, DWORD primitiveType, DWORD fvf, void *vertices,
+                                        DWORD count, DWORD) {
+  DeviceObject *device = asDevice(face);
+  if (!vertices || !count)
+    return abi::D3DERR_INVALIDCALL;
+  const auto address = reinterpret_cast<uintptr_t>(vertices);
+  const u8 *data = static_cast<const u8 *>(vertices);
+  if (device->stream && address < device->stream->bytes.size())
+    data = device->stream->bytes.data() + address;
+  drawVertices(device, data, 0, primitiveType, count, fvf);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceDrawPrimitive(void *face, DWORD primitiveType, DWORD startVertex,
+                                       DWORD count) {
+  DeviceObject *device = asDevice(face);
+  if (!device->stream || !count || startVertex >= device->stream->bytes.size())
+    return abi::D3DERR_INVALIDCALL;
+  drawVertices(device, device->stream->bytes.data() + startVertex * device->stride, device->stride,
+               primitiveType, count, device->fvf);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceDrawPrimitiveUP(void *face, DWORD primitiveType, DWORD count,
+                                         const void *vertices, DWORD stride) {
+  drawVertices(asDevice(face), static_cast<const u8 *>(vertices), stride, primitiveType, count,
+               asDevice(face)->fvf);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL textureGetLevel(void *face, DWORD, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = face;
+  textureAddRef(face);
+  return S_OK;
+}
+
+TextureObject *createTexture(int version, UINT width, UINT height) {
+  auto *texture = new TextureObject();
+  texture->surface.create(std::max(1, static_cast<int>(width)),
+                          std::max(1, static_cast<int>(height)), PixelFormat::ARGB8888);
+  texture->face = {textureVtbl(version), texture};
+  texture->keeper = std::shared_ptr<TextureObject>(texture);
+  return texture;
+}
+
+HRESULT OV_STDCALL makeTexture8(void *face, UINT width, UINT height, UINT, DWORD, DWORD, DWORD,
+                                void **result) {
+  (void)face;
+  if (!result)
+    return E_INVALIDARG;
+  *result = &createTexture(8, width, height)->face;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL makeTexture9(void *face, UINT width, UINT height, UINT, DWORD, DWORD, DWORD,
+                                void **result, void *) {
+  (void)face;
+  if (!result)
+    return E_INVALIDARG;
+  *result = &createTexture(9, width, height)->face;
+  return S_OK;
+}
+
+struct VertexBufferDesc7 {
+  u32 size;
+  u32 caps;
+  u32 fvf;
+  u32 numVertices;
+};
+
+HRESULT OV_STDCALL d3dCreateVertexBuffer7(void *face, void *desc, void **result, DWORD) {
+  (void)face;
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  auto *buffer = new BufferObject();
+  if (desc) {
+    auto *vb = static_cast<VertexBufferDesc7 *>(desc);
+    buffer->fvf = vb->fvf;
+    buffer->bytes.resize(static_cast<size_t>(vb->numVertices) * fvfStride(vb->fvf));
+  }
+  buffer->face = {&BufferObject::vtbl7, buffer};
+  buffer->keeper = std::shared_ptr<BufferObject>(buffer);
+  *result = &buffer->face;
+  return S_OK;
+}
+
+BufferObject *createBuffer(int version, UINT bytes, DWORD fvf) {
+  auto *buffer = new BufferObject();
+  buffer->bytes.resize(bytes);
+  buffer->fvf = fvf;
+  buffer->face = {version == 7 ? &BufferObject::vtbl7 : &BufferObject::vtbl89, buffer};
+  buffer->keeper = std::shared_ptr<BufferObject>(buffer);
+  return buffer;
+}
+
+HRESULT OV_STDCALL makeVertexBuffer8(void *face, UINT bytes, DWORD, DWORD fvf, DWORD,
+                                     void **result) {
+  (void)face;
+  if (!result)
+    return E_INVALIDARG;
+  *result = &createBuffer(8, bytes, fvf)->face;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL makeVertexBuffer9(void *face, UINT bytes, DWORD, DWORD fvf, DWORD, void **result,
+                                     void *) {
+  (void)face;
+  if (!result)
+    return E_INVALIDARG;
+  *result = &createBuffer(9, bytes, fvf)->face;
+  return S_OK;
+}
+
+ULONG OV_STDCALL textureAddRef(void *face) { return ++asTexture(face)->refs; }
+
+ULONG OV_STDCALL textureRelease(void *face) {
+  TextureObject *texture = asTexture(face);
+  const ULONG refs = --texture->refs;
+  if (refs == 0)
+    texture->keeper.reset();
+  return refs;
+}
+
+HRESULT OV_STDCALL textureQuery(void *face, const Guid &iid, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = (iid == IID_IUnknown || iid == abi::IID_IDirect3DTexture8 ||
+             iid == abi::IID_IDirect3DTexture9)
+                ? face
+                : nullptr;
+  if (*result)
+    textureAddRef(face);
+  return *result ? S_OK : E_NOINTERFACE;
+}
+
+ULONG OV_STDCALL bufferAddRef(void *face) { return ++asBuffer(face)->refs; }
+
+ULONG OV_STDCALL bufferRelease(void *face) {
+  BufferObject *buffer = asBuffer(face);
+  const ULONG refs = --buffer->refs;
+  if (refs == 0)
+    buffer->keeper.reset();
+  return refs;
+}
+
+HRESULT OV_STDCALL bufferQuery(void *face, const Guid &iid, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = (iid == IID_IUnknown || iid == abi::IID_IDirect3DVertexBuffer7 ||
+             iid == abi::IID_IDirect3DVertexBuffer8 || iid == abi::IID_IDirect3DVertexBuffer9)
+                ? face
+                : nullptr;
+  if (*result)
+    bufferAddRef(face);
+  return *result ? S_OK : E_NOINTERFACE;
+}
+
+HRESULT OV_STDCALL bufferLock7(void *face, DWORD, void **result, DWORD *size) {
+  if (!result)
+    return E_INVALIDARG;
+  BufferObject *buffer = asBuffer(face);
+  if (size)
+    *size = static_cast<DWORD>(buffer->bytes.size());
+  *result = buffer->bytes.empty() ? nullptr : buffer->bytes.data();
+  return S_OK;
+}
+
+HRESULT OV_STDCALL bufferLock89(void *face, UINT, UINT, void **result, DWORD) {
+  if (!result)
+    return E_INVALIDARG;
+  BufferObject *buffer = asBuffer(face);
+  *result = buffer->bytes.empty() ? nullptr : buffer->bytes.data();
+  return S_OK;
+}
+
+HRESULT OV_STDCALL bufferUnlock(void *face) {
+  (void)face;
+  return S_OK;
+}
+
+const int d3d7Arity[8] = {3, 1, 1, 3, 4, 4, 4, 1};
+const int d3d8Arity[16] = {3, 1, 1, 2, 1, 4, 2, 4, 3, 6, 7, 6, 6, 4, 2, 7};
+const int d3d9Arity[17] = {3, 1, 1, 2, 1, 4, 3, 5, 3, 6, 7, 7, 6, 5, 4, 2, 7};
+const int dev7Arity[49] = {
+    3, 1, 1, 2, 3, 1, 1, 2, 3, 2, 7, 3, 3, 2, 3, 2, 2, 2, 3, 3, 3, 3, 1, 2, 2, 6,
+    8, 2, 2, 6, 8, 6, 8, 6, 3, 3, 4, 4, 2, 2, 2, 2, 3, 6, 3, 3, 3, 3, 4};
+const int dev8Arity[97] = {
+    3, 1, 1, 1, 1, 2, 2, 2, 2, 2, 4, 4, 2, 3, 2, 5, 4, 2, 3, 2, 8, 9, 7, 6, 6, 7, 6, 5, 6, 3,
+    2, 3, 2, 2, 1, 1, 7, 3, 3, 3, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 1, 2, 2, 2, 2, 3, 2, 2,
+    3, 3, 4, 4, 2, 4, 3, 3, 2, 2, 4, 6, 5, 9, 6, 5, 2, 2, 2, 4, 4, 4, 4, 4, 4, 3, 3, 3, 2, 2, 2,
+    4, 4, 4, 4, 4, 2};
+const int dev9Arity[119] = {
+    3, 1, 1, 1, 1, 1, 2, 2, 3, 2, 4, 4, 2, 3, 3, 1, 2, 5, 5, 3, 2, 4, 3, 9, 10, 8, 7, 7, 9, 9,
+    5, 3, 3, 3, 6, 4, 7, 3, 3, 2, 2, 1, 1, 7, 3, 3, 3, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    1, 2, 2, 2, 3, 3, 4, 4, 4, 4, 2, 3, 3, 2, 2, 2, 2, 2, 1, 2, 1, 4, 7, 5, 9, 7, 3, 2, 2, 2,
+    2, 3, 2, 2, 4, 4, 4, 4, 4, 4, 5, 5, 3, 3, 2, 2, 3, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 2, 3};
+const int tex8Arity[19] = {3, 1, 1, 2, 5, 4, 2, 2, 1, 1, 1, 2, 1, 1, 3, 3, 5, 2, 2};
+const int tex9Arity[22] = {3, 1, 1, 2, 5, 4, 2, 2, 1, 1, 1, 2, 1, 1, 2, 1, 1, 3, 3, 5, 2, 2};
+const int vb7Arity[9] = {3, 1, 1, 4, 1, 8, 2, 3, 8};
+const int vb89Arity[14] = {3, 1, 1, 2, 5, 4, 2, 2, 1, 1, 1, 5, 1, 2};
+
+} // namespace
+
+void initVtables() {
+  fillStubs(D3DObject::vtbl7, d3d7Arity, 8);
+  fillStubs(D3DObject::vtbl8, d3d8Arity, 16);
+  fillStubs(D3DObject::vtbl9, d3d9Arity, 17);
+  for (Vtbl *table : {&D3DObject::vtbl7, &D3DObject::vtbl8, &D3DObject::vtbl9}) {
+    set<0>(*table, d3dQuery);
+    set<1>(*table, d3dAddRef);
+    set<2>(*table, d3dRelease);
+  }
+  set<4>(D3DObject::vtbl7, d3dCreateDevice7);
+  set<5>(D3DObject::vtbl7, d3dCreateVertexBuffer7);
+  set<4>(D3DObject::vtbl8, d3dAdapterCount);
+  set<8>(D3DObject::vtbl8, d3dDisplayMode);
+  set<9>(D3DObject::vtbl8, d3dCheck);
+  set<10>(D3DObject::vtbl8, d3dCheckFormat);
+  set<13>(D3DObject::vtbl8, d3dGetCaps);
+  set<15>(D3DObject::vtbl8, d3dCreateDevice89);
+  set<4>(D3DObject::vtbl9, d3dAdapterCount);
+  set<8>(D3DObject::vtbl9, d3dDisplayMode);
+  set<9>(D3DObject::vtbl9, d3dCheck);
+  set<10>(D3DObject::vtbl9, d3dCheckFormat);
+  set<14>(D3DObject::vtbl9, d3dGetCaps);
+  set<16>(D3DObject::vtbl9, d3dCreateDevice89);
+
+  fillStubs(DeviceObject::vtbl7, dev7Arity, 49);
+  fillStubs(DeviceObject::vtbl8, dev8Arity, 97);
+  fillStubs(DeviceObject::vtbl9, dev9Arity, 119);
+  for (Vtbl *table : {&DeviceObject::vtbl7, &DeviceObject::vtbl8, &DeviceObject::vtbl9}) {
+    set<0>(*table, deviceQuery);
+    set<1>(*table, deviceAddRef);
+    set<2>(*table, deviceRelease);
+  }
+  set<3>(DeviceObject::vtbl7, deviceGetCaps);
+  set<5>(DeviceObject::vtbl7, deviceBegin);
+  set<6>(DeviceObject::vtbl7, deviceEnd);
+  set<7>(DeviceObject::vtbl7, deviceGetD3D);
+  set<10>(DeviceObject::vtbl7, deviceClear);
+  set<11>(DeviceObject::vtbl7, deviceSetTransform);
+  set<12>(DeviceObject::vtbl7, deviceGetTransform);
+  set<13>(DeviceObject::vtbl7, deviceSetViewport);
+  set<15>(DeviceObject::vtbl7, deviceGetViewport);
+  set<20>(DeviceObject::vtbl7, deviceSetRenderState);
+  set<21>(DeviceObject::vtbl7, deviceGetRenderState);
+  set<25>(DeviceObject::vtbl7, deviceDrawPrimitive7);
+  set<34>(DeviceObject::vtbl7, deviceGetTexture);
+  set<35>(DeviceObject::vtbl7, deviceSetTexture);
+  set<6>(DeviceObject::vtbl8, deviceGetD3D);
+  set<7>(DeviceObject::vtbl8, deviceGetCaps);
+  set<8>(DeviceObject::vtbl8, deviceDisplayMode);
+  set<20>(DeviceObject::vtbl8, makeTexture8);
+  set<23>(DeviceObject::vtbl8, makeVertexBuffer8);
+  set<34>(DeviceObject::vtbl8, deviceBegin);
+  set<35>(DeviceObject::vtbl8, deviceEnd);
+  set<36>(DeviceObject::vtbl8, deviceClear);
+  set<37>(DeviceObject::vtbl8, deviceSetTransform);
+  set<38>(DeviceObject::vtbl8, deviceGetTransform);
+  set<40>(DeviceObject::vtbl8, deviceSetViewport);
+  set<41>(DeviceObject::vtbl8, deviceGetViewport);
+  set<50>(DeviceObject::vtbl8, deviceSetRenderState);
+  set<51>(DeviceObject::vtbl8, deviceGetRenderState);
+  set<60>(DeviceObject::vtbl8, deviceGetTexture);
+  set<61>(DeviceObject::vtbl8, deviceSetTexture);
+  set<70>(DeviceObject::vtbl8, deviceDrawPrimitive);
+  set<72>(DeviceObject::vtbl8, deviceDrawPrimitiveUP);
+  set<83>(DeviceObject::vtbl8, deviceSetStreamSource);
+  set<6>(DeviceObject::vtbl9, deviceGetD3D);
+  set<7>(DeviceObject::vtbl9, deviceGetCaps);
+  set<8>(DeviceObject::vtbl9, deviceDisplayMode);
+  set<23>(DeviceObject::vtbl9, makeTexture9);
+  set<26>(DeviceObject::vtbl9, makeVertexBuffer9);
+  set<41>(DeviceObject::vtbl9, deviceBegin);
+  set<42>(DeviceObject::vtbl9, deviceEnd);
+  set<43>(DeviceObject::vtbl9, deviceClear);
+  set<44>(DeviceObject::vtbl9, deviceSetTransform);
+  set<45>(DeviceObject::vtbl9, deviceGetTransform);
+  set<47>(DeviceObject::vtbl9, deviceSetViewport);
+  set<48>(DeviceObject::vtbl9, deviceGetViewport);
+  set<57>(DeviceObject::vtbl9, deviceSetRenderState);
+  set<58>(DeviceObject::vtbl9, deviceGetRenderState);
+  set<64>(DeviceObject::vtbl9, deviceGetTexture);
+  set<65>(DeviceObject::vtbl9, deviceSetTexture);
+  set<81>(DeviceObject::vtbl9, deviceDrawPrimitive);
+  set<83>(DeviceObject::vtbl9, deviceDrawPrimitiveUP);
+  set<89>(DeviceObject::vtbl9, deviceSetFVF);
+  set<90>(DeviceObject::vtbl9, deviceGetFVF);
+  set<100>(DeviceObject::vtbl9, deviceSetStreamSource9);
+
+  fillStubs(TextureObject::vtbl8, tex8Arity, 19);
+  fillStubs(TextureObject::vtbl9, tex9Arity, 22);
+  for (Vtbl *table : {&TextureObject::vtbl8, &TextureObject::vtbl9}) {
+    set<0>(*table, textureQuery);
+    set<1>(*table, textureAddRef);
+    set<2>(*table, textureRelease);
+  }
+  set<15>(TextureObject::vtbl8, textureGetLevel);
+  set<18>(TextureObject::vtbl9, textureGetLevel);
+
+  fillStubs(BufferObject::vtbl7, vb7Arity, 9);
+  fillStubs(BufferObject::vtbl89, vb89Arity, 14);
+  for (Vtbl *table : {&BufferObject::vtbl7, &BufferObject::vtbl89}) {
+    set<0>(*table, bufferQuery);
+    set<1>(*table, bufferAddRef);
+    set<2>(*table, bufferRelease);
+  }
+  set<3>(BufferObject::vtbl7, bufferLock7);
+  set<4>(BufferObject::vtbl7, bufferUnlock);
+  set<11>(BufferObject::vtbl89, bufferLock89);
+  set<12>(BufferObject::vtbl89, bufferUnlock);
+}
+
+Vtbl D3DObject::vtbl7{};
+Vtbl D3DObject::vtbl8{};
+Vtbl D3DObject::vtbl9{};
+Vtbl DeviceObject::vtbl7{};
+Vtbl DeviceObject::vtbl8{};
+Vtbl DeviceObject::vtbl9{};
+Vtbl TextureObject::vtbl8{};
+Vtbl TextureObject::vtbl9{};
+Vtbl BufferObject::vtbl7{};
+Vtbl BufferObject::vtbl89{};
+
+} // namespace d3d
+
+using namespace d3d;
+
+void *OV_STDCALL Direct3DCreate7(u32 sdkVersion) {
+  (void)sdkVersion;
+  d3d::initVtables();
+  auto *object = new d3d::D3DObject();
+  object->version = 7;
+  object->face = {&D3DObject::vtbl7, object};
+  return &object->face;
+}
+
+void *OV_STDCALL Direct3DCreate8(u32 sdkVersion) {
+  (void)sdkVersion;
+  d3d::initVtables();
+  auto *object = new d3d::D3DObject();
+  object->version = 8;
+  object->face = {&D3DObject::vtbl8, object};
+  return &object->face;
+}
+
+void *OV_STDCALL Direct3DCreate9(u32 sdkVersion) {
+  (void)sdkVersion;
+  d3d::initVtables();
+  auto *object = new d3d::D3DObject();
+  object->version = 9;
+  object->face = {&D3DObject::vtbl9, object};
+  return &object->face;
+}
+
+} // namespace ov

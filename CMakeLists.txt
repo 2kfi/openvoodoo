@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.16)
+project(openvoodoo LANGUAGES CXX VERSION 0.1.0)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+add_library(ov_core STATIC
+  src/types.cpp
+  src/surface.cpp
+  src/rasterizer.cpp
+  src/config.cpp
+  src/api.cpp
+  src/ddraw.cpp
+  src/d3d.cpp
+  src/glide.cpp
+)
+target_include_directories(ov_core PUBLIC include)
+target_compile_options(ov_core PRIVATE -Wall -Wextra -Wpedantic)
+
+add_library(openvoodoo SHARED src/ddraw.cpp src/api.cpp src/d3d.cpp src/glide.cpp)
+target_link_libraries(openvoodoo PRIVATE ov_core)
+target_include_directories(openvoodoo PUBLIC include)
+
+enable_testing()
+add_executable(ov_tests tests/test_core.cpp)
+target_link_libraries(ov_tests PRIVATE ov_core)
+target_compile_options(ov_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME core COMMAND ov_tests)

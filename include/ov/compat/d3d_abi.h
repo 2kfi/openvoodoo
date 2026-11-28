@@ -1,0 +1,103 @@
+#pragma once
+
+#include "win32_abi.h"
+
+namespace ov {
+namespace abi {
+
+constexpr Guid IID_IDirect3D7 = {0xf5049e77, 0x4861, 0x11d2, {0xa4, 0x07, 0, 0xa0, 0xc9, 0x06, 0x29, 0xa8}};
+constexpr Guid IID_IDirect3D8 = {0x1dd9e8da, 0x1c77, 0x4d40, {0xb0, 0xcf, 0x98, 0xfe, 0xfd, 0xff, 0x95, 0x12}};
+constexpr Guid IID_IDirect3D9 = {0x81bdcbca, 0x64d4, 0x426d, {0xae, 0x8d, 0xad, 0x01, 0x47, 0xf4, 0x27, 0x5c}};
+constexpr Guid IID_IDirect3DDevice8 = {0x7385e5df, 0x8fe8, 0x41d5, {0x86, 0xb6, 0xd7, 0xb4, 0x85, 0x47, 0xb6, 0xcf}};
+constexpr Guid IID_IDirect3DDevice9 = {0xd0223b96, 0xbf7a, 0x43fd, {0x92, 0xbd, 0xa4, 0x3b, 0x0d, 0x82, 0xb9, 0xeb}};
+constexpr Guid IID_IDirect3DVertexBuffer7 = {0xf5049e7d, 0x4861, 0x11d2, {0xa4, 0x07, 0, 0xa0, 0xc9, 0x06, 0x29, 0xa8}};
+constexpr Guid IID_IDirect3DVertexBuffer8 = {0x8aeeeac7, 0x05f9, 0x44d4, {0xb5, 0x91, 0, 0x0b, 0x0d, 0xf1, 0xcb, 0x95}};
+constexpr Guid IID_IDirect3DVertexBuffer9 = {0xb64bb1b5, 0xfd70, 0x4df6, {0xbf, 0x91, 0x19, 0xd0, 0xa1, 0x24, 0x55, 0xe3}};
+constexpr Guid IID_IDirect3DTexture8 = {0xe4cdd575, 0x2866, 0x4f01, {0xb1, 0x2e, 0x7e, 0xec, 0xe1, 0xec, 0x93, 0x58}};
+constexpr Guid IID_IDirect3DTexture9 = {0x85c31227, 0x3de5, 0x4f00, {0x9b, 0x3a, 0xf1, 0x1a, 0xc3, 0x8c, 0x18, 0xb5}};
+
+constexpr u32 D3D_SDK_VERSION_8 = 220;
+constexpr u32 D3D_SDK_VERSION_9 = 32;
+
+constexpr u32 D3DFMT_A8R8G8B8 = 22;
+constexpr u32 D3DFMT_X8R8G8B8 = 21;
+constexpr u32 D3DFMT_R5G6B5 = 23;
+constexpr u32 D3DFMT_X1R5G5B5 = 25;
+constexpr u32 D3DDEVTYPE_HAL = 1;
+constexpr u32 D3DDEVTYPE_REF = 2;
+constexpr u32 D3DCREATE_SOFTWARE_VERTEXPROCESSING = 0x00000020;
+
+constexpr u32 D3DTS_VIEW = 2;
+constexpr u32 D3DTS_PROJECTION = 3;
+constexpr u32 D3DTS_WORLD = 256;
+constexpr u32 D3DRS_ZENABLE = 7;
+constexpr u32 D3DRS_ZWRITEENABLE = 14;
+constexpr u32 D3DRS_ALPHATESTENABLE = 15;
+constexpr u32 D3DRS_ALPHAREF = 16;
+constexpr u32 D3DRS_SRCBLEND = 19;
+constexpr u32 D3DRS_DESTBLEND = 20;
+constexpr u32 D3DRS_CULLMODE = 22;
+
+constexpr u32 D3DFVF_XYZ = 0x002;
+constexpr u32 D3DFVF_XYZRHW = 0x004;
+constexpr u32 D3DFVF_NORMAL = 0x010;
+constexpr u32 D3DFVF_DIFFUSE = 0x040;
+constexpr u32 D3DFVF_SPECULAR = 0x080;
+constexpr u32 D3DFVF_TEX1 = 0x100;
+
+constexpr u32 D3DPT_POINTLIST = 1;
+constexpr u32 D3DPT_LINELIST = 2;
+constexpr u32 D3DPT_LINESTRIP = 3;
+constexpr u32 D3DPT_TRIANGLELIST = 4;
+constexpr u32 D3DPT_TRIANGLESTRIP = 5;
+constexpr u32 D3DPT_TRIANGLEFAN = 6;
+
+constexpr HRESULT D3DERR_INVALIDCALL = static_cast<HRESULT>(0x8876086cu);
+constexpr HRESULT D3DERR_NOTAVAILABLE = static_cast<HRESULT>(0x8876086au);
+
+struct D3DDisplayMode {
+  u32 width;
+  u32 height;
+  u32 refreshRate;
+  u32 format;
+};
+
+struct D3DViewport {
+  u32 x;
+  u32 y;
+  u32 width;
+  u32 height;
+  float minZ;
+  float maxZ;
+};
+
+struct D3DPresentParameters {
+  u32 backBufferWidth;
+  u32 backBufferHeight;
+  u32 backBufferFormat;
+  u32 backBufferCount;
+  u32 multiSampleType;
+  u32 multiSampleQuality;
+  u32 swapEffect;
+  void *deviceWindow;
+  u32 windowed;
+  u32 enableAutoDepthStencil;
+  u32 autoDepthStencilFormat;
+  u32 flags;
+  u32 fullScreenRefreshRateHz;
+  u32 fullScreenPresentationInterval;
+};
+
+struct D3DMatrix {
+  float m[4][4];
+};
+
+} // namespace abi
+
+extern "C" {
+OV_EXPORT void *OV_STDCALL Direct3DCreate7(u32 sdkVersion);
+OV_EXPORT void *OV_STDCALL Direct3DCreate8(u32 sdkVersion);
+OV_EXPORT void *OV_STDCALL Direct3DCreate9(u32 sdkVersion);
+}
+
+} // namespace ov
