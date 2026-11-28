@@ -285,6 +285,15 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    // The C ABI decodes the packed ARGB bits from float slot 7 of each vertex.
+    fn vertex(x: f32, y: f32, z: f32, argb: u32, u: f32, v: f32) -> [f32; 10] {
+        [x, y, z, 1.0, 0.0, 0.0, 1.0, f32::from_bits(argb), u, v]
+    }
+
+    fn pixel(surface: *const OVSurface, x: c_int, y: c_int) -> u32 {
+        unsafe { ov_surface_pixel(surface, x, y) }
+    }
+
     #[test]
     fn surface_clear_and_pixel() {
         let mut surface = Surface::new(4, 4, OV_FORMAT_ARGB8888).expect("surface creation failed");
@@ -303,6 +312,234 @@ mod tests {
         rasterizer.clear(0xff0000ff, 1.0);
         drop(rasterizer);
         assert_eq!(surface.pixel(3, 3), 0xff0000ff);
+    }
+
+    #[test]
+    fn surface_as_ptr_is_stable() {
+        let surface = Surface::new(2, 2, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let other = Surface::new(2, 2, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let ptr = surface.as_ptr();
+        assert!(!ptr.is_null());
+        assert_eq!(ptr, surface.as_ptr());
+        assert_ne!(ptr, other.as_ptr());
+    }
+
+    #[test]
+    fn surface_blit_copies_and_rejects_size_mismatch() {
+        let mut src = Surface::new(2, 2, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        src.clear(0xffff0000);
+        let mut dst = Surface::new(4, 4, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        dst.clear(0xff000000);
+
+        assert!(dst.blit(&src, 0, 0, 2, 2, 1, 1, 2, 2, 0));
+        assert_eq!(dst.pixel(1, 1), 0xffff0000);
+        assert_eq!(dst.pixel(0, 0), 0xff000000);
+        assert!(!dst.blit(&src, 0, 0, 2, 2, 0, 0, 3, 3, 0));
+    }
+
+    #[test]
+    fn rasterizer_set_transform_affects_draw() {
+        let mut surface =
+            Surface::new(64, 64, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let target = surface.as_ptr();
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        let triangle = [
+            vertex(-1.0, -1.0, 0.0, 0xffff0000, 0.0, 0.0),
+            vertex(1.0, -1.0, 0.0, 0xffff0000, 1.0, 0.0),
+            vertex(0.0, 1.0, 0.0, 0xffff0000, 0.5, 1.0),
+        ]
+        .concat();
+
+        let mut shifted = [0.0f32; 16];
+        shifted[0] = 1.0;
+        shifted[5] = 1.0;
+        shifted[10] = 1.0;
+        shifted[12] = 2.0;
+        shifted[15] = 1.0;
+        rasterizer.set_transform(OV_TRANSFORM_WORLD, &shifted);
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.draw_triangles(&triangle);
+        assert_eq!(pixel(target, 32, 32), 0xff000000);
+
+        let identity = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        rasterizer.set_transform(OV_TRANSFORM_WORLD, &identity);
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.draw_triangles(&triangle);
+        assert_eq!(pixel(target, 32, 32), 0xffff0000);
+    }
+
+    #[test]
+    fn rasterizer_set_texture_toggles_sampling() {
+        let mut surface =
+            Surface::new(64, 64, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let mut texture = Surface::new(2, 2, OV_FORMAT_ARGB8888).expect("texture creation failed");
+        texture.clear(0xff0000ff);
+        let target = surface.as_ptr();
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        rasterizer.set_depth_test(false);
+        let triangle = [
+            vertex(-1.0, -1.0, 0.0, 0xffffffff, 0.0, 0.0),
+            vertex(1.0, -1.0, 0.0, 0xffffffff, 1.0, 0.0),
+            vertex(0.0, 1.0, 0.0, 0xffffffff, 0.5, 1.0),
+        ]
+        .concat();
+
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.set_texture(Some(&texture));
+        rasterizer.draw_triangles(&triangle);
+        assert_eq!(pixel(target, 32, 32), 0xff0000ff);
+
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.set_texture(None);
+        rasterizer.draw_triangles(&triangle);
+        assert_eq!(pixel(target, 32, 32), 0xffffffff);
+    }
+
+    #[test]
+    fn rasterizer_set_blend_modes_are_observable() {
+        let mut surface =
+            Surface::new(64, 64, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let target = surface.as_ptr();
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        rasterizer.set_depth_test(false);
+        let opaque = [
+            vertex(-1.0, -1.0, 0.0, 0xffff0000, 0.0, 0.0),
+            vertex(1.0, -1.0, 0.0, 0xffff0000, 1.0, 0.0),
+            vertex(0.0, 1.0, 0.0, 0xffff0000, 0.5, 1.0),
+        ]
+        .concat();
+        let translucent = [
+            vertex(-1.0, -1.0, 0.0, 0x80ff0000, 0.0, 0.0),
+            vertex(1.0, -1.0, 0.0, 0x80ff0000, 1.0, 0.0),
+            vertex(0.0, 1.0, 0.0, 0x80ff0000, 0.5, 1.0),
+        ]
+        .concat();
+
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.set_blend(OV_BLEND_NONE);
+        rasterizer.draw_triangles(&opaque);
+        assert_eq!(pixel(target, 32, 32), 0xffff0000);
+
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.set_blend(OV_BLEND_ALPHA);
+        rasterizer.draw_triangles(&translucent);
+        assert_eq!(pixel(target, 32, 32), 0xff800000);
+
+        rasterizer.clear(0xff0000ff, 1.0);
+        rasterizer.set_blend(OV_BLEND_ADDITIVE);
+        rasterizer.draw_triangles(&opaque);
+        assert_eq!(pixel(target, 32, 32), 0xffff00ff);
+    }
+
+    #[test]
+    fn rasterizer_set_depth_test_controls_overwrites() {
+        let mut surface =
+            Surface::new(64, 64, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let target = surface.as_ptr();
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        let near = [
+            vertex(-1.0, -1.0, -0.5, 0xffff0000, 0.0, 0.0),
+            vertex(1.0, -1.0, -0.5, 0xffff0000, 1.0, 0.0),
+            vertex(0.0, 1.0, -0.5, 0xffff0000, 0.5, 1.0),
+        ]
+        .concat();
+        let far = [
+            vertex(-1.0, -1.0, 0.5, 0xff0000ff, 0.0, 0.0),
+            vertex(1.0, -1.0, 0.5, 0xff0000ff, 1.0, 0.0),
+            vertex(0.0, 1.0, 0.5, 0xff0000ff, 0.5, 1.0),
+        ]
+        .concat();
+
+        rasterizer.set_depth_test(false);
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.draw_triangles(&near);
+        rasterizer.draw_triangles(&far);
+        assert_eq!(pixel(target, 32, 32), 0xff0000ff);
+
+        rasterizer.set_depth_test(true);
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.draw_triangles(&near);
+        rasterizer.draw_triangles(&far);
+        assert_eq!(pixel(target, 32, 32), 0xffff0000);
+    }
+
+    #[test]
+    fn rasterizer_set_fog_toggles_color_blend() {
+        let mut surface =
+            Surface::new(64, 64, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let target = surface.as_ptr();
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        let triangle = [
+            vertex(-1.0, -1.0, 0.8, 0xffff0000, 0.0, 0.0),
+            vertex(1.0, -1.0, 0.8, 0xffff0000, 1.0, 0.0),
+            vertex(0.0, 1.0, 0.8, 0xffff0000, 0.5, 1.0),
+        ]
+        .concat();
+
+        rasterizer.set_fog(true, 0xff00ff00, 0.4, 0.6);
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.draw_triangles(&triangle);
+        assert_eq!(pixel(target, 32, 32), 0xff00ff00);
+
+        rasterizer.set_fog(false, 0xff00ff00, 0.4, 0.6);
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.draw_triangles(&triangle);
+        assert_eq!(pixel(target, 32, 32), 0xffff0000);
+    }
+
+    #[test]
+    fn rasterizer_draw_triangles_paints_inside_triangle() {
+        let mut surface =
+            Surface::new(32, 32, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let target = surface.as_ptr();
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        let triangle = [
+            vertex(-1.0, -1.0, 0.0, 0xffff0000, 0.0, 0.0),
+            vertex(1.0, -1.0, 0.0, 0xffff0000, 1.0, 0.0),
+            vertex(0.0, 1.0, 0.0, 0xffff0000, 0.5, 1.0),
+        ]
+        .concat();
+
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.draw_triangles(&triangle);
+        assert_eq!(pixel(target, 16, 16), 0xffff0000);
+        assert_eq!(pixel(target, 1, 1), 0xff000000);
+    }
+
+    #[test]
+    #[should_panic(expected = "vertices are 10 floats each")]
+    fn rasterizer_draw_triangles_rejects_bad_vertex_length() {
+        let mut surface = Surface::new(2, 2, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        rasterizer.draw_triangles(&[0.0; 11]);
+    }
+
+    #[test]
+    fn rasterizer_draw_lines_paints_line() {
+        let mut surface =
+            Surface::new(64, 64, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let target = surface.as_ptr();
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        let line = [
+            vertex(-1.0, 0.0, 0.0, 0xffff0000, 0.0, 0.0),
+            vertex(1.0, 0.0, 0.0, 0xffff0000, 1.0, 0.0),
+        ]
+        .concat();
+
+        rasterizer.clear(0xff000000, 1.0);
+        rasterizer.draw_lines(&line);
+        assert_eq!(pixel(target, 32, 32), 0xffff0000);
+        assert_eq!(pixel(target, 32, 2), 0xff000000);
+    }
+
+    #[test]
+    #[should_panic(expected = "vertices are 10 floats each")]
+    fn rasterizer_draw_lines_rejects_bad_vertex_length() {
+        let mut surface = Surface::new(2, 2, OV_FORMAT_ARGB8888).expect("surface creation failed");
+        let mut rasterizer = Rasterizer::new(&mut surface);
+        rasterizer.draw_lines(&[0.0; 11]);
     }
 
     #[test]
