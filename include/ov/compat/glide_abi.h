@@ -62,6 +62,14 @@ typedef struct {
 #define GR_VERTEX_TOW_TMU1_OFFSET 13
 #define GR_VERTEX_OOW_TMU1_OFFSET 14
 
+#define GR_POINTS 0
+#define GR_LINE_STRIP 1
+#define GR_LINES 2
+#define GR_POLYGON 3
+#define GR_TRIANGLE_STRIP 4
+#define GR_TRIANGLE_FAN 5
+#define GR_TRIANGLES 6
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -76,6 +84,9 @@ OV_EXPORT FxBool FX_CALL grVertexLayout(FxU32 param, FxI32 offset, FxI32 mode);
 OV_EXPORT void FX_CALL grDrawPoint(const void *a);
 OV_EXPORT void FX_CALL grDrawLine(const void *a, const void *b);
 OV_EXPORT void FX_CALL grDrawTriangle(const void *a, const void *b, const void *c);
+OV_EXPORT void FX_CALL grDrawVertexArray(FxU32 mode, FxU32 count, void *pointers);
+OV_EXPORT void FX_CALL grDrawVertexArrayLinear(FxU32 mode, FxU32 count, void *pointers,
+                                               FxU32 stride);
 OV_EXPORT FxBool FX_CALL guDrawTriangleWithClip(const void *a, const void *b, const void *c);
 
 #ifdef __cplusplus

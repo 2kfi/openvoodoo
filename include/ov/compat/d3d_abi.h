@@ -15,12 +15,16 @@ constexpr Guid IID_IDirect3DVertexBuffer8 = {0x8aeeeac7, 0x05f9, 0x44d4, {0xb5, 
 constexpr Guid IID_IDirect3DVertexBuffer9 = {0xb64bb1b5, 0xfd70, 0x4df6, {0xbf, 0x91, 0x19, 0xd0, 0xa1, 0x24, 0x55, 0xe3}};
 constexpr Guid IID_IDirect3DTexture8 = {0xe4cdd575, 0x2866, 0x4f01, {0xb1, 0x2e, 0x7e, 0xec, 0xe1, 0xec, 0x93, 0x58}};
 constexpr Guid IID_IDirect3DTexture9 = {0x85c31227, 0x3de5, 0x4f00, {0x9b, 0x3a, 0xf1, 0x1a, 0xc3, 0x8c, 0x18, 0xb5}};
+constexpr Guid IID_IDirect3DBaseTexture8 = {0xb4211cfa, 0x51b9, 0x4a9f, {0xab, 0x78, 0xdb, 0x99, 0xb2, 0xbb, 0x67, 0x8e}};
+constexpr Guid IID_IDirect3DBaseTexture9 = {0x580ca87e, 0x1d3c, 0x4d54, {0x99, 0x1d, 0xb7, 0xd3, 0xe3, 0xc2, 0x98, 0xce}};
+constexpr Guid IID_IDirect3DSurface8 = {0xb96eebca, 0xb326, 0x4ea5, {0x88, 0x2f, 0x2f, 0xf5, 0xba, 0xe0, 0x21, 0xdd}};
+constexpr Guid IID_IDirect3DSurface9 = {0x0cfbaf3a, 0x9ff6, 0x429a, {0x99, 0xb3, 0xa2, 0x79, 0x6a, 0xf8, 0xb8, 0x9b}};
 
 constexpr u32 D3D_SDK_VERSION_8 = 220;
 constexpr u32 D3D_SDK_VERSION_9 = 32;
 
-constexpr u32 D3DFMT_A8R8G8B8 = 22;
-constexpr u32 D3DFMT_X8R8G8B8 = 21;
+constexpr u32 D3DFMT_A8R8G8B8 = 21;
+constexpr u32 D3DFMT_X8R8G8B8 = 22;
 constexpr u32 D3DFMT_R5G6B5 = 23;
 constexpr u32 D3DFMT_X1R5G5B5 = 25;
 constexpr u32 D3DDEVTYPE_HAL = 1;
@@ -37,6 +41,7 @@ constexpr u32 D3DRS_ALPHAREF = 16;
 constexpr u32 D3DRS_SRCBLEND = 19;
 constexpr u32 D3DRS_DESTBLEND = 20;
 constexpr u32 D3DRS_CULLMODE = 22;
+constexpr u32 D3DTSS_CONSTANT = 32;
 
 constexpr u32 D3DFVF_XYZ = 0x002;
 constexpr u32 D3DFVF_XYZRHW = 0x004;
@@ -90,6 +95,33 @@ struct D3DPresentParameters {
 
 struct D3DMatrix {
   float m[4][4];
+};
+
+struct D3DSurfaceDesc8 {
+  u32 format;
+  u32 type;
+  u32 usage;
+  u32 pool;
+  u32 size;
+  u32 multiSampleType;
+  u32 width;
+  u32 height;
+};
+
+struct D3DSurfaceDesc9 {
+  u32 format;
+  u32 type;
+  u32 usage;
+  u32 pool;
+  u32 multiSampleType;
+  u32 multiSampleQuality;
+  u32 width;
+  u32 height;
+};
+
+struct D3DLockedRect {
+  LONG pitch;
+  void *bits;
 };
 
 } // namespace abi

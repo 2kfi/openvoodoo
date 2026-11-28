@@ -59,13 +59,7 @@ unsafe extern "C" {
     fn ov_rasterizer_set_texture(r: *mut OVRasterizer, texture: *const OVSurface);
     fn ov_rasterizer_set_blend(r: *mut OVRasterizer, mode: c_int);
     fn ov_rasterizer_set_depth_test(r: *mut OVRasterizer, enabled: c_int);
-    fn ov_rasterizer_set_fog(
-        r: *mut OVRasterizer,
-        enabled: c_int,
-        argb: u32,
-        start: f32,
-        end: f32,
-    );
+    fn ov_rasterizer_set_fog(r: *mut OVRasterizer, enabled: c_int, argb: u32, start: f32, end: f32);
     fn ov_rasterizer_clear(r: *mut OVRasterizer, argb: u32, depth: f32);
     fn ov_rasterizer_draw_triangles(r: *mut OVRasterizer, vertices: *const f32, count: c_int);
     fn ov_rasterizer_draw_lines(r: *mut OVRasterizer, vertices: *const f32, count: c_int);
@@ -128,6 +122,7 @@ impl Surface {
         unsafe { ov_surface_set(self.ptr, x, y, argb) }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn blit(
         &mut self,
         src: &Surface,
@@ -141,11 +136,7 @@ impl Surface {
         dh: c_int,
         flags: c_int,
     ) -> bool {
-        unsafe {
-            ov_surface_blit(
-                self.ptr, src.ptr, sx, sy, sw, sh, dx, dy, dw, dh, flags,
-            ) != 0
-        }
+        unsafe { ov_surface_blit(self.ptr, src.ptr, sx, sy, sw, sh, dx, dy, dw, dh, flags) != 0 }
     }
 }
 
@@ -200,13 +191,21 @@ impl<'a> Rasterizer<'a> {
     }
 
     pub fn draw_triangles(&mut self, vertices: &[f32]) {
-        debug_assert_eq!(vertices.len() % 10, 0, "vertices are 10 floats each");
-        unsafe { ov_rasterizer_draw_triangles(self.ptr, vertices.as_ptr(), (vertices.len() / 10) as c_int) }
+        assert_eq!(vertices.len() % 10, 0, "vertices are 10 floats each");
+        unsafe {
+            ov_rasterizer_draw_triangles(
+                self.ptr,
+                vertices.as_ptr(),
+                (vertices.len() / 10) as c_int,
+            )
+        }
     }
 
     pub fn draw_lines(&mut self, vertices: &[f32]) {
-        debug_assert_eq!(vertices.len() % 10, 0, "vertices are 10 floats each");
-        unsafe { ov_rasterizer_draw_lines(self.ptr, vertices.as_ptr(), (vertices.len() / 10) as c_int) }
+        assert_eq!(vertices.len() % 10, 0, "vertices are 10 floats each");
+        unsafe {
+            ov_rasterizer_draw_lines(self.ptr, vertices.as_ptr(), (vertices.len() / 10) as c_int)
+        }
     }
 }
 
@@ -242,9 +241,13 @@ impl Config {
         let fallback = c_string(fallback);
         // C returns a thread-local buffer; copy before making another FFI call.
         unsafe {
-            CStr::from_ptr(ov_config_get_string(self.ptr, key.as_ptr(), fallback.as_ptr()))
-                .to_string_lossy()
-                .into_owned()
+            CStr::from_ptr(ov_config_get_string(
+                self.ptr,
+                key.as_ptr(),
+                fallback.as_ptr(),
+            ))
+            .to_string_lossy()
+            .into_owned()
         }
     }
 
@@ -304,10 +307,21 @@ mod tests {
 
     #[test]
     fn config_save_and_load() {
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let dir = std::env::temp_dir();
-        let initial = dir.join(format!("ov_rust_initial_{}_{}.ini", std::process::id(), stamp));
-        let saved = dir.join(format!("ov_rust_saved_{}_{}.ini", std::process::id(), stamp));
+        let initial = dir.join(format!(
+            "ov_rust_initial_{}_{}.ini",
+            std::process::id(),
+            stamp
+        ));
+        let saved = dir.join(format!(
+            "ov_rust_saved_{}_{}.ini",
+            std::process::id(),
+            stamp
+        ));
         fs::write(&initial, "seed=1\n").unwrap();
 
         let mut config = Config::load(initial.to_str().unwrap()).expect("config load failed");

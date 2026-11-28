@@ -4,8 +4,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace {
 
@@ -34,16 +37,24 @@ struct Size {
 
 Size resolutionSize(FxU32 res) {
   switch (res) {
-  case 0x0:
-    return {320, 200};
-  case 0x7:
-    return {640, 480};
-  case 0x8:
-    return {800, 600};
-  case 0xC:
-    return {1024, 768};
+  case 0x0: return {320, 200};
+  case 0x1: return {320, 240};
+  case 0x2: return {400, 256};
+  case 0x3: return {512, 384};
+  case 0x4: return {640, 200};
+  case 0x5: return {640, 350};
+  case 0x6: return {640, 400};
+  case 0x7: return {640, 480};
+  case 0x8: return {800, 600};
+  case 0x9: return {960, 720};
+  case 0xa: return {856, 480};
+  case 0xb: return {512, 256};
+  case 0xC: return {1024, 768};
+  case 0xD: return {1280, 1024};
+  case 0xE: return {1600, 1200};
+  case 0xF: return {400, 300};
   default:
-    // shortcut: packed (width<<16|height) values work up to 8192 per axis; add other Glide enums if needed
+    // shortcut: packed (width<<16|height) values work up to 8192 per axis; unknown enums fall back to 640x480
     {
       const int width = static_cast<int>(res >> 16);
       const int height = static_cast<int>(res & 0xffffu);
@@ -79,6 +90,75 @@ void drawTriangleImpl(const void *a, const void *b, const void *c) {
   const ov::Vertex vb = toVertex(static_cast<const GrVertex *>(b), s.target);
   const ov::Vertex vc = toVertex(static_cast<const GrVertex *>(c), s.target);
   s.raster->drawTriangle(va, vb, vc);
+}
+
+void drawVertexList(FxU32 mode, const std::vector<ov::Vertex> &vertices) {
+  ov::Rasterizer &raster = *state().raster;
+  switch (mode) {
+  case GR_POINTS:
+    raster.drawPoints(vertices.data(), vertices.size());
+    break;
+  case GR_LINES:
+    raster.drawLines(vertices.data(), vertices.size());
+    break;
+  case GR_LINE_STRIP:
+    for (size_t i = 0; i + 1 < vertices.size(); ++i)
+      raster.drawLines(&vertices[i], 2);
+    break;
+  case GR_TRIANGLES:
+    raster.drawTriangles(vertices.data(), vertices.size());
+    break;
+  case GR_TRIANGLE_STRIP:
+    for (size_t i = 0; i + 2 < vertices.size(); ++i)
+      raster.drawTriangles(&vertices[i], 3);
+    break;
+  case GR_TRIANGLE_FAN:
+  case GR_POLYGON:
+    for (size_t i = 1; i + 1 < vertices.size(); ++i) {
+      const ov::Vertex triangle[3] = {vertices[0], vertices[i], vertices[i + 1]};
+      raster.drawTriangles(triangle, 3);
+    }
+    break;
+  default:
+    break;
+  }
+}
+
+void drawVertexArrayImpl(FxU32 mode, FxU32 count, void *pointers) {
+  GlideState &s = state();
+  const size_t stride = sizeof(GrVertex *);
+  if (!s.initialized || !pointers || count == 0 ||
+      static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / stride)
+    return;
+  std::vector<ov::Vertex> vertices;
+  vertices.reserve(count);
+  const auto *bytes = static_cast<const unsigned char *>(pointers);
+  for (FxU32 i = 0; i < count; ++i) {
+    const GrVertex *vertex = nullptr;
+    std::memcpy(&vertex, bytes + static_cast<size_t>(i) * stride, sizeof(vertex));
+    if (!vertex)
+      return;
+    GrVertex copy;
+    std::memcpy(&copy, vertex, sizeof(copy));
+    vertices.push_back(toVertex(&copy, s.target));
+  }
+  drawVertexList(mode, vertices);
+}
+
+void drawLinearVertexArrayImpl(FxU32 mode, FxU32 count, void *data, FxU32 stride) {
+  GlideState &s = state();
+  if (!s.initialized || !data || count == 0 || stride < sizeof(GrVertex) ||
+      static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / stride)
+    return;
+  std::vector<ov::Vertex> vertices;
+  vertices.reserve(count);
+  const auto *bytes = static_cast<const unsigned char *>(data);
+  for (FxU32 i = 0; i < count; ++i) {
+    GrVertex vertex;
+    std::memcpy(&vertex, bytes + static_cast<size_t>(i) * stride, sizeof(vertex));
+    vertices.push_back(toVertex(&vertex, s.target));
+  }
+  drawVertexList(mode, vertices);
 }
 
 } // namespace
@@ -130,6 +210,7 @@ FxU32 grColorPackRGBA(FxU32 r, FxU32 g, FxU32 b, FxU32 a) {
 }
 
 FxBool grVertexLayout(FxU32 param, FxI32 offset, FxI32 mode) {
+  // shortcut: vertices use the fixed GrVertex layout; remapped GLIDE3 vertex layouts are not honoured
   (void)param;
   (void)offset;
   (void)mode;
@@ -158,6 +239,16 @@ void grDrawLine(const void *a, const void *b) {
 void grDrawTriangle(const void *a, const void *b, const void *c) {
   std::lock_guard<std::mutex> lock(stateMutex());
   drawTriangleImpl(a, b, c);
+}
+
+void grDrawVertexArray(FxU32 mode, FxU32 count, void *pointers) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  drawVertexArrayImpl(mode, count, pointers);
+}
+
+void grDrawVertexArrayLinear(FxU32 mode, FxU32 count, void *data, FxU32 stride) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  drawLinearVertexArrayImpl(mode, count, data, stride);
 }
 
 FxBool guDrawTriangleWithClip(const void *a, const void *b, const void *c) {

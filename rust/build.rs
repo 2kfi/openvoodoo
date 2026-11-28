@@ -13,10 +13,22 @@ fn main() {
         .collect();
     sources.sort();
 
+    println!("cargo:rerun-if-env-changed=CXX");
+    println!("cargo:rerun-if-env-changed=AR");
+    let cxx = env::var("CXX").unwrap_or_else(|_| "g++".into());
+    let mut cxx_parts = cxx.split_whitespace();
+    let cxx = cxx_parts.next().unwrap_or("g++").to_owned();
+    let cxx_args: Vec<String> = cxx_parts.map(str::to_owned).collect();
+    let ar = env::var("AR").unwrap_or_else(|_| "ar".into());
+    let mut ar_parts = ar.split_whitespace();
+    let ar = ar_parts.next().unwrap_or("ar").to_owned();
+    let ar_args: Vec<String> = ar_parts.map(str::to_owned).collect();
+
     let mut objects = Vec::new();
     for source in &sources {
         let object = out.join(source.file_stem().unwrap()).with_extension("o");
-        let status = Command::new("g++")
+        let status = Command::new(&cxx)
+            .args(&cxx_args)
             .args(["-std=c++17", "-O2", "-fPIC", "-I"])
             .arg(&include)
             .arg("-c")
@@ -32,7 +44,8 @@ fn main() {
 
     let archive = out.join("libov_core.a");
     let _ = fs::remove_file(&archive);
-    let status = Command::new("ar")
+    let status = Command::new(&ar)
+        .args(&ar_args)
         .arg("rcs")
         .arg(&archive)
         .args(&objects)

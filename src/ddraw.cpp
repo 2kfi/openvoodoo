@@ -80,7 +80,7 @@ struct SurfaceObject {
   std::unordered_map<Guid, std::vector<u8>> privateData;
   u32 priority = 0;
   u32 lod = 0;
-  DrawObject *draw = nullptr;
+  bool primary = false;
   std::shared_ptr<SurfaceObject> keeper;
 };
 
@@ -92,6 +92,13 @@ PaletteFace *paletteFace(void *object) { return static_cast<PaletteFace *>(objec
 ClipperFace *clipperFace(void *object) { return static_cast<ClipperFace *>(object); }
 
 Rect fullRect(const Surface &surface) { return {0, 0, surface.width(), surface.height()}; }
+
+Rect clipRect(const Rect &rect, const Surface &surface) {
+  const int left = std::max(0, std::min(rect.left, surface.width()));
+  const int top = std::max(0, std::min(rect.top, surface.height()));
+  return {left, top, std::max(left, std::min(rect.right, surface.width())),
+          std::max(top, std::min(rect.bottom, surface.height()))};
+}
 
 PixelFormat pixelFormatFromDesc(const abi::SurfaceDesc2 &desc) {
   const abi::PixelFormat &format = desc.pixelFormat;
@@ -163,10 +170,8 @@ void fillSurfaceDesc(abi::SurfaceDesc2 &desc, const Surface &surface, u32 extraC
   fillPixelFormat(desc.pixelFormat, surface.format());
 }
 
-std::shared_ptr<SurfaceObject> makeSurface(DrawObject *draw, int width, int height,
-                                            PixelFormat format) {
+std::shared_ptr<SurfaceObject> makeSurface(int width, int height, PixelFormat format) {
   auto surface = std::make_shared<SurfaceObject>();
-  surface->draw = draw;
   surface->surface.create(width, height, format);
   surface->face = {&SurfaceObject::vtbl, surface.get()};
   return surface;
@@ -210,7 +215,7 @@ HRESULT OV_STDCALL drawCreateSurface(void *object, abi::SurfaceDesc2 *desc, void
   if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
     return E_INVALIDARG;
   const PixelFormat format = pixelFormatFromDesc(*desc);
-  auto surface = makeSurface(draw, width, height, format);
+  auto surface = makeSurface(width, height, format);
   const u32 backBuffers = (desc->flags & abi::DDSD_BACKBUFFERCOUNT)
                               ? std::min(desc->backBufferCount, 4u)
                               : 0;
@@ -218,8 +223,9 @@ HRESULT OV_STDCALL drawCreateSurface(void *object, abi::SurfaceDesc2 *desc, void
     if (draw->primary)
       return E_FAIL;
     draw->primary = surface;
+    surface->primary = true;
     for (u32 i = 0; i < backBuffers; ++i)
-      surface->backBuffer = makeSurface(draw, width, height, format);
+      surface->backBuffer = makeSurface(width, height, format);
   }
   surface->keeper = surface;
   surface->face = {&SurfaceObject::vtbl, surface.get()};
@@ -236,13 +242,21 @@ HRESULT OV_STDCALL drawGetDisplayMode(void *object, abi::SurfaceDesc2 *desc) {
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawSetDisplayMode(void *object, u32 width, u32 height, u32, u32, u32) {
+HRESULT setDisplayMode(void *object, u32 width, u32 height) {
   DrawObject *draw = drawFace(object)->object;
   if (width == 0 || height == 0)
     return E_INVALIDARG;
   draw->width = static_cast<int>(width);
   draw->height = static_cast<int>(height);
   return S_OK;
+}
+
+HRESULT OV_STDCALL drawSetDisplayMode(void *object, u32 width, u32 height, u32, u32, u32) {
+  return setDisplayMode(object, width, height);
+}
+
+HRESULT OV_STDCALL drawSetDisplayMode1(void *object, u32 width, u32 height, u32) {
+  return setDisplayMode(object, width, height);
 }
 
 HRESULT OV_STDCALL drawGetCaps(void *, void *driver, void *hel) {
@@ -346,9 +360,10 @@ HRESULT OV_STDCALL surfaceBlt(void *object, Rect *dstRect, void *srcObject, Rect
   if (flags & abi::DDBLT_COLORFILL) {
     const u32 color = fx ? fx->value[20] : 0;
     if (dst->surface.format() == PixelFormat::PAL8) {
-      for (int y = destination.top; y < destination.bottom; ++y)
-        std::memset(dst->surface.row(y) + destination.left, static_cast<u8>(color),
-                    static_cast<size_t>(std::max(0, destination.right - destination.left)));
+      const Rect area = clipRect(destination, dst->surface);
+      for (int y = area.top; y < area.bottom; ++y)
+        std::memset(dst->surface.row(y) + area.left, static_cast<u8>(color),
+                    static_cast<size_t>(area.right - area.left));
     } else {
       dst->surface.fill(destination, makeColor(color));
     }
@@ -379,6 +394,8 @@ HRESULT OV_STDCALL surfaceBlt(void *object, Rect *dstRect, void *srcObject, Rect
 
 HRESULT OV_STDCALL surfaceBltFast(void *object, u32 x, u32 y, void *srcObject, Rect *srcRect,
                                   u32 flags) {
+  if (!srcObject)
+    return E_INVALIDARG;
   SurfaceObject *dst = surfaceFace(object)->object;
   SurfaceObject *src = surfaceFace(srcObject)->object;
   const Rect source = srcRect ? Rect{srcRect->left, srcRect->top, srcRect->right, srcRect->bottom}
@@ -413,6 +430,7 @@ HRESULT OV_STDCALL surfaceGetAttached(void *object, abi::Caps2 *caps, void **res
   if ((caps->caps & abi::DDSCAPS_BACKBUFFER) && surface->backBuffer) {
     auto &back = surface->backBuffer;
     *result = &back->face;
+    surfaceAddRef(*result);
     return S_OK;
   }
   return E_NOTIMPL;
@@ -490,9 +508,7 @@ HRESULT OV_STDCALL surfaceGetDesc(void *object, abi::SurfaceDesc2 *desc) {
     return E_INVALIDARG;
   SurfaceObject *surface = surfaceFace(object)->object;
   fillSurfaceDesc(*desc, surface->surface,
-                  surface->draw && surface->draw->primary.get() == surface
-                      ? abi::DDSCAPS_PRIMARYSURFACE
-                      : 0);
+                  surface->primary ? abi::DDSCAPS_PRIMARYSURFACE : 0);
   desc->surface = surface->surface.pixels();
   return S_OK;
 }
@@ -503,9 +519,10 @@ HRESULT OV_STDCALL surfaceLock(void *object, Rect *rect, abi::SurfaceDesc2 *desc
   SurfaceObject *surface = surfaceFace(object)->object;
   fillSurfaceDesc(*desc, surface->surface);
   Surface &target = surface->surface;
-  const int left = rect ? std::max(0, rect->left) : 0;
-  const int top = rect ? std::max(0, rect->top) : 0;
-  desc->surface = target.row(top) + static_cast<size_t>(left) * bytesPerPixel(target.format());
+  const Rect area = rect ? clipRect(*rect, target) : fullRect(target);
+  desc->surface = area.left < area.right && area.top < area.bottom
+                      ? target.row(area.top) + static_cast<size_t>(area.left) * bytesPerPixel(target.format())
+                      : nullptr;
   return S_OK;
 }
 
@@ -635,28 +652,39 @@ HRESULT OV_STDCALL clipperGetHWnd(void *object, void **window) {
   return S_OK;
 }
 
+HRESULT OV_STDCALL drawSetCooperativeLevel(void *, void *, u32) { return S_OK; }
+
+HRESULT OV_STDCALL drawTestCooperativeLevel(void *) { return S_OK; }
+
 } // namespace
 
 void initVtables() {
-  const int drawArity[27] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2, 1, 2, 0,
-                             1, 1, 1, 1, 1, 2, 5, 2, 3, 2, 1, 3};
-  fillStubs(DrawObject::vtbl7, drawArity, 27);
-  set<0>(DrawObject::vtbl7, drawQuery);
-  set<1>(DrawObject::vtbl7, drawAddRef);
-  set<2>(DrawObject::vtbl7, drawRelease);
-  set<4>(DrawObject::vtbl7, drawCreateClipper);
-  set<5>(DrawObject::vtbl7, drawCreatePalette);
-  set<6>(DrawObject::vtbl7, drawCreateSurface);
-  set<11>(DrawObject::vtbl7, drawGetCaps);
-  set<12>(DrawObject::vtbl7, drawGetDisplayMode);
+  const int draw1Arity[23] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2,
+                              1, 2, 1, 1, 1, 1, 1, 0, 2, 3, 2};
+  const int draw7Arity[30] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2, 1, 2, 1,
+                              1, 1, 1, 1, 0, 2, 5, 2, 3, 2, 0, 0, 2, 3, 2};
+  fillStubs(DrawObject::vtbl1, draw1Arity, 23);
+  fillStubs(DrawObject::vtbl7, draw7Arity, 30);
+  for (Vtbl *table : {&DrawObject::vtbl1, &DrawObject::vtbl7}) {
+    set<0>(*table, drawQuery);
+    set<1>(*table, drawAddRef);
+    set<2>(*table, drawRelease);
+    set<4>(*table, drawCreateClipper);
+    set<5>(*table, drawCreatePalette);
+    set<6>(*table, drawCreateSurface);
+    set<8>(*table, drawEnumDisplayModes);
+    set<11>(*table, drawGetCaps);
+    set<12>(*table, drawGetDisplayMode);
+    set<20>(*table, drawSetCooperativeLevel);
+  }
+  set<21>(DrawObject::vtbl1, drawSetDisplayMode1);
   set<21>(DrawObject::vtbl7, drawSetDisplayMode);
-  set<8>(DrawObject::vtbl7, drawEnumDisplayModes);
   set<23>(DrawObject::vtbl7, drawGetAvailableVidMem);
-  DrawObject::vtbl1 = DrawObject::vtbl7;
+  set<26>(DrawObject::vtbl7, drawTestCooperativeLevel);
 
-  const int surfaceArity[49] = {2, 0, 0, 1, 1, 5, 3, 5, 2, 2, 3, 2, 2, 1, 1, 1,
-                                2, 1, 1, 2, 1, 1, 1, 2, 0, 4, 1, 0, 1, 2, 2, 1,
-                                1, 5, 1, 2, 1, 1, 1, 2, 4, 3, 1, 1, 0, 1, 1, 1, 1};
+  const int surfaceArity[49] = {
+      2, 0, 0, 1, 1, 5, 3, 5, 2, 2, 3, 2, 2, 1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 2, 0, 4,
+      1, 0, 1, 2, 2, 1, 1, 5, 1, 2, 1, 1, 1, 2, 4, 3, 1, 1, 0, 1, 1, 1, 1};
   fillStubs(SurfaceObject::vtbl, surfaceArity, 49);
   set<0>(SurfaceObject::vtbl, surfaceQuery);
   set<1>(SurfaceObject::vtbl, surfaceAddRef);
@@ -667,6 +695,7 @@ void initVtables() {
   set<12>(SurfaceObject::vtbl, surfaceGetAttached);
   set<14>(SurfaceObject::vtbl, surfaceGetCaps);
   set<16>(SurfaceObject::vtbl, surfaceGetColorKey);
+  set<20>(SurfaceObject::vtbl, surfaceGetPalette);
   set<21>(SurfaceObject::vtbl, surfaceGetPixelFormat);
   set<22>(SurfaceObject::vtbl, surfaceGetDesc);
   set<24>(SurfaceObject::vtbl, surfaceIsLost);
@@ -674,22 +703,21 @@ void initVtables() {
   set<27>(SurfaceObject::vtbl, surfaceRestore);
   set<29>(SurfaceObject::vtbl, surfaceSetColorKey);
   set<31>(SurfaceObject::vtbl, surfaceSetPalette);
-  set<20>(SurfaceObject::vtbl, surfaceGetPalette);
   set<40>(SurfaceObject::vtbl, surfaceSetPrivateData);
   set<41>(SurfaceObject::vtbl, surfaceGetPrivateData);
   set<45>(SurfaceObject::vtbl, surfaceSetPriority);
   set<46>(SurfaceObject::vtbl, surfaceGetPriority);
 
-  const int paletteArity[9] = {2, 0, 0, 1, 4, 1, 4, 0, 0};
-  fillStubs(PaletteObject::vtbl, paletteArity, 9);
+  const int paletteArity[7] = {2, 0, 0, 1, 4, 3, 4};
+  fillStubs(PaletteObject::vtbl, paletteArity, 7);
   set<0>(PaletteObject::vtbl, paletteQuery);
   set<1>(PaletteObject::vtbl, paletteAddRef);
   set<2>(PaletteObject::vtbl, paletteRelease);
   set<4>(PaletteObject::vtbl, paletteGetEntries);
   set<6>(PaletteObject::vtbl, paletteSetEntries);
 
-  const int clipperArity[11] = {2, 0, 0, 3, 1, 2, 1, 2, 2, 2, 2};
-  fillStubs(ClipperObject::vtbl, clipperArity, 11);
+  const int clipperArity[9] = {2, 0, 0, 3, 1, 2, 1, 2, 2};
+  fillStubs(ClipperObject::vtbl, clipperArity, 9);
   set<0>(ClipperObject::vtbl, clipperQuery);
   set<1>(ClipperObject::vtbl, clipperAddRef);
   set<2>(ClipperObject::vtbl, clipperRelease);
@@ -745,6 +773,8 @@ extern "C" OV_EXPORT ov::HRESULT OV_STDCALL DirectDrawCreateClipper(ov::u32 flag
     return ov::E_INVALIDARG;
   ov::ddraw::initVtables();
   auto *clipper = new ov::ddraw::ClipperObject();
-  *result = new ov::ddraw::ClipperFace{&ov::ddraw::ClipperObject::vtbl, clipper};
+  clipper->face = {&ov::ddraw::ClipperObject::vtbl, clipper};
+  *result = &clipper->face;
+
   return ov::S_OK;
 }

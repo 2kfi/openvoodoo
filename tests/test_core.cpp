@@ -165,12 +165,16 @@ void testDrawAbi() {
   using SetPalette = ov::HRESULT (*)(void *, void *);
   using SetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, void *, ov::u32, ov::u32);
   using GetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, void *, ov::u32 *);
+  using SetCooperativeLevel = ov::HRESULT (*)(void *, void *, ov::u32);
+  using NoArgs = ov::HRESULT (*)(void *);
 
   void *draw = nullptr;
   CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
   void *unknown = nullptr;
   CHECK(method<QueryInterface>(draw, 0)(draw, ov::IID_IUnknown, &unknown) == ov::S_OK);
   CHECK(method<Release>(draw, 2)(draw) == 1);
+  CHECK(method<SetCooperativeLevel>(draw, 20)(draw, nullptr, 0) == ov::S_OK);
+  CHECK(method<NoArgs>(draw, 26)(draw) == ov::S_OK);
   CHECK(method<SetDisplayMode>(draw, 21)(draw, 64, 64, 32, 60, 0) == ov::S_OK);
 
   ov::abi::SurfaceDesc2 desc{};
@@ -214,6 +218,30 @@ void testDrawAbi() {
         ov::S_OK);
   CHECK(method<Flip>(primary, 11)(primary, nullptr, 0) == ov::S_OK);
 
+  const ov::Rect outside{100, 100, 200, 200};
+  ov::abi::SurfaceDesc2 clipped{};
+  CHECK(method<Lock>(primary, 25)(primary, const_cast<ov::Rect *>(&outside), &clipped, 0, nullptr) ==
+        ov::S_OK);
+  CHECK(clipped.surface == nullptr);
+
+  ov::abi::SurfaceDesc2 pal8Desc{};
+  pal8Desc.size = sizeof(pal8Desc);
+  pal8Desc.flags = ov::abi::DDSD_CAPS | ov::abi::DDSD_WIDTH | ov::abi::DDSD_HEIGHT |
+                   ov::abi::DDSD_PIXELFORMAT;
+  pal8Desc.width = 4;
+  pal8Desc.height = 4;
+  pal8Desc.pixelFormat.size = sizeof(pal8Desc.pixelFormat);
+  pal8Desc.pixelFormat.flags = ov::abi::DDPF_PALETTEINDEXED8;
+  pal8Desc.pixelFormat.bitCount = 8;
+  void *pal8 = nullptr;
+  CHECK(method<CreateSurface>(draw, 6)(draw, &pal8Desc, &pal8, nullptr) == ov::S_OK);
+  ov::Rect huge{-5, -5, 100, 100};
+  ov::abi::BltFx pal8Fx{};
+  pal8Fx.value[20] = 1;
+  CHECK(method<Blt>(pal8, 5)(pal8, &huge, nullptr, nullptr, ov::abi::DDBLT_COLORFILL, &pal8Fx) ==
+        ov::S_OK);
+  CHECK(method<Release>(pal8, 2)(pal8) == 0);
+
   void *palette = nullptr;
   ov::abi::PaletteEntry entries[16] = {};
   entries[0] = {1, 2, 3, 0};
@@ -238,6 +266,7 @@ void testDrawAbi() {
   CHECK(method<GetDesc>(primary, 22)(primary, &described) == ov::S_OK);
   CHECK(described.width == 64 && described.pitch == 256);
 
+  CHECK(method<Release>(back, 2)(back) == 1);
   CHECK(method<Release>(back, 2)(back) == 0);
   CHECK(method<Release>(primary, 2)(primary) == 0);
   CHECK(method<Release>(palette, 2)(palette) == 0);
@@ -289,8 +318,28 @@ void testD3dAbi() {
                                   void *);
   using Lock89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void **, ov::DWORD);
   using GetLevel = ov::HRESULT (*)(void *, ov::DWORD, void **);
+  using NoArgs = ov::HRESULT (*)(void *);
+  using DrawPrimitive = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD);
+  using SurfaceDesc8 = ov::HRESULT (*)(void *, ov::abi::D3DSurfaceDesc8 *);
+  using SurfaceDesc9 = ov::HRESULT (*)(void *, ov::abi::D3DSurfaceDesc9 *);
+  using LockRect = ov::HRESULT (*)(void *, ov::abi::D3DLockedRect *, const ov::Rect *, ov::DWORD);
+  using GetTexture = ov::HRESULT (*)(void *, ov::DWORD, void **);
+  using SetTexture = ov::HRESULT (*)(void *, ov::DWORD, void *);
+  using StageGet = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD *);
+  using StageSet = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD);
+  using SetVertexShader = ov::HRESULT (*)(void *, ov::DWORD);
+
+  const ov::Guid surface8Literal = {0xb96eebca, 0xb326, 0x4ea5,
+                                    {0x88, 0x2f, 0x2f, 0xf5, 0xba, 0xe0, 0x21, 0xdd}};
+  CHECK(ov::abi::IID_IDirect3DSurface8 == surface8Literal);
+  CHECK(ov::abi::D3DFMT_A8R8G8B8 == 21);
+  CHECK(ov::abi::D3DFMT_X8R8G8B8 == 22);
 
   const float triangle[9] = {-1, -1, 0, 1, -1, 0, 0, 1, 0};
+  float coloredTriangle[12] = {-1, -1, 0, 0, 1, -1, 0, 0, 0, 1, 0, 0};
+  const ov::u32 rgbColor = 0xffff0000;
+  for (int i = 0; i < 3; ++i)
+    std::memcpy(&coloredTriangle[i * 4 + 3], &rgbColor, sizeof(rgbColor));
 
   void *d3d7 = ov::Direct3DCreate7(0);
   CHECK(d3d7 != nullptr);
@@ -304,6 +353,7 @@ void testD3dAbi() {
   CHECK(method<Clear>(device7, 10)(device7, 0, nullptr, 0, 0xff000000, 1.0f, 0) == ov::S_OK);
   CHECK(method<Draw7>(device7, 25)(device7, ov::abi::D3DPT_TRIANGLELIST, ov::abi::D3DFVF_XYZ,
                                    static_cast<const void *>(triangle), 3, 0) == ov::S_OK);
+  CHECK(method<NoArgs>(d3d7, 7)(d3d7) == ov::E_NOTIMPL);
   CHECK(method<Scene>(device7, 6)(device7) == ov::S_OK);
   CHECK(method<Release>(device7, 2)(device7) == 0);
   CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
@@ -325,18 +375,67 @@ void testD3dAbi() {
                                       &texture8) == ov::S_OK);
   void *level8 = nullptr;
   CHECK(method<GetLevel>(texture8, 15)(texture8, 0, &level8) == ov::S_OK);
+  void *surface8 = nullptr;
+  CHECK(method<Query>(level8, 0)(level8, ov::abi::IID_IDirect3DSurface8, &surface8) == ov::S_OK);
+  CHECK(method<Release>(surface8, 2)(surface8) == 2);
+  ov::abi::D3DSurfaceDesc8 surfaceDesc8{};
+  CHECK(method<SurfaceDesc8>(level8, 8)(level8, &surfaceDesc8) == ov::S_OK);
+  CHECK(surfaceDesc8.format == ov::abi::D3DFMT_A8R8G8B8);
+  CHECK(surfaceDesc8.type == 1 && surfaceDesc8.usage == 0 && surfaceDesc8.pool == 0);
+  CHECK(surfaceDesc8.size == 16 && surfaceDesc8.multiSampleType == 0);
+  CHECK(surfaceDesc8.width == 2 && surfaceDesc8.height == 2);
+  ov::abi::D3DLockedRect lockedRect{};
+  const ov::Rect surfaceRect{0, 0, 2, 2};
+  CHECK(method<LockRect>(level8, 9)(level8, &lockedRect, &surfaceRect, 0) == ov::S_OK);
+  CHECK(lockedRect.bits != nullptr && lockedRect.pitch == 8);
+  const ov::Rect invalidRect{0, 0, 3, 3};
+  CHECK(method<LockRect>(level8, 9)(level8, &lockedRect, &invalidRect, 0) ==
+        ov::abi::D3DERR_INVALIDCALL);
   CHECK(method<Release>(level8, 2)(level8) == 1);
+  CHECK(method<SetTexture>(device8, 61)(device8, 0, texture8) == ov::S_OK);
+  void *boundTexture8 = nullptr;
+  CHECK(method<GetTexture>(device8, 60)(device8, 0, &boundTexture8) == ov::S_OK);
+  CHECK(boundTexture8 == texture8);
+  void *qiTexture8 = nullptr;
+  CHECK(method<Query>(boundTexture8, 0)(boundTexture8, ov::abi::IID_IDirect3DTexture8,
+                                         &qiTexture8) == ov::S_OK);
+  CHECK(qiTexture8 == texture8);
+  CHECK(method<Release>(qiTexture8, 2)(qiTexture8) == 3);
+  void *baseTexture8 = nullptr;
+  CHECK(method<Query>(boundTexture8, 0)(boundTexture8, ov::abi::IID_IDirect3DBaseTexture8,
+                                         &baseTexture8) == ov::S_OK);
+  CHECK(baseTexture8 == texture8);
+  CHECK(method<Release>(baseTexture8, 2)(baseTexture8) == 3);
+  CHECK(method<Query>(boundTexture8, 0)(boundTexture8, ov::abi::IID_IDirect3DTexture9,
+                                         &baseTexture8) == ov::E_NOINTERFACE);
+  CHECK(method<Release>(boundTexture8, 2)(boundTexture8) == 2);
+  ov::DWORD stageValue = 0;
+  CHECK(method<StageSet>(device8, 63)(device8, 0, 1, 42) == ov::S_OK);
+  CHECK(method<StageGet>(device8, 62)(device8, 0, 1, &stageValue) == ov::S_OK);
+  CHECK(stageValue == 42);
+  CHECK(method<StageGet>(device8, 62)(device8, 16, 1, &stageValue) == ov::S_OK);
+  CHECK(stageValue == 0);
+  CHECK(method<StageGet>(device8, 62)(device8, 0, ov::abi::D3DTSS_CONSTANT, &stageValue) == ov::S_OK);
+  CHECK(stageValue == 0);
+  CHECK(method<SetVertexShader>(device8, 76)(device8, ov::abi::D3DFVF_XYZ) == ov::S_OK);
+  CHECK(method<DrawUp>(device8, 72)(device8, ov::abi::D3DPT_TRIANGLELIST, 1, triangle, 12) ==
+        ov::S_OK);
+  CHECK(method<SetTexture>(device8, 61)(device8, 0, nullptr) == ov::S_OK);
   void *buffer8 = nullptr;
-  CHECK(method<Buffer8>(device8, 23)(device8, sizeof(triangle) + 12, 0,
+  CHECK(method<Buffer8>(device8, 23)(device8, sizeof(coloredTriangle), 0,
                                      ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE, 0,
                                      &buffer8) == ov::S_OK);
   void *bytes8 = nullptr;
   CHECK(method<Lock89>(buffer8, 11)(buffer8, 0, 0, &bytes8, 0) == ov::S_OK);
   CHECK(bytes8 != nullptr);
   CHECK(method<Scene>(device8, 34)(device8) == ov::S_OK);
-  CHECK(method<SetStream8>(device8, 83)(device8, 0, buffer8, 0) == ov::S_OK);
-  CHECK(method<DrawUp>(device8, 72)(device8, ov::abi::D3DPT_TRIANGLELIST, 1, triangle, 12) ==
+  CHECK(method<SetStream8>(device8, 83)(device8, 0, buffer8, 16) == ov::S_OK);
+  CHECK(method<DrawUp>(device8, 72)(device8, ov::abi::D3DPT_TRIANGLELIST, 1, coloredTriangle, 16) ==
         ov::S_OK);
+  CHECK(method<DrawUp>(device8, 72)(device8, ov::abi::D3DPT_TRIANGLELIST, 1, coloredTriangle, 8) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<DrawPrimitive>(device8, 70)(device8, ov::abi::D3DPT_TRIANGLELIST, 3, 1) ==
+        ov::abi::D3DERR_INVALIDCALL);
   CHECK(method<Scene>(device8, 35)(device8) == ov::S_OK);
   CHECK(method<Release>(buffer8, 2)(buffer8) == 0);
   CHECK(method<Release>(texture8, 2)(texture8) == 0);
@@ -354,22 +453,55 @@ void testD3dAbi() {
                                       nullptr) == ov::S_OK);
   void *level9 = nullptr;
   CHECK(method<GetLevel>(texture9, 18)(texture9, 0, &level9) == ov::S_OK);
+  ov::abi::D3DSurfaceDesc9 surfaceDesc9{};
+  CHECK(method<SurfaceDesc9>(level9, 12)(level9, &surfaceDesc9) == ov::S_OK);
+  CHECK(surfaceDesc9.width == 2 && surfaceDesc9.height == 2);
+  CHECK(method<LockRect>(level9, 13)(level9, &lockedRect, &surfaceRect, 0) == ov::S_OK);
+  CHECK(lockedRect.bits != nullptr);
   CHECK(method<Release>(level9, 2)(level9) == 1);
+  CHECK(method<StageSet>(device9, 67)(device9, 0, 1, 43) == ov::S_OK);
+  CHECK(method<StageGet>(device9, 66)(device9, 0, 1, &stageValue) == ov::S_OK);
+  CHECK(stageValue == 43);
+  CHECK(method<StageSet>(device9, 67)(device9, 0, ov::abi::D3DTSS_CONSTANT, 44) == ov::S_OK);
+  CHECK(method<StageGet>(device9, 66)(device9, 0, ov::abi::D3DTSS_CONSTANT, &stageValue) == ov::S_OK);
+  CHECK(stageValue == 44);
   void *buffer9 = nullptr;
-  CHECK(method<Buffer9>(device9, 26)(device9, sizeof(triangle), 0,
+  CHECK(method<Buffer9>(device9, 26)(device9, sizeof(coloredTriangle), 0,
                                      ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE, 0, &buffer9,
                                      nullptr) == ov::S_OK);
-  CHECK(method<SetStream9>(device9, 100)(device9, 0, buffer9, 0, 12) == ov::S_OK);
-  CHECK(method<DrawUp>(device9, 83)(device9, ov::abi::D3DPT_TRIANGLELIST, 1, triangle, 12) ==
+  CHECK(method<SetStream9>(device9, 100)(device9, 0, buffer9, 0, 16) == ov::S_OK);
+  CHECK(method<DrawUp>(device9, 83)(device9, ov::abi::D3DPT_TRIANGLELIST, 1, coloredTriangle, 16) ==
         ov::S_OK);
+  CHECK(method<DrawPrimitive>(device9, 81)(device9, ov::abi::D3DPT_TRIANGLELIST, 3, 1) ==
+        ov::abi::D3DERR_INVALIDCALL);
   CHECK(method<Release>(buffer9, 2)(buffer9) == 0);
   CHECK(method<Release>(texture9, 2)(texture9) == 0);
   CHECK(method<Release>(device9, 2)(device9) == 0);
   CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
 }
 
+void testDrawV1Abi() {
+  using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+  using SetDisplayMode1 = ov::HRESULT (*)(void *, ov::u32, ov::u32, ov::u32);
+  using NoArgs = ov::HRESULT (*)(void *);
+  using Release = ov::ULONG (*)(void *);
+
+  void *draw = nullptr;
+  CHECK(ov::DirectDrawCreate(nullptr, &draw, nullptr) == ov::S_OK);
+  void *known = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::IID_IDirectDraw, &known) == ov::S_OK);
+  CHECK(known == draw);
+  CHECK(method<Release>(known, 2)(known) == 1);
+  CHECK(method<NoArgs>(draw, 3)(draw) == ov::E_NOTIMPL);
+  CHECK(method<SetDisplayMode1>(draw, 21)(draw, 64, 64, 32) == ov::S_OK);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
 void testGlideAbi() {
   CHECK(grGlideInit() == FXTRUE);
+  for (FxU32 res = 0; res <= 0xf; ++res)
+    CHECK(grSstWinOpen(0, res, 0, 0, 0, 1, 0) == FXTRUE);
+  CHECK(grSstWinOpen(0, 0x4000300u, 0, 0, 0, 1, 0) == FXTRUE);
   CHECK(grSstWinOpen(0, 0x7, 0, 0, 0, 1, 0) == FXTRUE);
   CHECK(grColorPackRGBA(0xff, 0x11, 0x22, 0x33) == 0x33ff1122u);
   CHECK(grVertexLayout(0, 0, 0) == FXTRUE);
@@ -383,6 +515,28 @@ void testGlideAbi() {
   grDrawLine(&a, &b);
   grDrawTriangle(&a, &b, &c);
   CHECK(guDrawTriangleWithClip(&a, &b, &c) == FXTRUE);
+
+  const GrVertex *pointers[3] = {&a, &b, &c};
+  grDrawVertexArray(GR_POINTS, 3, pointers);
+  grDrawVertexArray(GR_LINES, 2, pointers);
+  grDrawVertexArray(GR_TRIANGLES, 3, pointers);
+  grDrawVertexArray(GR_LINE_STRIP, 0, pointers);
+  grDrawVertexArray(GR_TRIANGLES, 3, nullptr);
+
+  GrVertex packed[3] = {a, b, c};
+  struct PaddedVertex {
+    GrVertex vertex;
+    unsigned char pad[16];
+  };
+  PaddedVertex padded[3] = {};
+  padded[0].vertex = a;
+  padded[1].vertex = b;
+  padded[2].vertex = c;
+  grDrawVertexArrayLinear(GR_TRIANGLE_STRIP, 3, packed, sizeof(GrVertex));
+  grDrawVertexArrayLinear(GR_TRIANGLE_FAN, 3, padded, sizeof(PaddedVertex));
+  grDrawVertexArrayLinear(GR_TRIANGLES, 3, packed, sizeof(GrVertex) - 1);
+  grDrawVertexArrayLinear(GR_TRIANGLES, 0, packed, sizeof(GrVertex));
+  grDrawVertexArrayLinear(GR_TRIANGLES, 3, nullptr, sizeof(GrVertex));
   grSstWinClose();
   grGlideShutdown();
 }
@@ -402,11 +556,17 @@ int main() {
   static_assert(sizeof(ov::abi::SurfaceDesc2) == 0x88);
 #endif
   static_assert(sizeof(ov::abi::PaletteEntry) == 4);
+  static_assert(offsetof(ov::abi::D3DSurfaceDesc8, format) == 0);
+  static_assert(offsetof(ov::abi::D3DSurfaceDesc8, size) == 16);
+  static_assert(offsetof(ov::abi::D3DSurfaceDesc8, multiSampleType) == 20);
+  static_assert(offsetof(ov::abi::D3DSurfaceDesc8, width) == 24);
+  static_assert(sizeof(ov::abi::D3DSurfaceDesc8) == 32);
 
   testSurface();
   testRasterizer();
   testConfig();
   testDrawAbi();
+  testDrawV1Abi();
   testCapi();
   testD3dAbi();
   testGlideAbi();

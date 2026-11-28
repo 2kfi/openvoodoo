@@ -3,6 +3,7 @@
 #include "ov/rasterizer.h"
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 
 namespace ov {
@@ -17,14 +18,26 @@ struct Face {
   void *object;
 };
 
+struct TextureObject;
+
+struct SurfaceFace {
+  const Vtbl *vtbl;
+  TextureObject *object;
+};
+
 struct D3DObject;
 struct DeviceObject;
 
 struct TextureObject {
   static Vtbl vtbl8;
   static Vtbl vtbl9;
+  static Vtbl surfaceVtbl8;
+  static Vtbl surfaceVtbl9;
   Face face;
+  SurfaceFace surfaceFace8;
+  SurfaceFace surfaceFace9;
   ULONG refs = 1;
+  int version = 0;
   Surface surface;
   std::shared_ptr<TextureObject> keeper;
 };
@@ -52,6 +65,7 @@ struct DeviceObject {
   std::shared_ptr<TextureObject> texture;
   std::shared_ptr<BufferObject> stream;
   DWORD states[512] = {};
+  DWORD stageStates[16][33] = {};
   DWORD fvf = 0;
   UINT stride = 0;
   DeviceObject() : target(640, 480, PixelFormat::ARGB8888), raster(target) {}
@@ -74,6 +88,9 @@ DeviceObject *asDevice(void *face) {
 }
 TextureObject *asTexture(void *face) {
   return static_cast<TextureObject *>(static_cast<Face *>(face)->object);
+}
+TextureObject *asSurface(void *face) {
+  return static_cast<SurfaceFace *>(face)->object;
 }
 BufferObject *asBuffer(void *face) {
   return static_cast<BufferObject *>(static_cast<Face *>(face)->object);
@@ -356,11 +373,15 @@ HRESULT OV_STDCALL deviceSetTexture(void *face, DWORD stage, void *texture) {
   DeviceObject *device = asDevice(face);
   if (device->version == 7)
     return S_OK;
-  releaseDeviceTexture(device);
+  std::shared_ptr<TextureObject> next;
   if (texture) {
-    device->texture = std::static_pointer_cast<TextureObject>(asTexture(texture)->keeper);
-    device->raster.setTexture(&device->texture->surface);
+    next = std::static_pointer_cast<TextureObject>(asTexture(texture)->keeper);
     textureAddRef(texture);
+  }
+  releaseDeviceTexture(device);
+  if (next) {
+    device->texture = std::move(next);
+    device->raster.setTexture(&device->texture->surface);
   }
   return S_OK;
 }
@@ -374,6 +395,23 @@ HRESULT OV_STDCALL deviceGetFVF(void *face, DWORD *fvf) {
   if (!fvf)
     return E_INVALIDARG;
   *fvf = asDevice(face)->fvf;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetTextureStageState(void *face, DWORD stage, DWORD state, DWORD value) {
+  DeviceObject *device = asDevice(face);
+  if (stage < 16 && state <= (device->version == 9 ? abi::D3DTSS_CONSTANT : 31u))
+    device->stageStates[stage][state] = value;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetTextureStageState(void *face, DWORD stage, DWORD state, DWORD *value) {
+  if (!value)
+    return E_INVALIDARG;
+  DeviceObject *device = asDevice(face);
+  *value = stage < 16 && state <= (device->version == 9 ? abi::D3DTSS_CONSTANT : 31u)
+               ? device->stageStates[stage][state]
+               : 0;
   return S_OK;
 }
 
@@ -394,6 +432,20 @@ HRESULT OV_STDCALL deviceSetStreamSource(void *face, UINT, void *stream, UINT st
 
 HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT, void *stream, UINT, UINT stride) {
   return setStreamSource(face, stream, stride);
+}
+
+size_t fvfStride(DWORD fvf);
+
+bool vertexRangeValid(const u8 *data, size_t stride, size_t count, DWORD fvf, size_t available) {
+  if (!data || count == 0)
+    return false;
+  const size_t required = fvfStride(fvf);
+  if (required == 0)
+    return false;
+  const size_t step = stride ? stride : required;
+  if (step < required || count > std::numeric_limits<size_t>::max() / step)
+    return false;
+  return count * step <= available;
 }
 
 size_t fvfStride(DWORD fvf) {
@@ -446,10 +498,10 @@ Vertex decodeFvfVertex(const u8 *p, DWORD fvf) {
   return v;
 }
 
-void drawVertices(DeviceObject *device, const u8 *data, size_t stride, DWORD primitiveType,
-                  size_t count, DWORD fvf) {
-  if (!data || count == 0)
-    return;
+bool drawVertices(DeviceObject *device, const u8 *data, size_t stride, DWORD primitiveType,
+                   size_t count, DWORD fvf, size_t available) {
+  if (!vertexRangeValid(data, stride, count, fvf, available))
+    return false;
   const size_t step = stride ? stride : fvfStride(fvf);
   std::vector<Vertex> vertices;
   vertices.reserve(count);
@@ -460,51 +512,135 @@ void drawVertices(DeviceObject *device, const u8 *data, size_t stride, DWORD pri
     device->raster.drawLines(vertices.data(), vertices.size());
   else
     device->raster.drawTriangles(vertices.data(), vertices.size());
+  return true;
 }
 
 HRESULT OV_STDCALL deviceDrawPrimitive7(void *face, DWORD primitiveType, DWORD fvf, void *vertices,
-                                        DWORD count, DWORD) {
+                                         DWORD count, DWORD) {
   DeviceObject *device = asDevice(face);
-  if (!vertices || !count)
+  if (!vertices || !count || fvfStride(fvf) == 0)
     return abi::D3DERR_INVALIDCALL;
-  const auto address = reinterpret_cast<uintptr_t>(vertices);
   const u8 *data = static_cast<const u8 *>(vertices);
-  if (device->stream && address < device->stream->bytes.size())
+  size_t available = std::numeric_limits<size_t>::max();
+  if (device->stream) {
+    const auto address = reinterpret_cast<uintptr_t>(vertices);
+    if (address >= device->stream->bytes.size())
+      return abi::D3DERR_INVALIDCALL;
     data = device->stream->bytes.data() + address;
-  drawVertices(device, data, 0, primitiveType, count, fvf);
-  return S_OK;
+    available = device->stream->bytes.size() - address;
+  }
+  return drawVertices(device, data, 0, primitiveType, count, fvf, available)
+             ? S_OK
+             : abi::D3DERR_INVALIDCALL;
 }
 
 HRESULT OV_STDCALL deviceDrawPrimitive(void *face, DWORD primitiveType, DWORD startVertex,
-                                       DWORD count) {
+                                        DWORD count) {
   DeviceObject *device = asDevice(face);
-  if (!device->stream || !count || startVertex >= device->stream->bytes.size())
+  if (!device->stream || !count)
     return abi::D3DERR_INVALIDCALL;
-  drawVertices(device, device->stream->bytes.data() + startVertex * device->stride, device->stride,
-               primitiveType, count, device->fvf);
-  return S_OK;
+  const size_t required = fvfStride(device->fvf);
+  const size_t step = device->stride ? device->stride : required;
+  if (!required || step < required || startVertex > device->stream->bytes.size() / step)
+    return abi::D3DERR_INVALIDCALL;
+  const size_t offset = static_cast<size_t>(startVertex) * step;
+  return drawVertices(device, device->stream->bytes.data() + offset, device->stride, primitiveType,
+                      count, device->fvf, device->stream->bytes.size() - offset)
+             ? S_OK
+             : abi::D3DERR_INVALIDCALL;
 }
 
 HRESULT OV_STDCALL deviceDrawPrimitiveUP(void *face, DWORD primitiveType, DWORD count,
-                                         const void *vertices, DWORD stride) {
-  drawVertices(asDevice(face), static_cast<const u8 *>(vertices), stride, primitiveType, count,
-               asDevice(face)->fvf);
+                                          const void *vertices, DWORD stride) {
+  return drawVertices(asDevice(face), static_cast<const u8 *>(vertices), stride, primitiveType,
+                      count, asDevice(face)->fvf, std::numeric_limits<size_t>::max())
+             ? S_OK
+             : abi::D3DERR_INVALIDCALL;
+}
+
+HRESULT OV_STDCALL surfaceQuery(void *face, const Guid &iid, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  TextureObject *texture = asSurface(face);
+  if (iid == IID_IUnknown ||
+      (texture->version == 8 && iid == abi::IID_IDirect3DSurface8) ||
+      (texture->version == 9 && iid == abi::IID_IDirect3DSurface9))
+    *result = face;
+  if (*result)
+    textureAddRef(*result);
+  return *result ? S_OK : E_NOINTERFACE;
+}
+
+ULONG OV_STDCALL surfaceAddRef(void *face) { return textureAddRef(face); }
+
+ULONG OV_STDCALL surfaceRelease(void *face) { return textureRelease(face); }
+
+HRESULT OV_STDCALL surfaceGetDevice(void *, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  return E_NOTIMPL;
+}
+
+HRESULT OV_STDCALL surfaceGetDesc8(void *face, abi::D3DSurfaceDesc8 *desc) {
+  if (!desc)
+    return E_INVALIDARG;
+  TextureObject *texture = asSurface(face);
+  const u32 bytes = static_cast<u32>(texture->surface.width() * texture->surface.height() * 4);
+  *desc = {abi::D3DFMT_A8R8G8B8, 1, 0, 0, bytes, 0, static_cast<u32>(texture->surface.width()),
+           static_cast<u32>(texture->surface.height())};
   return S_OK;
 }
 
-HRESULT OV_STDCALL textureGetLevel(void *face, DWORD, void **result) {
+HRESULT OV_STDCALL surfaceGetDesc9(void *face, abi::D3DSurfaceDesc9 *desc) {
+  if (!desc)
+    return E_INVALIDARG;
+  TextureObject *texture = asSurface(face);
+  *desc = {abi::D3DFMT_A8R8G8B8, 1, 0, 0, 0, 0, static_cast<u32>(texture->surface.width()),
+           static_cast<u32>(texture->surface.height())};
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceLockRect(void *face, abi::D3DLockedRect *locked, const Rect *rect,
+                                    DWORD) {
+  if (!locked)
+    return E_INVALIDARG;
+  TextureObject *texture = asSurface(face);
+  const int width = texture->surface.width();
+  const int height = texture->surface.height();
+  const Rect area = rect ? *rect : Rect{0, 0, width, height};
+  if (area.left < 0 || area.top < 0 || area.right > width || area.bottom > height ||
+      area.left >= area.right || area.top >= area.bottom)
+    return abi::D3DERR_INVALIDCALL;
+  locked->pitch = static_cast<abi::LONG>(texture->surface.pitch());
+  locked->bits = texture->surface.row(area.top) +
+                 static_cast<size_t>(area.left) * bytesPerPixel(texture->surface.format());
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceUnlockRect(void *) { return S_OK; }
+
+HRESULT OV_STDCALL textureGetLevel(void *face, DWORD level, void **result) {
   if (!result)
     return E_INVALIDARG;
-  *result = face;
-  textureAddRef(face);
+  *result = nullptr;
+  if (level != 0)
+    return abi::D3DERR_INVALIDCALL;
+  TextureObject *texture = asTexture(face);
+  *result = texture->version == 8 ? &texture->surfaceFace8 : &texture->surfaceFace9;
+  textureAddRef(*result);
   return S_OK;
 }
 
 TextureObject *createTexture(int version, UINT width, UINT height) {
   auto *texture = new TextureObject();
+  texture->version = version;
   texture->surface.create(std::max(1, static_cast<int>(width)),
                           std::max(1, static_cast<int>(height)), PixelFormat::ARGB8888);
   texture->face = {textureVtbl(version), texture};
+  texture->surfaceFace8 = {&TextureObject::surfaceVtbl8, texture};
+  texture->surfaceFace9 = {&TextureObject::surfaceVtbl9, texture};
   texture->keeper = std::shared_ptr<TextureObject>(texture);
   return texture;
 }
@@ -591,12 +727,21 @@ ULONG OV_STDCALL textureRelease(void *face) {
 HRESULT OV_STDCALL textureQuery(void *face, const Guid &iid, void **result) {
   if (!result)
     return E_INVALIDARG;
-  *result = (iid == IID_IUnknown || iid == abi::IID_IDirect3DTexture8 ||
-             iid == abi::IID_IDirect3DTexture9)
-                ? face
-                : nullptr;
+  *result = nullptr;
+  TextureObject *texture = asTexture(face);
+  const bool textureIid =
+      (texture->version == 8 && (iid == abi::IID_IDirect3DTexture8 ||
+                                 iid == abi::IID_IDirect3DBaseTexture8)) ||
+      (texture->version == 9 && (iid == abi::IID_IDirect3DTexture9 ||
+                                 iid == abi::IID_IDirect3DBaseTexture9));
+  if (iid == IID_IUnknown || textureIid)
+    *result = face;
+  else if (texture->version == 8 && iid == abi::IID_IDirect3DSurface8)
+    *result = &texture->surfaceFace8;
+  else if (texture->version == 9 && iid == abi::IID_IDirect3DSurface9)
+    *result = &texture->surfaceFace9;
   if (*result)
-    textureAddRef(face);
+    textureAddRef(*result);
   return *result ? S_OK : E_NOINTERFACE;
 }
 
@@ -645,27 +790,74 @@ HRESULT OV_STDCALL bufferUnlock(void *face) {
   return S_OK;
 }
 
-const int d3d7Arity[8] = {3, 1, 1, 3, 4, 4, 4, 1};
-const int d3d8Arity[16] = {3, 1, 1, 2, 1, 4, 2, 4, 3, 6, 7, 6, 6, 4, 2, 7};
-const int d3d9Arity[17] = {3, 1, 1, 2, 1, 4, 3, 5, 3, 6, 7, 7, 6, 5, 4, 2, 7};
+const int d3d7Arity[8] = {
+    2, 0, 0, 2, 3, 3, 3, 0
+};
+const int d3d8Arity[16] = {
+    2, 0, 0, 1, 0, 3, 1, 3, 2, 5,
+    6, 5, 5, 3, 1, 6
+};
+const int d3d9Arity[17] = {
+    2, 0, 0, 1, 0, 3, 2, 4, 2, 5,
+    6, 6, 5, 4, 3, 1, 6
+};
 const int dev7Arity[49] = {
-    3, 1, 1, 2, 3, 1, 1, 2, 3, 2, 7, 3, 3, 2, 3, 2, 2, 2, 3, 3, 3, 3, 1, 2, 2, 6,
-    8, 2, 2, 6, 8, 6, 8, 6, 3, 3, 4, 4, 2, 2, 2, 2, 3, 6, 3, 3, 3, 3, 4};
+    2, 0, 0, 1, 2, 0, 0, 1, 2, 1,
+    6, 2, 2, 1, 2, 1, 1, 1, 2, 2,
+    2, 2, 0, 1, 1, 5, 7, 1, 1, 5,
+    7, 5, 7, 5, 2, 2, 3, 3, 1, 1,
+    1, 1, 2, 5, 2, 2, 2, 2, 3
+};
 const int dev8Arity[97] = {
-    3, 1, 1, 1, 1, 2, 2, 2, 2, 2, 4, 4, 2, 3, 2, 5, 4, 2, 3, 2, 8, 9, 7, 6, 6, 7, 6, 5, 6, 3,
-    2, 3, 2, 2, 1, 1, 7, 3, 3, 3, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 1, 2, 2, 2, 2, 3, 2, 2,
-    3, 3, 4, 4, 2, 4, 3, 3, 2, 2, 4, 6, 5, 9, 6, 5, 2, 2, 2, 4, 4, 4, 4, 4, 4, 3, 3, 3, 2, 2, 2,
-    4, 4, 4, 4, 4, 2};
+    2, 0, 0, 0, 0, 1, 1, 1, 1, 1,
+    3, 3, 1, 2, 1, 4, 3, 1, 2, 1,
+    7, 8, 6, 5, 5, 6, 5, 4, 5, 2,
+    1, 2, 1, 1, 0, 0, 6, 2, 2, 2,
+    1, 1, 1, 1, 2, 2, 2, 2, 2, 2,
+    2, 2, 0, 1, 1, 1, 1, 2, 1, 1,
+    2, 2, 3, 3, 1, 3, 2, 2, 1, 1,
+    3, 5, 4, 8, 5, 4, 1, 1, 1, 3,
+    3, 3, 3, 3, 3, 2, 2, 2, 1, 1,
+    1, 3, 3, 3, 3, 3, 1
+};
 const int dev9Arity[119] = {
-    3, 1, 1, 1, 1, 1, 2, 2, 3, 2, 4, 4, 2, 3, 3, 1, 2, 5, 5, 3, 2, 4, 3, 9, 10, 8, 7, 7, 9, 9,
-    5, 3, 3, 3, 6, 4, 7, 3, 3, 2, 2, 1, 1, 7, 3, 3, 3, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3,
-    1, 2, 2, 2, 3, 3, 4, 4, 4, 4, 2, 3, 3, 2, 2, 2, 2, 2, 1, 2, 1, 4, 7, 5, 9, 7, 3, 2, 2, 2,
-    2, 3, 2, 2, 4, 4, 4, 4, 4, 4, 5, 5, 3, 3, 2, 2, 3, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 2, 3};
-const int tex8Arity[19] = {3, 1, 1, 2, 5, 4, 2, 2, 1, 1, 1, 2, 1, 1, 3, 3, 5, 2, 2};
-const int tex9Arity[22] = {3, 1, 1, 2, 5, 4, 2, 2, 1, 1, 1, 2, 1, 1, 2, 1, 1, 3, 3, 5, 2, 2};
-const int vb7Arity[9] = {3, 1, 1, 4, 1, 8, 2, 3, 8};
-const int vb89Arity[14] = {3, 1, 1, 2, 5, 4, 2, 2, 1, 1, 1, 5, 1, 2};
-
+    2, 0, 0, 0, 0, 0, 1, 1, 2, 1,
+    3, 3, 1, 2, 2, 0, 1, 4, 4, 2,
+    1, 3, 2, 8, 9, 7, 6, 6, 8, 8,
+    4, 2, 2, 2, 5, 3, 6, 2, 2, 1,
+    1, 0, 0, 6, 2, 2, 2, 1, 1, 1,
+    1, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    0, 1, 1, 1, 2, 2, 3, 3, 3, 3,
+    1, 2, 2, 1, 1, 1, 1, 1, 0, 1,
+    0, 3, 6, 4, 8, 6, 2, 1, 1, 1,
+    1, 2, 1, 1, 3, 3, 3, 3, 3, 3,
+    4, 4, 2, 2, 1, 1, 2, 1, 1, 3,
+    3, 3, 3, 3, 3, 3, 3, 1, 2
+};
+const int tex8Arity[19] = {
+    2, 0, 0, 1, 4, 3, 1, 1, 0, 0,
+    0, 1, 0, 0, 2, 2, 4, 1, 1
+};
+const int tex9Arity[22] = {
+    2, 0, 0, 1, 4, 3, 1, 1, 0, 0,
+    0, 1, 0, 0, 1, 0, 0, 2, 2, 4,
+    1, 1
+};
+const int vb7Arity[9] = {
+    2, 0, 0, 3, 0, 7, 1, 2, 7
+};
+const int vb89Arity[14] = {
+    2, 0, 0, 1, 4, 3, 1, 1, 0, 0,
+    0, 4, 0, 1
+};
+const int surface8Arity[11] = {
+    2, 0, 0, 1, 4, 3, 1, 2, 1, 3,
+    0
+};
+const int surface9Arity[17] = {
+    2, 0, 0, 1, 4, 3, 1, 1, 0, 0,
+    0, 2, 1, 3, 0, 1, 1
+};
 } // namespace
 
 void initVtables() {
@@ -730,8 +922,11 @@ void initVtables() {
   set<51>(DeviceObject::vtbl8, deviceGetRenderState);
   set<60>(DeviceObject::vtbl8, deviceGetTexture);
   set<61>(DeviceObject::vtbl8, deviceSetTexture);
+  set<62>(DeviceObject::vtbl8, deviceGetTextureStageState);
+  set<63>(DeviceObject::vtbl8, deviceSetTextureStageState);
   set<70>(DeviceObject::vtbl8, deviceDrawPrimitive);
   set<72>(DeviceObject::vtbl8, deviceDrawPrimitiveUP);
+  set<76>(DeviceObject::vtbl8, deviceSetFVF);
   set<83>(DeviceObject::vtbl8, deviceSetStreamSource);
   set<6>(DeviceObject::vtbl9, deviceGetD3D);
   set<7>(DeviceObject::vtbl9, deviceGetCaps);
@@ -749,6 +944,8 @@ void initVtables() {
   set<58>(DeviceObject::vtbl9, deviceGetRenderState);
   set<64>(DeviceObject::vtbl9, deviceGetTexture);
   set<65>(DeviceObject::vtbl9, deviceSetTexture);
+  set<66>(DeviceObject::vtbl9, deviceGetTextureStageState);
+  set<67>(DeviceObject::vtbl9, deviceSetTextureStageState);
   set<81>(DeviceObject::vtbl9, deviceDrawPrimitive);
   set<83>(DeviceObject::vtbl9, deviceDrawPrimitiveUP);
   set<89>(DeviceObject::vtbl9, deviceSetFVF);
@@ -764,6 +961,21 @@ void initVtables() {
   }
   set<15>(TextureObject::vtbl8, textureGetLevel);
   set<18>(TextureObject::vtbl9, textureGetLevel);
+
+  fillStubs(TextureObject::surfaceVtbl8, surface8Arity, 11);
+  fillStubs(TextureObject::surfaceVtbl9, surface9Arity, 17);
+  for (Vtbl *table : {&TextureObject::surfaceVtbl8, &TextureObject::surfaceVtbl9}) {
+    set<0>(*table, surfaceQuery);
+    set<1>(*table, surfaceAddRef);
+    set<2>(*table, surfaceRelease);
+    set<3>(*table, surfaceGetDevice);
+  }
+  set<8>(TextureObject::surfaceVtbl8, surfaceGetDesc8);
+  set<9>(TextureObject::surfaceVtbl8, surfaceLockRect);
+  set<10>(TextureObject::surfaceVtbl8, surfaceUnlockRect);
+  set<12>(TextureObject::surfaceVtbl9, surfaceGetDesc9);
+  set<13>(TextureObject::surfaceVtbl9, surfaceLockRect);
+  set<14>(TextureObject::surfaceVtbl9, surfaceUnlockRect);
 
   fillStubs(BufferObject::vtbl7, vb7Arity, 9);
   fillStubs(BufferObject::vtbl89, vb89Arity, 14);
@@ -786,6 +998,8 @@ Vtbl DeviceObject::vtbl8{};
 Vtbl DeviceObject::vtbl9{};
 Vtbl TextureObject::vtbl8{};
 Vtbl TextureObject::vtbl9{};
+Vtbl TextureObject::surfaceVtbl8{};
+Vtbl TextureObject::surfaceVtbl9{};
 Vtbl BufferObject::vtbl7{};
 Vtbl BufferObject::vtbl89{};
 
