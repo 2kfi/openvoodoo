@@ -1,5 +1,5 @@
 # Feature Matrix
-This matrix is a code-grounded inventory of the clean-room compatibility layer after merge `7bf9b45` on branch `feature-matrix`. It records what the tree actually implements, not parity with dgVoodoo2. Every vtable slot assigned by the source and every declared creation/Glide/C ABI/Rust entry point has one row. D3D10, D3D11, D3D12 and Glide are merged and refreshed from source plus their per-API matrices; DirectDraw and D3D7/8/9 retain the authoritative 1,341-row snapshot and are marked pending final merge because their workers are still finishing.
+This matrix is a code-grounded inventory of the clean-room compatibility layer at master `f6b1d0d`. It records what the tree actually implements, not parity with dgVoodoo2. Every vtable slot assigned by the source and every declared creation/Glide/C ABI/Rust entry point has one row. D3D10, D3D11, D3D12 and Glide are merged and refreshed from source plus their per-API matrices; DirectDraw merged at `5b76d01` but its rows remain the authoritative snapshot from the per-API notes and were not re-scored in this docs-only pass. D3D7/8/9 retain the authoritative snapshot and are marked pending final merge because their workers are still finishing.
 Status meanings:
 | Status | Meaning |
 | --- | --- |
@@ -24,8 +24,8 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
 | **Total** | **1304** | **133** | **1437** | **505** | **182** | **723** | **27** |
-## DirectDraw — pending final merge
-DirectDraw rows below are the authoritative snapshot; the DirectDraw worker has not landed its final source and per-API matrix yet. Do not read these statuses as freshly re-verified against a merged worker branch.
+## DirectDraw — merged
+DirectDraw landed at `5b76d01`; the rows below remain the authoritative snapshot from `docs/FEATURE_MATRIX_DRAW.md` and were not re-scored in this docs-only pass.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
 ### IDirectDraw (v1)
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -1001,7 +1001,7 @@ D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV
 | D3D11 device | 23 | `CreateSamplerState` | Approximated | `src/d3d11.cpp:751` `deviceCreateSamplerState` | State object created; only a subset of desc fields maps to BackendState |
 | D3D11 device | 24 | `CreateQuery` | Approximated | `src/d3d11.cpp:791` `deviceCreateQuery` | Opaque query object stores the desc; Begin/End/GetData remain stubs and no GPU result is produced |
 | D3D11 device | 25 | `CreatePredicate` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D11 device | 26 | `CreateCounter` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | GPU counters need driver state; source stub, no Vulkan ICD here |
+| D3D11 device | 26 | `CreateCounter` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | GPU counters need driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D11 device | 27 | `CreateDeferredContext` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D11 device | 28 | `OpenSharedResource` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D11 device | 29 | `CheckFormatSupport` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -1050,8 +1050,8 @@ D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV
 | D3D11 immediate context | 26 | `VSSetSamplers` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D11 immediate context | 27 | `Begin` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D11 immediate context | 28 | `End` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D11 immediate context | 29 | `GetData` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | Opaque query/predicate semantics need GPU timing; source stub, no Vulkan ICD here |
-| D3D11 immediate context | 30 | `SetPredication` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | Opaque query/predicate semantics need GPU timing; source stub, no Vulkan ICD here |
+| D3D11 immediate context | 29 | `GetData` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | Opaque query/predicate semantics need GPU timing; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D11 immediate context | 30 | `SetPredication` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | Opaque query/predicate semantics need GPU timing; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D11 immediate context | 31 | `GSSetShaderResources` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D11 immediate context | 32 | `GSSetSamplers` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D11 immediate context | 33 | `OMSetRenderTargets` | Approximated | `src/d3d11.cpp:1035` `contextOMSetRenderTargets` | Binds render targets to backend output; depth-stencil view ignored |
@@ -1155,7 +1155,7 @@ D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV
 | DXGI swapchain | 13 | `ResizeBuffers` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 14 | `ResizeTarget` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 15 | `GetContainingOutput` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| DXGI swapchain | 16 | `GetFrameStatistics` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | Frame statistics require GPU/WSI counters; source stub, no Vulkan ICD here |
+| DXGI swapchain | 16 | `GetFrameStatistics` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | Frame statistics require GPU/WSI counters; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | DXGI swapchain | 17 | `GetLastPresentCount` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 ### ID3D11Buffer
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -1354,21 +1354,21 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 device | 26 | `GetCustomHeapProperties` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 device | 27 | `CreateCommittedResource` | Implemented | `src/d3d12.cpp:724` `deviceCreateResource` | Creates a committed buffer/Texture2D with CPU mirror and optional backend handle |
 | D3D12 device | 28 | `CreateHeap` | Implemented | `src/d3d12.cpp:983` `deviceCreateNativeHeap` | CPU-only heap object; no GPU memory is allocated |
-| D3D12 device | 29 | `CreatePlacedResource` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 30 | `CreateReservedResource` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 31 | `CreateSharedHandle` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 32 | `OpenSharedHandle` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 33 | `OpenSharedHandleByName` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 34 | `MakeResident` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 35 | `Evict` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
+| D3D12 device | 29 | `CreatePlacedResource` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 30 | `CreateReservedResource` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 31 | `CreateSharedHandle` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 32 | `OpenSharedHandle` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 33 | `OpenSharedHandleByName` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 34 | `MakeResident` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 35 | `Evict` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 device | 36 | `CreateFence` | Implemented | `src/d3d12.cpp:944` `deviceCreateFence` | CPU-side fence object with mutex/condition variable; no GPU timeline |
-| D3D12 device | 37 | `GetDeviceRemovedReason` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
+| D3D12 device | 37 | `GetDeviceRemovedReason` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 device | 38 | `GetCopyableFootprints` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 device | 39 | `CreateQueryHeap` | Implemented | `src/d3d12.cpp:962` `deviceCreateQueryHeap` | CPU-side query-heap object only; no GPU query results |
-| D3D12 device | 40 | `SetStablePowerState` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 41 | `CreateCommandSignature` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 42 | `GetResourceTiling` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
-| D3D12 device | 43 | `GetAdapterLuid` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub, no Vulkan ICD here |
+| D3D12 device | 40 | `SetStablePowerState` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 41 | `CreateCommandSignature` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 42 | `GetResourceTiling` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 device | 43 | `GetAdapterLuid` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 ### ID3D12CommandQueue
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
@@ -1380,8 +1380,8 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 command queue | 5 | `SetPrivateDataInterface` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 command queue | 6 | `SetName` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 command queue | 7 | `GetDevice` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D12 command queue | 8 | `UpdateTileMappings` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Tile mappings require GPU memory management; source stub, no Vulkan ICD here |
-| D3D12 command queue | 9 | `CopyTileMappings` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Tile mappings require GPU memory management; source stub, no Vulkan ICD here |
+| D3D12 command queue | 8 | `UpdateTileMappings` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Tile mappings require GPU memory management; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 command queue | 9 | `CopyTileMappings` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Tile mappings require GPU memory management; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 command queue | 10 | `ExecuteCommandLists` | Implemented | `src/d3d12.cpp:1637` `queueExecute` | Replays recorded commands synchronously through CPU mirror and optional Backend |
 | D3D12 command queue | 11 | `SetMarker` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 command queue | 12 | `BeginEvent` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -1458,10 +1458,10 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 graphics command list | 49 | `ClearUnorderedAccessViewUint` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 graphics command list | 50 | `ClearUnorderedAccessViewFloat` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 graphics command list | 51 | `DiscardResource` | Approximated | `src/d3d12.cpp:1252` `listResourceBarrier` | Resource barriers and discard are explicit no-ops |
-| D3D12 graphics command list | 52 | `BeginQuery` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub, no Vulkan ICD here |
-| D3D12 graphics command list | 53 | `EndQuery` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub, no Vulkan ICD here |
+| D3D12 graphics command list | 52 | `BeginQuery` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 graphics command list | 53 | `EndQuery` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 graphics command list | 54 | `ResolveQueryData` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D12 graphics command list | 55 | `SetPredication` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub, no Vulkan ICD here |
+| D3D12 graphics command list | 55 | `SetPredication` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 graphics command list | 56 | `SetMarker` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 graphics command list | 57 | `BeginEvent` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 graphics command list | 58 | `EndEvent` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -1727,13 +1727,13 @@ This documentation refresh did not run a build: the attempt in this worktree sto
 
 No dgVoodoo2 binaries, runtime traces or equivalence suite were used. This matrix claims source-level coverage only.
 ## Hardware and backend status
-- `include/ov/backend.h` defines the `Backend` contract; `src/backend_software.cpp` implements the software backend. At this commit `src/backend.cpp` still returns an unavailable Vulkan placeholder from `createBackend(BackendKind::Vulkan)` and `createBestBackend` falls back to Software with reason `Vulkan backend is not linked in this build`. A runtime-loaded Vulkan backend is being merged separately; until it is linked here, no row is promoted to hardware `Implemented` on the strength of that pending work.
-- Host probe on this machine: `libvulkan.so.1` is present but no Vulkan ICD is installed; a minimal `vkCreateInstance` call returns `-9` (`VK_ERROR_INCOMPATIBLE_DRIVER`). A real Vulkan instance/device/WSI therefore cannot be created here, so hardware draw and hardware present paths cannot be runtime-verified in this worktree.
-- `Backend::present`, D3D10/11 `IDXGISwapChain::Present`, D3D8/9 `Present` and Glide `grBufferSwap` are documented as offscreen present or CPU surface-swap paths. They are not WSI/window presentation and are not reported as such.
-- Explicit CPU readback (`Map`, `grLfbReadRegion`, D3D12 `Map`) reads a CPU mirror. On a real hardware backend `frontSurface()` may be null and a mapped mirror may be stale; this is not a GPU readback path.
+- `include/ov/backend.h` defines the `Backend` contract; `src/backend_software.cpp` implements the software backend. At this commit `src/backend.cpp` still returns an unavailable Vulkan placeholder from `createBackend(BackendKind::Vulkan)` and `createBestBackend` falls back to Software with reason `Vulkan backend is not linked in this build`. T4 is fixing and runtime-validating the runtime-loaded Vulkan backend under SwiftShader; until it is linked here, no row is promoted to hardware `Implemented` on the strength of that pending work.
+- Host probe on this machine: `libvulkan.so.1` is present but no hardware GPU ICD is installed; without `VK_ICD_FILENAMES`, a minimal `vkCreateInstance` returns `-9` (`VK_ERROR_INCOMPATIBLE_DRIVER`) and `ov::createBackend(Vulkan)->available()` is false. A bundled SwiftShader software ICD is available at `/opt/vscodium-bin/vk_swiftshader_icd.json` (also under `/opt/brave-origin-bin` and `/usr/lib/electron42`); with `VK_ICD_FILENAMES` set to that file, `available()` is true and reports `Vulkan device detected; initialize() required before drawing`. This enables real Vulkan API runtime tests under SwiftShader; GPU/driver-specific behavior and performance remain unverified.
+- `Backend::present`, D3D10/11 `IDXGISwapChain::Present`, D3D8/9 `Present` and Glide `grBufferSwap` are documented as offscreen present or CPU surface-swap paths. With the SwiftShader ICD, Vulkan present is still offscreen with explicit readback, not WSI/window presentation; these paths are not reported as hardware output.
+- Explicit CPU readback (`Map`, `grLfbReadRegion`, D3D12 `Map`) reads a CPU mirror. On a hardware backend `frontSurface()` may be null and a mapped mirror may be stale; this is not GPU readback.
 - Tests using a fake or injected `Backend` validate routing and state translation only. CPU-side fences, heaps, counters and query objects do not model a GPU timeline or produce GPU results.
 ## Gaps and risk flags
-- DirectDraw and D3D7/8/9 are pending final worker merges; their rows are the authoritative snapshot and were not re-scored here. DDraw5 still shares the IDirectDraw4 vtable; DDraw1-4 surface/palette interfaces are not separate from the shared 49-slot surface table.
+- DirectDraw merged at `5b76d01`; its rows remain the authoritative snapshot and were not re-scored here. D3D7/8/9 are still pending final worker merges and retain the authoritative snapshot. DDraw5 still shares the IDirectDraw4 vtable; DDraw1-4 surface/palette interfaces are not separate from the shared 49-slot surface table.
 - D3D10 has no shaders, effects, input layouts, depth buffer, multisampling, index buffers, UAVs, queries or window output; Present copies to an internal front surface only.
 - D3D11 has opaque shaders, no compute/deferred contexts, no real depth/stencil buffer, fixed vertex decoding and CPU-mirror `Map(READ)`. Slot 3/7 swapchain assignment mismatch is recorded in the rows and needs an ABI fix.
 - D3D12 has no GPU execution or GPU timeline. Fence signal/wait and heaps are CPU-side objects; descriptor handles are CPU address tokens; there is no swapchain/DXGI, shader compilation, real resolve or GPU query result.
