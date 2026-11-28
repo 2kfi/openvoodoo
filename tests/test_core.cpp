@@ -719,6 +719,254 @@ void testGlideAbi() {
   grGlideShutdown();
 }
 
+void testGlideState() {
+  FxI32 params[4] = {};
+  CHECK(grGet(GR_VIEWPORT, 4, params) == FXFALSE);
+  CHECK(grSstScreenWidth() == 0);
+  CHECK(grSstScreenHeight() == 0);
+  grViewport(0, 0, 10, 10);
+  CHECK(grLfbReadRegion(GR_BUFFER_FRONTBUFFER, 0, 0, 1, 1, 4, params) == FXFALSE);
+
+  CHECK(grGlideInit() == FXTRUE);
+  CHECK(grSstWinOpen(0, 0x7, 0, 0, 0, 1, 0) == FXTRUE);
+  CHECK(grSstScreenWidth() == 640);
+  CHECK(grSstScreenHeight() == 480);
+  CHECK(grBufferNumPending() == 0);
+  CHECK(grSstIsBusy() == FXFALSE);
+  CHECK(grSstVRetraceOn() == FXFALSE);
+  CHECK(grSstVideoLine() == 0);
+  CHECK(grSstStatus() == 0);
+  grFinish();
+  grSstIdle();
+  grBufferSwap(1);
+  grBufferSwap(-1);
+
+  CHECK(grGet(GR_IS_BUSY, 1, params) == FXTRUE && params[0] == 0);
+  CHECK(grGet(GR_PENDING_BUFFERSWAPS, 1, params) == FXTRUE && params[0] == 0);
+  CHECK(grGet(GR_BITS_DEPTH, 1, params) == FXTRUE && params[0] == 16);
+  CHECK(grGet(GR_BITS_RGBA, 1, params) == FXTRUE && params[0] == 32);
+  CHECK(grGet(GR_FOG_TABLE_ENTRIES, 1, params) == FXTRUE && params[0] == 64);
+  CHECK(grGet(GR_MAX_TEXTURE_SIZE, 1, params) == FXTRUE && params[0] == 256);
+  CHECK(grGet(GR_NUM_TMU, 1, params) == FXTRUE && params[0] == 2);
+  CHECK(grGet(GR_VIEWPORT, 3, params) == FXFALSE);
+  CHECK(grGet(GR_VIEWPORT, 4, nullptr) == FXFALSE);
+  CHECK(grGet(0xdeadbeefu, 4, params) == FXFALSE);
+
+  grViewport(100, 100, 200, 150);
+  CHECK(grGet(GR_VIEWPORT, 4, params) == FXTRUE && params[0] == 100 && params[1] == 100 &&
+        params[2] == 200 && params[3] == 150);
+  grViewport(600, 400, 100, 100);
+  grViewport(-1, 0, 10, 10);
+  grViewport(0, 0, 0, 10);
+  CHECK(grGet(GR_VIEWPORT, 4, params) == FXTRUE && params[0] == 100 && params[1] == 100 &&
+        params[2] == 200 && params[3] == 150);
+  grViewport(0, 0, 640, 480);
+
+  const char *vendor = grGetString(GR_VENDOR);
+  CHECK(vendor != nullptr && grGetString(GR_VENDOR) == vendor);
+  CHECK(grGetString(GR_RENDERER) != nullptr);
+  CHECK(grGetString(GR_VERSION) != nullptr);
+  CHECK(grGetString(0xffffu) == nullptr);
+
+  CHECK(grVertexLayout(GR_VERTEX_X_OFFSET, 0, GR_PARAM_ENABLE) == FXTRUE);
+  CHECK(grVertexLayout(GR_VERTEX_X_OFFSET, 0, GR_PARAM_DISABLE) == FXTRUE);
+  CHECK(grVertexLayout(GR_VERTEX_OOW_TMU1_OFFSET + 1, 0, GR_PARAM_ENABLE) == FXFALSE);
+  CHECK(grVertexLayout(GR_VERTEX_X_OFFSET, -1, GR_PARAM_ENABLE) == FXFALSE);
+  CHECK(grVertexLayout(GR_VERTEX_X_OFFSET, 0, 99) == FXFALSE);
+
+  CHECK(guEndianSwapBytes(0x1234) == 0x3412);
+  CHECK(guEndianSwapWords(0x11223344u) == 0x44332211u);
+
+  auto readPixel = [](FxU32 x, FxU32 y) {
+    FxU32 pixel = 0;
+    CHECK(grLfbReadRegion(GR_BUFFER_FRONTBUFFER, x, y, 1, 1, 4, &pixel) == FXTRUE);
+    return pixel;
+  };
+  CHECK(grLfbReadRegion(GR_BUFFER_FRONTBUFFER, 0, 0, 1, 1, 4, nullptr) == FXFALSE);
+  CHECK(grLfbReadRegion(99, 0, 0, 1, 1, 4, params) == FXFALSE);
+  CHECK(grLfbReadRegion(GR_BUFFER_FRONTBUFFER, 640, 0, 1, 1, 4, params) == FXFALSE);
+  CHECK(grLfbReadRegion(GR_BUFFER_FRONTBUFFER, 0, 0, 0, 1, 4, params) == FXFALSE);
+  CHECK(grLfbReadRegion(GR_BUFFER_FRONTBUFFER, 0, 0, 2, 1, 4, params) == FXFALSE);
+
+  grBufferClear(0x112233, 0x44, GR_ZDEPTHVALUE_FARTHEST);
+  CHECK(readPixel(0, 0) == 0x44112233u);
+
+  auto point = [](float x, float y, float z, float r, float g, float b, float a) {
+    GrVertex v{};
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    v.r = r;
+    v.g = g;
+    v.b = b;
+    v.a = a;
+    return v;
+  };
+  const GrVertex red = point(320, 320, 0.5f, 255, 0, 0, 255);
+  const GrVertex green = point(320, 320, 0.5f, 0, 255, 0, 255);
+  grDisableAllEffects();
+  grDepthBufferMode(GR_DEPTHBUFFER_DISABLE);
+
+  grColorMask(FXFALSE, FXTRUE);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&red);
+  CHECK(readPixel(320, 320) == 0xff000000u);
+  grFinish();
+  grDrawPoint(&red);
+  CHECK(readPixel(320, 320) == 0xff000000u);
+  grColorMask(FXTRUE, FXTRUE);
+  grDrawPoint(&red);
+  CHECK(readPixel(320, 320) == 0xffff0000u);
+
+  grClipWindow(300, 300, 340, 340);
+  const GrVertex outside = point(400, 400, 0.5f, 255, 255, 0, 255);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&outside);
+  CHECK(readPixel(400, 400) == 0xff000000u);
+  grDrawPoint(&red);
+  CHECK(readPixel(320, 320) == 0xffff0000u);
+  grClipWindow(10, 10, 5, 5);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&outside);
+  CHECK(readPixel(400, 400) == 0xff000000u);
+  grClipWindow(0, 0, 640, 480);
+
+  grAlphaTestFunction(GR_CMP_GREATER);
+  grAlphaTestReferenceValue(100);
+  const GrVertex faint = point(320, 320, 0.5f, 0, 255, 0, 50);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&faint);
+  CHECK(readPixel(320, 320) == 0xff000000u);
+  grDrawPoint(&green);
+  CHECK(readPixel(320, 320) == 0xff00ff00u);
+  grAlphaTestFunction(99);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&faint);
+  CHECK(readPixel(320, 320) == 0xff000000u);
+  grAlphaTestFunction(GR_CMP_ALWAYS);
+  grDrawPoint(&faint);
+  CHECK(readPixel(320, 320) == 0x3200ff00u);
+  grAlphaTestReferenceValue(200);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&faint);
+  CHECK(readPixel(320, 320) == 0x3200ff00u);
+
+  grDisableAllEffects();
+  grDepthBufferMode(GR_DEPTHBUFFER_DISABLE);
+  const GrVertex dim = point(320, 320, 0.5f, 32, 0, 0, 255);
+  grBufferClear(0x101010, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&dim);
+  CHECK(readPixel(320, 320) == 0xff200000u);
+  grAlphaBlendFunction(GR_BLEND_ONE, GR_BLEND_ONE, GR_BLEND_ZERO, GR_BLEND_ZERO);
+  grBufferClear(0x101010, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&dim);
+  CHECK(readPixel(320, 320) == 0xff301010u);
+  grFinish();
+  grBufferClear(0x101010, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&dim);
+  CHECK(readPixel(320, 320) == 0xff301010u);
+  grAlphaBlendFunction(99, GR_BLEND_ONE, GR_BLEND_ZERO, GR_BLEND_ZERO);
+  grBufferClear(0x101010, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&dim);
+  CHECK(readPixel(320, 320) == 0xff301010u);
+  grAlphaBlendFunction(GR_BLEND_ZERO, GR_BLEND_ZERO, GR_BLEND_ZERO, GR_BLEND_ZERO);
+
+  grDisableAllEffects();
+  grDepthBufferMode(GR_DEPTHBUFFER_DISABLE);
+  const GrVertex triA = point(300, 300, 0.5f, 255, 0, 0, 255);
+  const GrVertex triB = point(340, 300, 0.5f, 255, 0, 0, 255);
+  const GrVertex triC = point(300, 340, 0.5f, 255, 0, 0, 255);
+  grCullMode(GR_CULL_NEGATIVE);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawTriangle(&triA, &triB, &triC);
+  CHECK(readPixel(305, 305) == 0xff000000u);
+  grCullMode(GR_CULL_POSITIVE);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawTriangle(&triA, &triB, &triC);
+  CHECK(readPixel(305, 305) == 0xffff0000u);
+  grCullMode(99);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawTriangle(&triA, &triB, &triC);
+  CHECK(readPixel(305, 305) == 0xffff0000u);
+
+  grDisableAllEffects();
+  const GrVertex nearVertex = point(320, 320, 0.2f, 255, 0, 0, 255);
+  const GrVertex farVertex = point(320, 320, 0.8f, 0, 0, 255, 255);
+  grDepthMask(FXFALSE);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&nearVertex);
+  grDrawPoint(&farVertex);
+  CHECK(readPixel(320, 320) == 0xff0000ffu);
+  grSstIdle();
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&nearVertex);
+  grDrawPoint(&farVertex);
+  CHECK(readPixel(320, 320) == 0xff0000ffu);
+  grDepthMask(FXTRUE);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&nearVertex);
+  grDrawPoint(&farVertex);
+  CHECK(readPixel(320, 320) == 0xffff0000u);
+  grDepthBufferFunction(GR_CMP_ALWAYS);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&nearVertex);
+  grDrawPoint(&farVertex);
+  CHECK(readPixel(320, 320) == 0xff0000ffu);
+  grDepthBufferFunction(99);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&nearVertex);
+  grDrawPoint(&farVertex);
+  CHECK(readPixel(320, 320) == 0xff0000ffu);
+  grDepthBufferFunction(GR_CMP_LESS);
+  grDepthBufferMode(GR_DEPTHBUFFER_DISABLE);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&nearVertex);
+  grDrawPoint(&farVertex);
+  CHECK(readPixel(320, 320) == 0xff0000ffu);
+  grDepthBufferMode(99);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&nearVertex);
+  grDrawPoint(&farVertex);
+  CHECK(readPixel(320, 320) == 0xff0000ffu);
+
+  grDisableAllEffects();
+  grDepthBufferMode(GR_DEPTHBUFFER_DISABLE);
+  const GrVertex fogA = point(300, 300, 1.0f, 255, 0, 0, 255);
+  const GrVertex fogB = point(340, 300, 1.0f, 255, 0, 0, 255);
+  const GrVertex fogC = point(300, 340, 1.0f, 255, 0, 0, 255);
+  grFogColorValue(0x00ff00);
+  grFogMode(GR_FOG_WITH_TABLE);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawTriangle(&fogA, &fogB, &fogC);
+  CHECK(readPixel(305, 305) == 0xff00ff00u);
+  grFogMode(99);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawTriangle(&fogA, &fogB, &fogC);
+  CHECK(readPixel(305, 305) == 0xff00ff00u);
+  grFogMode(GR_FOG_DISABLE);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawTriangle(&fogA, &fogB, &fogC);
+  CHECK(readPixel(305, 305) == 0xffff0000u);
+
+  grTexFilterMode(GR_TMU0, GR_TEXTUREFILTER_POINT_SAMPLED, GR_TEXTUREFILTER_POINT_SAMPLED);
+  grTexFilterMode(GR_TMU1, GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR);
+  grTexFilterMode(GR_TMU2, GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR);
+  grTexFilterMode(GR_TMU0, 99, GR_TEXTUREFILTER_BILINEAR);
+  grTexClampMode(GR_TMU0, GR_TEXTURECLAMP_CLAMP, GR_TEXTURECLAMP_WRAP);
+  grTexClampMode(GR_TMU1, GR_TEXTURECLAMP_WRAP, GR_TEXTURECLAMP_WRAP);
+  grTexClampMode(GR_TMU2, GR_TEXTURECLAMP_CLAMP, GR_TEXTURECLAMP_CLAMP);
+  grTexClampMode(GR_TMU0, 99, GR_TEXTURECLAMP_WRAP);
+
+  grColorMask(FXFALSE, FXTRUE);
+  grDisableAllEffects();
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawPoint(&red);
+  CHECK(readPixel(320, 320) == 0xffff0000u);
+
+  grSstWinClose();
+  grGlideShutdown();
+}
+
 } // namespace
 
 int main() {
@@ -752,6 +1000,7 @@ int main() {
   testD3d7VertexBuffer();
   testD3d7StateBlocks();
   testGlideAbi();
+  testGlideState();
   if (failures != 0) {
     std::fprintf(stderr, "%d checks failed\n", failures);
     return 1;

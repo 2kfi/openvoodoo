@@ -16,6 +16,22 @@ struct GlideState {
   ov::Surface target{640, 480, ov::PixelFormat::ARGB8888};
   std::unique_ptr<ov::Rasterizer> raster;
   bool initialized = false;
+  bool vertexLayout[GR_VERTEX_OOW_TMU1_OFFSET + 1] = {};
+  FxI32 blendFunctions[4] = {GR_BLEND_ZERO, GR_BLEND_ZERO, GR_BLEND_ZERO, GR_BLEND_ZERO};
+  bool colorRGB = true;
+  // shortcut: alpha writes cannot be isolated by the rasterizer; the flag is stored but not applied
+  bool colorAlpha = true;
+  FxI32 cullMode = GR_CULL_DISABLE;
+  FxI32 depthMode = GR_DEPTHBUFFER_ZBUFFER;
+  FxI32 depthFunction = GR_CMP_LESS;
+  bool depthMask = true;
+  FxI32 alphaFunction = GR_CMP_ALWAYS;
+  GrAlpha_t alphaReference = 0;
+  GrColor_t fogColorValue = 0;
+  FxI32 fogMode = GR_FOG_DISABLE;
+  FxI32 textureFilter[2] = {GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR};
+  FxI32 textureClamp[2] = {GR_TEXTURECLAMP_WRAP, GR_TEXTURECLAMP_WRAP};
+  int swapInterval = 0;
 
   GlideState() : raster(new ov::Rasterizer(target)) {}
 };
@@ -82,9 +98,85 @@ ov::Vertex toVertex(const GrVertex *v, const ov::Surface &target) {
   return out;
 }
 
+ov::Color grColor(GrColor_t value, GrAlpha_t alpha) {
+  return {static_cast<ov::u8>(value >> 16), static_cast<ov::u8>(value >> 8),
+          static_cast<ov::u8>(value), alpha};
+}
+
+void applyDepth(GlideState &s) {
+  const bool enabled = s.depthMode != GR_DEPTHBUFFER_DISABLE;
+  // shortcut: the rasterizer only compares "less"; unsupported functions fall back to less
+  s.raster->setDepthTest(enabled && s.depthFunction != GR_CMP_ALWAYS);
+  s.raster->setDepthWrite(enabled && s.depthMask);
+}
+
+void applyAlphaTest(GlideState &s) {
+  const bool enabled = s.alphaFunction == GR_CMP_GREATER || s.alphaFunction == GR_CMP_GEQUAL;
+  s.raster->setAlphaTest(enabled ? s.alphaReference : 0);
+}
+
+void applyFog(GlideState &s) {
+  s.raster->setFog(s.fogMode != GR_FOG_DISABLE, grColor(s.fogColorValue, 255), 0.0f, 1.0f);
+}
+
+void applyBlend(GlideState &s) {
+  const FxI32 source = s.blendFunctions[0];
+  const FxI32 dest = s.blendFunctions[1];
+  ov::BlendMode mode = ov::BlendMode::None;
+  if (source == GR_BLEND_SRC_ALPHA && dest == GR_BLEND_ONE_MINUS_SRC_ALPHA)
+    mode = ov::BlendMode::Alpha;
+  else if (source == GR_BLEND_ONE && dest == GR_BLEND_ONE)
+    mode = ov::BlendMode::Additive;
+  else if (source == GR_BLEND_DST_COLOR && dest == GR_BLEND_ZERO)
+    mode = ov::BlendMode::Multiply;
+  // shortcut: alpha blend factors share the rasterizer's single RGB blend mode
+  s.raster->setBlendMode(mode);
+}
+
+void applyCull(GlideState &s) {
+  ov::CullMode mode = ov::CullMode::None;
+  if (s.cullMode == GR_CULL_NEGATIVE)
+    mode = ov::CullMode::Clockwise;
+  else if (s.cullMode == GR_CULL_POSITIVE)
+    mode = ov::CullMode::CounterClockwise;
+  s.raster->setCullMode(mode);
+}
+
+void applyTextureState(GlideState &s, GrChipID_t tmu) {
+  if (tmu != GR_TMU0)
+    return;
+  s.raster->setTextureFilter(s.textureFilter[0] == GR_TEXTUREFILTER_POINT_SAMPLED
+                                 ? ov::TextureFilter::Nearest
+                                 : ov::TextureFilter::Bilinear);
+  s.raster->setWrapMode(s.textureClamp[0] == GR_TEXTURECLAMP_WRAP ? ov::WrapMode::Repeat
+                                                                  : ov::WrapMode::Clamp);
+}
+
+void resetEffects(GlideState &s) {
+  s.colorRGB = s.colorAlpha = true;
+  s.blendFunctions[0] = s.blendFunctions[1] = s.blendFunctions[2] = s.blendFunctions[3] =
+      GR_BLEND_ZERO;
+  s.cullMode = GR_CULL_DISABLE;
+  s.depthMode = GR_DEPTHBUFFER_ZBUFFER;
+  s.depthFunction = GR_CMP_LESS;
+  s.depthMask = true;
+  s.alphaFunction = GR_CMP_ALWAYS;
+  s.alphaReference = 0;
+  s.fogColorValue = 0;
+  s.fogMode = GR_FOG_DISABLE;
+  s.textureFilter[0] = s.textureFilter[1] = GR_TEXTUREFILTER_BILINEAR;
+  s.textureClamp[0] = s.textureClamp[1] = GR_TEXTURECLAMP_WRAP;
+  applyBlend(s);
+  applyCull(s);
+  applyDepth(s);
+  applyAlphaTest(s);
+  applyFog(s);
+  applyTextureState(s, GR_TMU0);
+}
+
 void drawTriangleImpl(const void *a, const void *b, const void *c) {
   GlideState &s = state();
-  if (!s.initialized || !a || !b || !c)
+  if (!s.initialized || !s.colorRGB || !a || !b || !c)
     return;
   const ov::Vertex va = toVertex(static_cast<const GrVertex *>(a), s.target);
   const ov::Vertex vb = toVertex(static_cast<const GrVertex *>(b), s.target);
@@ -93,6 +185,8 @@ void drawTriangleImpl(const void *a, const void *b, const void *c) {
 }
 
 void drawVertexList(FxU32 mode, const std::vector<ov::Vertex> &vertices) {
+  if (!state().colorRGB)
+    return;
   ov::Rasterizer &raster = *state().raster;
   switch (mode) {
   case GR_POINTS:
@@ -167,6 +261,7 @@ extern "C" {
 
 FxBool grGlideInit(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
+  resetEffects(state());
   state().initialized = true;
   return FXTRUE;
 }
@@ -210,17 +305,19 @@ FxU32 grColorPackRGBA(FxU32 r, FxU32 g, FxU32 b, FxU32 a) {
 }
 
 FxBool grVertexLayout(FxU32 param, FxI32 offset, FxI32 mode) {
-  // shortcut: vertices use the fixed GrVertex layout; remapped GLIDE3 vertex layouts are not honoured
-  (void)param;
-  (void)offset;
-  (void)mode;
+  std::lock_guard<std::mutex> lock(stateMutex());
+  if (param > GR_VERTEX_OOW_TMU1_OFFSET || offset < 0 ||
+      (mode != GR_PARAM_DISABLE && mode != GR_PARAM_ENABLE))
+    return FXFALSE;
+  // shortcut: layout requests are tracked but vertices keep the fixed classic GrVertex layout
+  state().vertexLayout[param] = mode == GR_PARAM_ENABLE;
   return FXTRUE;
 }
 
 void grDrawPoint(const void *a) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
-  if (!s.initialized || !a)
+  if (!s.initialized || !s.colorRGB || !a)
     return;
   const ov::Vertex v = toVertex(static_cast<const GrVertex *>(a), s.target);
   s.raster->drawPoints(&v, 1);
@@ -229,7 +326,7 @@ void grDrawPoint(const void *a) {
 void grDrawLine(const void *a, const void *b) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
-  if (!s.initialized || !a || !b)
+  if (!s.initialized || !s.colorRGB || !a || !b)
     return;
   const ov::Vertex vertices[2] = {toVertex(static_cast<const GrVertex *>(a), s.target),
                                   toVertex(static_cast<const GrVertex *>(b), s.target)};
@@ -255,6 +352,279 @@ FxBool guDrawTriangleWithClip(const void *a, const void *b, const void *c) {
   std::lock_guard<std::mutex> lock(stateMutex());
   drawTriangleImpl(a, b, c);
   return FXTRUE;
+}
+
+void grBufferClear(GrColor_t color, GrAlpha_t alpha, FxU16 depth) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!s.initialized)
+    return;
+  const float normalized = 1.0f - static_cast<float>(depth) / 65535.0f;
+  s.raster->clear(grColor(color, alpha), normalized);
+}
+
+int grBufferNumPending(void) { return 0; }
+
+void grBufferSwap(int swap_interval) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  if (state().initialized && swap_interval > 0)
+    state().swapInterval = swap_interval;
+}
+
+// shortcut: rasterizer draws synchronously, so completion calls have nothing to flush
+void grFinish(void) {}
+
+void grSstIdle(void) {}
+
+FxBool grSstIsBusy(void) { return FXFALSE; }
+
+FxU32 grSstVideoLine(void) { return 0; }
+
+FxBool grSstVRetraceOn(void) { return FXFALSE; }
+
+FxU32 grSstScreenHeight(void) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  const GlideState &s = state();
+  return s.initialized ? static_cast<FxU32>(s.target.height()) : 0;
+}
+
+FxU32 grSstScreenWidth(void) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  const GlideState &s = state();
+  return s.initialized ? static_cast<FxU32>(s.target.width()) : 0;
+}
+
+FxU32 grSstStatus(void) { return 0; }
+
+void grAlphaBlendFunction(GrAlphaBlendFnc_t rgb_sf, GrAlphaBlendFnc_t rgb_df,
+                          GrAlphaBlendFnc_t alpha_sf, GrAlphaBlendFnc_t alpha_df) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (rgb_sf > 0xf || rgb_df > 0xf || alpha_sf > 0xf || alpha_df > 0xf)
+    return;
+  s.blendFunctions[0] = rgb_sf;
+  s.blendFunctions[1] = rgb_df;
+  s.blendFunctions[2] = alpha_sf;
+  s.blendFunctions[3] = alpha_df;
+  applyBlend(s);
+}
+
+void grAlphaTestFunction(GrCmpFnc_t function) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (function < GR_CMP_NEVER || function > GR_CMP_ALWAYS)
+    return;
+  s.alphaFunction = function;
+  applyAlphaTest(s);
+}
+
+void grAlphaTestReferenceValue(GrAlpha_t value) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  s.alphaReference = value;
+  applyAlphaTest(s);
+}
+
+void grClipWindow(FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!s.initialized)
+    return;
+  const FxU32 width = static_cast<FxU32>(s.target.width());
+  const FxU32 height = static_cast<FxU32>(s.target.height());
+  if (minx >= width || miny >= height || maxx <= minx || maxy <= miny)
+    return;
+  const int left = static_cast<int>(minx);
+  const int top = static_cast<int>(miny);
+  const int right = static_cast<int>(std::min(maxx, width));
+  const int bottom = static_cast<int>(std::min(maxy, height));
+  s.raster->setScissor({left, top, right, bottom});
+}
+
+void grColorMask(FxBool rgb, FxBool a) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  state().colorRGB = rgb != FXFALSE;
+  state().colorAlpha = a != FXFALSE;
+}
+
+void grCullMode(GrCullMode_t mode) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (mode < GR_CULL_DISABLE || mode > GR_CULL_POSITIVE)
+    return;
+  s.cullMode = mode;
+  applyCull(s);
+}
+
+void grDepthBufferFunction(GrCmpFnc_t function) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (function < GR_CMP_NEVER || function > GR_CMP_ALWAYS)
+    return;
+  s.depthFunction = function;
+  applyDepth(s);
+}
+
+void grDepthBufferMode(GrDepthBufferMode_t mode) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (mode < GR_DEPTHBUFFER_DISABLE || mode > GR_DEPTHBUFFER_WBUFFER)
+    return;
+  s.depthMode = mode;
+  applyDepth(s);
+}
+
+void grDepthMask(FxBool mask) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  s.depthMask = mask != FXFALSE;
+  applyDepth(s);
+}
+
+void grDisableAllEffects(void) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  resetEffects(state());
+}
+
+void grFogColorValue(GrColor_t fogcolor) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  s.fogColorValue = fogcolor;
+  applyFog(s);
+}
+
+void grFogMode(GrFogMode_t mode) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (mode < GR_FOG_DISABLE || mode > GR_FOG_WITH_ITERATED_Z)
+    return;
+  s.fogMode = mode;
+  applyFog(s);
+}
+
+void grTexClampMode(GrChipID_t tmu, GrTextureClampMode_t s_clampmode,
+                    GrTextureClampMode_t t_clampmode) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &gs = state();
+  if (tmu < GR_TMU0 || tmu > GR_TMU1 || s_clampmode < GR_TEXTURECLAMP_WRAP ||
+      s_clampmode > GR_TEXTURECLAMP_CLAMP || t_clampmode < GR_TEXTURECLAMP_WRAP ||
+      t_clampmode > GR_TEXTURECLAMP_CLAMP)
+    return;
+  gs.textureClamp[tmu] = s_clampmode == GR_TEXTURECLAMP_CLAMP ||
+                                 t_clampmode == GR_TEXTURECLAMP_CLAMP
+                             ? GR_TEXTURECLAMP_CLAMP
+                             : GR_TEXTURECLAMP_WRAP;
+  applyTextureState(gs, tmu);
+}
+
+void grTexFilterMode(GrChipID_t tmu, GrTextureFilterMode_t minfilter_mode,
+                     GrTextureFilterMode_t magfilter_mode) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &gs = state();
+  if (tmu < GR_TMU0 || tmu > GR_TMU1 || minfilter_mode < GR_TEXTUREFILTER_POINT_SAMPLED ||
+      minfilter_mode > GR_TEXTUREFILTER_BILINEAR || magfilter_mode < GR_TEXTUREFILTER_POINT_SAMPLED ||
+      magfilter_mode > GR_TEXTUREFILTER_BILINEAR)
+    return;
+  gs.textureFilter[tmu] = minfilter_mode == GR_TEXTUREFILTER_POINT_SAMPLED
+                              ? GR_TEXTUREFILTER_POINT_SAMPLED
+                              : GR_TEXTUREFILTER_BILINEAR;
+  applyTextureState(gs, tmu);
+}
+
+FxBool grGet(FxU32 pname, FxU32 plength, FxI32 *params) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  const GlideState &s = state();
+  if (!s.initialized || !params || plength == 0)
+    return FXFALSE;
+  switch (pname) {
+  case GR_VIEWPORT: {
+    if (plength < 4)
+      return FXFALSE;
+    const ov::Rect area = s.raster->viewport();
+    params[0] = area.left;
+    params[1] = area.top;
+    params[2] = area.right - area.left;
+    params[3] = area.bottom - area.top;
+    return FXTRUE;
+  }
+  case GR_IS_BUSY:
+  case GR_PENDING_BUFFERSWAPS:
+    params[0] = 0;
+    return FXTRUE;
+  case GR_BITS_DEPTH:
+    params[0] = 16;
+    return FXTRUE;
+  case GR_BITS_RGBA:
+    params[0] = 32;
+    return FXTRUE;
+  case GR_FOG_TABLE_ENTRIES:
+    params[0] = 64;
+    return FXTRUE;
+  case GR_MAX_TEXTURE_SIZE:
+    params[0] = 256;
+    return FXTRUE;
+  case GR_NUM_TMU:
+    params[0] = 2;
+    return FXTRUE;
+  default:
+    return FXFALSE;
+  }
+}
+
+const char *grGetString(FxU32 pname) {
+  switch (pname) {
+  case GR_VENDOR:
+    return "OpenVoodoo";
+  case GR_RENDERER:
+    return "OpenVoodoo software rasterizer";
+  case GR_VERSION:
+    return "Glide 2.4 compatibility";
+  default:
+    return nullptr;
+  }
+}
+
+void grViewport(FxI32 x, FxI32 y, FxI32 width, FxI32 height) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!s.initialized || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+      width > s.target.width() - x || height > s.target.height() - y)
+    return;
+  s.raster->setViewport({x, y, x + width, y + height});
+}
+
+FxBool grLfbReadRegion(GrBuffer_t src_buffer, FxU32 src_x, FxU32 src_y, FxU32 src_width,
+                       FxU32 src_height, FxU32 dst_stride, void *dst_data) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!s.initialized || !dst_data ||
+      (src_buffer != GR_BUFFER_FRONTBUFFER && src_buffer != GR_BUFFER_BACKBUFFER) ||
+      src_width == 0 || src_height == 0)
+    return FXFALSE;
+  const FxU32 width = static_cast<FxU32>(s.target.width());
+  const FxU32 height = static_cast<FxU32>(s.target.height());
+  if (src_x > width || src_y > height || src_width > width - src_x ||
+      src_height > height - src_y)
+    return FXFALSE;
+  const size_t rowBytes = static_cast<size_t>(src_width) * 4;
+  if (static_cast<size_t>(dst_stride) < rowBytes)
+    return FXFALSE;
+  auto *out = static_cast<unsigned char *>(dst_data);
+  for (FxU32 row = 0; row < src_height; ++row) {
+    const unsigned char *source = s.target.row(static_cast<int>(src_y + row)) +
+                                  static_cast<size_t>(src_x) * 4;
+    std::memcpy(out + static_cast<size_t>(row) * dst_stride, source, rowBytes);
+  }
+  return FXTRUE;
+}
+
+FxU16 guEndianSwapBytes(FxU16 value) {
+  return static_cast<FxU16>((value >> 8) | (value << 8));
+}
+
+FxU32 guEndianSwapWords(FxU32 value) {
+  return ((value & 0xffu) << 24) | ((value & 0xff00u) << 8) | ((value >> 8) & 0xff00u) |
+         ((value >> 24) & 0xffu);
 }
 
 } // extern "C"
