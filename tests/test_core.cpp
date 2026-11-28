@@ -1,3 +1,4 @@
+#include "ov/compat/com_stubs.h"
 #include "ov/compat/d3d10_abi.h"
 #include "ov/compat/d3d11_abi.h"
 #include "ov/compat/d3d12_abi.h"
@@ -31,6 +32,20 @@ using Fn = void (*)();
 template <typename Signature> Signature method(void *face, size_t index) {
   auto **vtable = reinterpret_cast<Fn **>(face);
   return reinterpret_cast<Signature>((*vtable)[index]);
+}
+
+ov::compat::Fn vtableSlot(void *face, size_t index) {
+  auto **vtable = reinterpret_cast<ov::compat::Fn **>(face);
+  return (*vtable)[index];
+}
+
+void checkVtable(void *face, size_t filled) {
+  CHECK(vtableSlot(face, filled - 1) != nullptr);
+  CHECK(vtableSlot(face, filled) == nullptr);
+}
+
+void checkStub(void *face, size_t index, int arity) {
+  CHECK(vtableSlot(face, index) == ov::compat::stubFor(arity));
 }
 
 ov::Vertex vertex(float x, float y, float z, ov::u32 argb, float u = 0, float v = 0,
@@ -2165,6 +2180,347 @@ void testGlideState() {
   grGlideShutdown();
 }
 
+void testAbiLayoutAndVtables() {
+  using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+  using Release = ov::ULONG (*)(void *);
+  using Create7 = ov::HRESULT (*)(void *, void *, void *, void **);
+  using Create89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWORD,
+                                   ov::abi::D3DPresentParameters *, void **);
+  using Texture8 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::DWORD, ov::DWORD,
+                                   ov::DWORD, void **);
+  using Texture9 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::DWORD, ov::DWORD,
+                                   ov::DWORD, void **, void *);
+  using GetLevel = ov::HRESULT (*)(void *, ov::DWORD, void **);
+  using CreateVB7 = ov::HRESULT (*)(void *, void *, void **, ov::DWORD);
+  using Buffer8 = ov::HRESULT (*)(void *, ov::UINT, ov::DWORD, ov::DWORD, ov::DWORD, void **);
+  using Buffer9 = ov::HRESULT (*)(void *, ov::UINT, ov::DWORD, ov::DWORD, ov::DWORD, void **,
+                                  void *);
+
+  struct VBDesc7 {
+    ov::u32 size;
+    ov::u32 caps;
+    ov::u32 fvf;
+    ov::u32 numVertices;
+  };
+
+  static_assert(sizeof(ov::abi::Caps) == 148, "DDCAPS_DX5+ common prefix");
+  static_assert(sizeof(ov::abi::D3DPresentParameters) == 64, "D3DPRESENT_PARAMETERS layout");
+  static_assert(offsetof(ov::abi::D3DPresentParameters, deviceWindow) == 32);
+  static_assert(sizeof(ov::abi::D3DViewport) == 24, "D3DVIEWPORT8 layout");
+  static_assert(sizeof(ov::abi::D3DSurfaceDesc9) == 32, "D3DSURFACE_DESC9 layout");
+  static_assert(sizeof(ov::abi10::DXGI_MODE_DESC) == 28, "DXGI_MODE_DESC layout");
+  static_assert(sizeof(ov::abi10::DXGI_SWAP_CHAIN_DESC) == 72, "DXGI_SWAP_CHAIN_DESC layout");
+  static_assert(offsetof(ov::abi10::DXGI_SWAP_CHAIN_DESC, outputWindow) == 48);
+  static_assert(sizeof(ov::abi11::SwapChainDesc) == 72, "D3D11 swap chain desc layout");
+  static_assert(sizeof(ov::abi::D3D12ResourceDesc) == 56, "D3D12_RESOURCE_DESC layout");
+  static_assert(offsetof(ov::abi::D3D12ResourceDesc, width) == 16);
+  static_assert(offsetof(ov::abi::D3D12ResourceDesc, format) == 32);
+  static_assert(offsetof(ov::abi::D3D12ResourceDesc, layout) == 44);
+  static_assert(sizeof(ov::abi::D3D12Viewport) == 24, "D3D12 viewport layout");
+
+  const ov::Guid d3d7Guid = {0xf5049e77, 0x4861, 0x11d2,
+                             {0xa4, 0x07, 0, 0xa0, 0xc9, 0x06, 0x29, 0xa8}};
+  const ov::Guid d3d8Guid = {0x1dd9e8da, 0x1c77, 0x4d40,
+                             {0xb0, 0xcf, 0x98, 0xfe, 0xfd, 0xff, 0x95, 0x12}};
+  const ov::Guid d3d9Guid = {0x81bdcbca, 0x64d4, 0x426d,
+                             {0xae, 0x8d, 0xad, 0x01, 0x47, 0xf4, 0x27, 0x5c}};
+  const ov::Guid device9Guid = {0xd0223b96, 0xbf7a, 0x43fd,
+                                {0x92, 0xbd, 0xa4, 0x3b, 0x0d, 0x82, 0xb9, 0xeb}};
+  const ov::Guid d3d11Guid = {0xdb6f6ddb, 0xac77, 0x4e88,
+                              {0x82, 0x53, 0x81, 0x9d, 0xf9, 0xbb, 0xf1, 0x40}};
+  CHECK(ov::abi::IID_IDirect3D7 == d3d7Guid);
+  CHECK(ov::abi::IID_IDirect3D8 == d3d8Guid);
+  CHECK(ov::abi::IID_IDirect3D9 == d3d9Guid);
+  CHECK(ov::abi::IID_IDirect3DDevice9 == device9Guid);
+  CHECK(ov::abi11::IID_ID3D11Device == d3d11Guid);
+
+  void *d3d7 = ov::Direct3DCreate7(0);
+  void *d3d8 = ov::Direct3DCreate8(ov::abi::D3D_SDK_VERSION_8);
+  void *d3d9 = ov::Direct3DCreate9(ov::abi::D3D_SDK_VERSION_9);
+  CHECK(d3d7 != nullptr && d3d8 != nullptr && d3d9 != nullptr);
+  checkVtable(d3d7, 8);
+  checkVtable(d3d8, 16);
+  checkVtable(d3d9, 17);
+  checkStub(d3d7, 6, 3);
+  checkStub(d3d8, 11, 5);
+  checkStub(d3d9, 11, 6);
+
+  void *device7 = nullptr;
+  CHECK(method<Create7>(d3d7, 4)(d3d7, nullptr, nullptr, &device7) == ov::S_OK);
+  checkVtable(device7, 49);
+  checkStub(device7, 24, 1);
+
+  ov::abi::D3DPresentParameters pp{};
+  pp.backBufferWidth = 64;
+  pp.backBufferHeight = 64;
+  pp.backBufferFormat = ov::abi::D3DFMT_A8R8G8B8;
+  pp.windowed = 1;
+  void *device8 = nullptr;
+  void *device9 = nullptr;
+  CHECK(method<Create89>(d3d8, 15)(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                   ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                   &device8) == ov::S_OK);
+  CHECK(method<Create89>(d3d9, 16)(d3d9, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                   ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                   &device9) == ov::S_OK);
+  checkVtable(device8, 97);
+  checkVtable(device9, 119);
+  checkStub(device8, 85, 2);
+  checkStub(device9, 116, 3);
+
+  void *texture8 = nullptr;
+  void *texture9 = nullptr;
+  CHECK(method<Texture8>(device8, 20)(device8, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                      &texture8) == ov::S_OK);
+  CHECK(method<Texture9>(device9, 23)(device9, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                      &texture9, nullptr) == ov::S_OK);
+  checkVtable(texture8, 19);
+  checkVtable(texture9, 22);
+  checkStub(texture8, 4, 4);
+  checkStub(texture9, 4, 4);
+
+  void *level8 = nullptr;
+  void *level9 = nullptr;
+  CHECK(method<GetLevel>(texture8, 15)(texture8, 0, &level8) == ov::S_OK);
+  CHECK(method<GetLevel>(texture9, 18)(texture9, 0, &level9) == ov::S_OK);
+  void *surface8 = nullptr;
+  void *surface9 = nullptr;
+  CHECK(method<Query>(level8, 0)(level8, ov::abi::IID_IDirect3DSurface8, &surface8) == ov::S_OK);
+  CHECK(method<Query>(level9, 0)(level9, ov::abi::IID_IDirect3DSurface9, &surface9) == ov::S_OK);
+  checkVtable(surface8, 11);
+  checkVtable(surface9, 17);
+  checkStub(surface8, 4, 4);
+  checkStub(surface9, 4, 4);
+
+  VBDesc7 vbDesc{sizeof(VBDesc7), 0, ov::abi::D3DFVF_XYZ, 3};
+  void *vb7 = nullptr;
+  CHECK(method<CreateVB7>(d3d7, 5)(d3d7, &vbDesc, &vb7, 0) == ov::S_OK);
+  void *vb8 = nullptr;
+  void *vb9 = nullptr;
+  CHECK(method<Buffer8>(device8, 23)(device8, 48, 0, ov::abi::D3DFVF_XYZ, 0, &vb8) == ov::S_OK);
+  CHECK(method<Buffer9>(device9, 26)(device9, 48, 0, ov::abi::D3DFVF_XYZ, 0, &vb9, nullptr) ==
+        ov::S_OK);
+  checkVtable(vb7, 9);
+  checkVtable(vb8, 14);
+  checkVtable(vb9, 14);
+  checkStub(vb7, 5, 7);
+  checkStub(vb8, 4, 4);
+  checkStub(vb9, 4, 4);
+
+  CHECK(method<Release>(surface9, 2)(surface9) == 2);
+  CHECK(method<Release>(surface8, 2)(surface8) == 2);
+  CHECK(method<Release>(level9, 2)(level9) == 1);
+  CHECK(method<Release>(level8, 2)(level8) == 1);
+  CHECK(method<Release>(vb9, 2)(vb9) == 0);
+  CHECK(method<Release>(vb8, 2)(vb8) == 0);
+  CHECK(method<Release>(vb7, 2)(vb7) == 0);
+  CHECK(method<Release>(texture9, 2)(texture9) == 0);
+  CHECK(method<Release>(texture8, 2)(texture8) == 0);
+  CHECK(method<Release>(device9, 2)(device9) == 0);
+  CHECK(method<Release>(device8, 2)(device8) == 0);
+  CHECK(method<Release>(device7, 2)(device7) == 0);
+  CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
+  CHECK(method<Release>(d3d8, 2)(d3d8) == 0);
+  CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
+}
+
+void testD3dStateBlockNonCapture() {
+  using Create7 = ov::HRESULT (*)(void *, void *, void *, void **);
+  using Create89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWORD,
+                                   ov::abi::D3DPresentParameters *, void **);
+  using Texture8 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::DWORD, ov::DWORD,
+                                   ov::DWORD, void **);
+  using Texture9 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::DWORD, ov::DWORD,
+                                   ov::DWORD, void **, void *);
+  using SetTransform = ov::HRESULT (*)(void *, ov::DWORD, const ov::abi::D3DMatrix *);
+  using GetTransform = ov::HRESULT (*)(void *, ov::DWORD, ov::abi::D3DMatrix *);
+  using SetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD);
+  using GetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD *);
+  using SetLight = ov::HRESULT (*)(void *, ov::DWORD, const ov::abi::D3DLight7 *);
+  using GetLight = ov::HRESULT (*)(void *, ov::DWORD, ov::abi::D3DLight7 *);
+  using SetTexture = ov::HRESULT (*)(void *, ov::DWORD, void *);
+  using GetTexture = ov::HRESULT (*)(void *, ov::DWORD, void **);
+  using Begin = ov::HRESULT (*)(void *);
+  using EndHandle = ov::HRESULT (*)(void *, ov::DWORD *);
+  using EndObject = ov::HRESULT (*)(void *, void **);
+  using ApplyHandle = ov::HRESULT (*)(void *, ov::DWORD);
+  using ApplyObject = ov::HRESULT (*)(void *);
+  using Release = ov::ULONG (*)(void *);
+
+  auto scaled = [](float scale) {
+    ov::abi::D3DMatrix matrix{};
+    matrix.m[0][0] = scale;
+    matrix.m[1][1] = scale;
+    matrix.m[2][2] = scale;
+    matrix.m[3][3] = 1;
+    return matrix;
+  };
+  auto same = [](const ov::abi::D3DMatrix &a, const ov::abi::D3DMatrix &b) {
+    return std::memcmp(&a, &b, sizeof(a)) == 0;
+  };
+  auto light = [](float red, float blue) {
+    ov::abi::D3DLight7 value{};
+    value.type = ov::abi::D3DLIGHT_DIRECTIONAL;
+    value.diffuse = {red, 0, blue, 1};
+    return value;
+  };
+
+  void *d3d7 = ov::Direct3DCreate7(0);
+  void *device7 = nullptr;
+  CHECK(method<Create7>(d3d7, 4)(d3d7, nullptr, nullptr, &device7) == ov::S_OK);
+  const ov::abi::D3DMatrix saved7 = scaled(1);
+  const ov::abi::D3DMatrix changed7 = scaled(2);
+  const ov::abi::D3DLight7 savedLight = light(1, 0);
+  const ov::abi::D3DLight7 changedLight = light(0, 1);
+  ov::DWORD value = 0;
+  ov::DWORD handle7 = 0;
+  ov::abi::D3DMatrix matrix{};
+  ov::abi::D3DLight7 currentLight{};
+  CHECK(method<SetTransform>(device7, 11)(device7, ov::abi::D3DTS_WORLD, &saved7) == ov::S_OK);
+  CHECK(method<SetLight>(device7, 18)(device7, 0, &savedLight) == ov::S_OK);
+  CHECK(method<SetRenderState>(device7, 20)(device7, ov::abi::D3DRS_ZENABLE, 7) == ov::S_OK);
+  CHECK(method<Begin>(device7, 22)(device7) == ov::S_OK);
+  CHECK(method<EndHandle>(device7, 23)(device7, &handle7) == ov::S_OK);
+  CHECK(method<SetTransform>(device7, 11)(device7, ov::abi::D3DTS_WORLD, &changed7) == ov::S_OK);
+  CHECK(method<SetLight>(device7, 18)(device7, 0, &changedLight) == ov::S_OK);
+  CHECK(method<SetRenderState>(device7, 20)(device7, ov::abi::D3DRS_ZENABLE, 3) == ov::S_OK);
+  CHECK(method<ApplyHandle>(device7, 39)(device7, handle7) == ov::S_OK);
+  CHECK(method<GetRenderState>(device7, 21)(device7, ov::abi::D3DRS_ZENABLE, &value) == ov::S_OK);
+  CHECK(value == 7);
+  CHECK(method<GetTransform>(device7, 12)(device7, ov::abi::D3DTS_WORLD, &matrix) == ov::S_OK);
+  CHECK(same(matrix, changed7));
+  CHECK(method<GetLight>(device7, 19)(device7, 0, &currentLight) == ov::S_OK);
+  CHECK(currentLight.diffuse.r == 0 && currentLight.diffuse.b == 1);
+  CHECK(method<Release>(device7, 2)(device7) == 0);
+  CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
+
+  ov::abi::D3DPresentParameters pp{};
+  pp.backBufferWidth = 64;
+  pp.backBufferHeight = 64;
+  pp.backBufferFormat = ov::abi::D3DFMT_A8R8G8B8;
+  pp.windowed = 1;
+
+  void *d3d8 = ov::Direct3DCreate8(ov::abi::D3D_SDK_VERSION_8);
+  void *device8 = nullptr;
+  CHECK(method<Create89>(d3d8, 15)(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                   ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                   &device8) == ov::S_OK);
+  void *texture8 = nullptr;
+  CHECK(method<Texture8>(device8, 20)(device8, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                      &texture8) == ov::S_OK);
+  CHECK(method<SetTransform>(device8, 37)(device8, ov::abi::D3DTS_WORLD, &saved7) == ov::S_OK);
+  CHECK(method<SetTexture>(device8, 61)(device8, 0, texture8) == ov::S_OK);
+  CHECK(method<SetRenderState>(device8, 50)(device8, ov::abi::D3DRS_ZENABLE, 7) == ov::S_OK);
+  CHECK(method<Begin>(device8, 52)(device8) == ov::S_OK);
+  ov::DWORD handle8 = 0;
+  CHECK(method<EndHandle>(device8, 53)(device8, &handle8) == ov::S_OK);
+  CHECK(method<SetTransform>(device8, 37)(device8, ov::abi::D3DTS_WORLD, &changed7) == ov::S_OK);
+  CHECK(method<SetTexture>(device8, 61)(device8, 0, nullptr) == ov::S_OK);
+  CHECK(method<SetRenderState>(device8, 50)(device8, ov::abi::D3DRS_ZENABLE, 3) == ov::S_OK);
+  CHECK(method<ApplyHandle>(device8, 54)(device8, handle8) == ov::S_OK);
+  CHECK(method<GetRenderState>(device8, 51)(device8, ov::abi::D3DRS_ZENABLE, &value) == ov::S_OK);
+  CHECK(value == 7);
+  CHECK(method<GetTransform>(device8, 38)(device8, ov::abi::D3DTS_WORLD, &matrix) == ov::S_OK);
+  CHECK(same(matrix, changed7));
+  void *bound = reinterpret_cast<void *>(1);
+  CHECK(method<GetTexture>(device8, 60)(device8, 0, &bound) == ov::E_FAIL);
+  CHECK(bound == nullptr);
+  CHECK(method<Release>(texture8, 2)(texture8) == 0);
+  CHECK(method<Release>(device8, 2)(device8) == 0);
+  CHECK(method<Release>(d3d8, 2)(d3d8) == 0);
+
+  void *d3d9 = ov::Direct3DCreate9(ov::abi::D3D_SDK_VERSION_9);
+  void *device9 = nullptr;
+  CHECK(method<Create89>(d3d9, 16)(d3d9, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                   ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                   &device9) == ov::S_OK);
+  void *texture9 = nullptr;
+  CHECK(method<Texture9>(device9, 23)(device9, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                      &texture9, nullptr) == ov::S_OK);
+  CHECK(method<SetTransform>(device9, 44)(device9, ov::abi::D3DTS_WORLD, &saved7) == ov::S_OK);
+  CHECK(method<SetTexture>(device9, 65)(device9, 0, texture9) == ov::S_OK);
+  CHECK(method<SetRenderState>(device9, 57)(device9, ov::abi::D3DRS_ZENABLE, 7) == ov::S_OK);
+  CHECK(method<Begin>(device9, 60)(device9) == ov::S_OK);
+  void *block = nullptr;
+  CHECK(method<EndObject>(device9, 61)(device9, &block) == ov::S_OK);
+  CHECK(method<SetTransform>(device9, 44)(device9, ov::abi::D3DTS_WORLD, &changed7) == ov::S_OK);
+  CHECK(method<SetTexture>(device9, 65)(device9, 0, nullptr) == ov::S_OK);
+  CHECK(method<SetRenderState>(device9, 57)(device9, ov::abi::D3DRS_ZENABLE, 3) == ov::S_OK);
+  CHECK(method<ApplyObject>(block, 5)(block) == ov::S_OK);
+  CHECK(method<GetRenderState>(device9, 58)(device9, ov::abi::D3DRS_ZENABLE, &value) == ov::S_OK);
+  CHECK(value == 7);
+  CHECK(method<GetTransform>(device9, 45)(device9, ov::abi::D3DTS_WORLD, &matrix) == ov::S_OK);
+  CHECK(same(matrix, changed7));
+  bound = reinterpret_cast<void *>(1);
+  CHECK(method<GetTexture>(device9, 64)(device9, 0, &bound) == ov::E_FAIL);
+  CHECK(bound == nullptr);
+  CHECK(method<Release>(block, 2)(block) == 0);
+  CHECK(method<Release>(texture9, 2)(texture9) == 0);
+  CHECK(method<Release>(device9, 2)(device9) == 0);
+  CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
+}
+
+void setRasterVertex(float *out, float x, float y, ov::u32 argb, float u, float v) {
+  out[0] = x;
+  out[1] = y;
+  out[2] = 0;
+  out[3] = 1;
+  out[4] = 0;
+  out[5] = 0;
+  out[6] = 1;
+  std::memcpy(&out[7], &argb, sizeof(argb));
+  out[8] = u;
+  out[9] = v;
+}
+
+void testDeterministicPixels() {
+  OVSurface *surface = ov_surface_create(64, 64, OV_FORMAT_ARGB8888);
+  OVRasterizer *raster = ov_rasterizer_create(surface);
+  CHECK(surface != nullptr && raster != nullptr);
+  ov_rasterizer_set_depth_test(raster, 0);
+
+  float opaque[30];
+  setRasterVertex(opaque, -1, -1, 0xffff0000u, 0, 0);
+  setRasterVertex(opaque + 10, 1, -1, 0xffff0000u, 1, 0);
+  setRasterVertex(opaque + 20, 0, 1, 0xffff0000u, 0.5f, 1);
+  ov_rasterizer_clear(raster, 0xff000000u, 1);
+  ov_rasterizer_set_blend(raster, OV_BLEND_NONE);
+  ov_rasterizer_draw_triangles(raster, opaque, 3);
+  CHECK(ov_surface_pixel(surface, 32, 32) == 0xffff0000u);
+  CHECK(ov_surface_pixel(surface, 2, 2) == 0xff000000u);
+
+  float translucent[30];
+  setRasterVertex(translucent, -1, -1, 0x80ff0000u, 0, 0);
+  setRasterVertex(translucent + 10, 1, -1, 0x80ff0000u, 1, 0);
+  setRasterVertex(translucent + 20, 0, 1, 0x80ff0000u, 0.5f, 1);
+  ov_rasterizer_clear(raster, 0xff000000u, 1);
+  ov_rasterizer_set_blend(raster, OV_BLEND_ALPHA);
+  ov_rasterizer_draw_triangles(raster, translucent, 3);
+  CHECK(ov_surface_pixel(surface, 32, 32) == 0xff800000u);
+
+  ov_rasterizer_clear(raster, 0xff0000ffu, 1);
+  ov_rasterizer_set_blend(raster, OV_BLEND_ADDITIVE);
+  ov_rasterizer_draw_triangles(raster, opaque, 3);
+  CHECK(ov_surface_pixel(surface, 32, 32) == 0xffff00ffu);
+
+  OVSurface *texture = ov_surface_create(2, 2, OV_FORMAT_ARGB8888);
+  CHECK(texture != nullptr);
+  ov_surface_clear(texture, 0xff0000ffu);
+  float white[30];
+  setRasterVertex(white, -1, -1, 0xffffffffu, 0, 0);
+  setRasterVertex(white + 10, 1, -1, 0xffffffffu, 1, 0);
+  setRasterVertex(white + 20, 0, 1, 0xffffffffu, 0.5f, 1);
+  ov_rasterizer_clear(raster, 0xff000000u, 1);
+  ov_rasterizer_set_blend(raster, OV_BLEND_NONE);
+  ov_rasterizer_set_texture(raster, texture);
+  ov_rasterizer_draw_triangles(raster, white, 3);
+  CHECK(ov_surface_pixel(surface, 32, 32) == 0xff0000ffu);
+
+  ov_rasterizer_destroy(raster);
+  ov_surface_destroy(texture);
+  ov_surface_destroy(surface);
+}
+
 } // namespace
 
 int main() {
@@ -2213,6 +2569,9 @@ int main() {
   testD3d11Abi();
   testGlideAbi();
   testGlideState();
+  testAbiLayoutAndVtables();
+  testD3dStateBlockNonCapture();
+  testDeterministicPixels();
   if (failures != 0) {
     std::fprintf(stderr, "%d checks failed\n", failures);
     return 1;
