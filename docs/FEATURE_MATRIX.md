@@ -1350,8 +1350,8 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 device | 22 | `CreateSampler` | Implemented | `src/d3d12.cpp:836` `deviceCreateSampler` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
 | D3D12 device | 23 | `CopyDescriptors` | Implemented | `src/d3d12.cpp:843` `deviceCopyDescriptors` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
 | D3D12 device | 24 | `CopyDescriptorsSimple` | Implemented | `src/d3d12.cpp:879` `deviceCopyDescriptorsSimple` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
-| D3D12 device | 25 | `GetResourceAllocationInfo` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D12 device | 26 | `GetCustomHeapProperties` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| D3D12 device | 25 | `GetResourceAllocationInfo` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Hidden result pointer included in arity; arity-correct stub; no shim behavior |
+| D3D12 device | 26 | `GetCustomHeapProperties` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Hidden result pointer included in arity; arity-correct stub; no shim behavior |
 | D3D12 device | 27 | `CreateCommittedResource` | Implemented | `src/d3d12.cpp:724` `deviceCreateResource` | Creates a committed buffer/Texture2D with CPU mirror and optional backend handle |
 | D3D12 device | 28 | `CreateHeap` | Implemented | `src/d3d12.cpp:983` `deviceCreateNativeHeap` | CPU-only heap object; no GPU memory is allocated |
 | D3D12 device | 29 | `CreatePlacedResource` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Correct behavior needs GPU memory/driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
@@ -1435,11 +1435,11 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 graphics command list | 26 | `ResourceBarrier` | Approximated | `src/d3d12.cpp:1252` `listResourceBarrier` | Resource barriers and discard are explicit no-ops |
 | D3D12 graphics command list | 27 | `ExecuteBundle` | Implemented | `src/d3d12.cpp:1259` `listExecuteBundle` | Replays a recorded bundle synchronously |
 | D3D12 graphics command list | 28 | `SetDescriptorHeaps` | Implemented | `src/d3d12.cpp:1269` `listSetHeaps` | Records CPU descriptor heaps for root-table routing |
-| D3D12 graphics command list | 29 | `SetComputeRootSignature` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| D3D12 graphics command list | 29 | `SetComputeRootSignature` | Approximated | `src/d3d12.cpp:1283` `listRootSignature` | Source installs the graphics root-signature binder in the compute signature slot; no compute signature behavior |
 | D3D12 graphics command list | 30 | `SetGraphicsRootSignature` | Implemented | `src/d3d12.cpp:1283` `listRootSignature` | Binds the stored root-signature blob for graphics |
-| D3D12 graphics command list | 31 | `SetComputeRootDescriptorTable` | Approximated | `src/d3d12.cpp:1283` `listRootSignature` | Source installs the root-signature binder in the compute root-table slot; no compute table behavior |
+| D3D12 graphics command list | 31 | `SetComputeRootDescriptorTable` | Approximated | `src/d3d12.cpp:1291` `listRootTable` | Source installs the graphics root-table binder in the compute root-table slot; no compute table behavior |
 | D3D12 graphics command list | 32 | `SetGraphicsRootDescriptorTable` | Implemented | `src/d3d12.cpp:1291` `listRootTable` | Routes a graphics root table through CPU descriptor tokens |
-| D3D12 graphics command list | 33 | `SetComputeRoot32BitConstant` | Approximated | `src/d3d12.cpp:1291` `listRootTable` | Source installs the root-table binder in the compute constant slot; no compute constant behavior |
+| D3D12 graphics command list | 33 | `SetComputeRoot32BitConstant` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct `E_NOTIMPL` stub; no shim behavior |
 | D3D12 graphics command list | 34 | `SetGraphicsRoot32BitConstant` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 graphics command list | 35 | `SetComputeRoot32BitConstants` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 graphics command list | 36 | `SetGraphicsRoot32BitConstants` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
