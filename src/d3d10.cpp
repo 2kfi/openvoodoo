@@ -94,6 +94,21 @@ struct D3D10SamplerDesc {
   float maxLOD = 3.402823466e+38f;
 };
 
+// SDK view descs: RTV/DSV are 20 bytes (u32 format, u32 dimension, 3-u32 union),
+// SRV is 24 bytes (4-u32 union). The union is kept as raw u32s to preserve layout.
+struct D3D10ViewDesc {
+  u32 format = 0;
+  u32 viewDimension = 0;
+  u32 view[4] = {};
+};
+constexpr size_t kRtvDsvDescBytes = 20;
+constexpr size_t kSrvDescBytes = 24;
+static_assert(sizeof(D3D10ViewDesc) == kSrvDescBytes, "SRV desc layout");
+static_assert(sizeof(D3D10BlendDesc) == 68, "blend desc layout");
+static_assert(sizeof(D3D10DepthStencilDesc) == 52, "depth-stencil desc layout");
+static_assert(sizeof(D3D10RasterizerDesc) == 40, "rasterizer desc layout");
+static_assert(sizeof(D3D10SamplerDesc) == 52, "sampler desc layout");
+
 struct DeviceState {
   std::shared_ptr<ViewObject> rtvs[8];
   std::shared_ptr<ViewObject> dsv;
@@ -421,6 +436,7 @@ struct ViewObject {
   ULONG refs = 1;
   DeviceObject *device = nullptr;
   ViewKind kind = ViewKind::RTV;
+  D3D10ViewDesc desc{};
   std::shared_ptr<Texture2DObject> resource;
   std::shared_ptr<ViewObject> keeper;
 };
@@ -907,11 +923,20 @@ BufferObject *createBuffer(DeviceObject *device, const abi10::D3D10_BUFFER_DESC 
   return buf;
 }
 
-ViewObject *createView(DeviceObject *device, ViewKind kind, Texture2DObject *resource) {
+ViewObject *createView(DeviceObject *device, ViewKind kind, Texture2DObject *resource, const void *desc) {
   auto *view = new ViewObject();
   view->device = device;
   view->kind = kind;
   if (resource) view->resource = std::static_pointer_cast<Texture2DObject>(resource->keeper);
+  if (desc) {
+    std::memcpy(&view->desc, desc, kind == ViewKind::SRV ? kSrvDescBytes : kRtvDsvDescBytes);
+  } else if (view->resource) {
+    view->desc.format = view->resource->desc.format;
+    // SDK defaults for a Texture2D resource: RTV_DIMENSION/SRV_DIMENSION_TEXTURE2D = 4,
+    // DSV_DIMENSION_TEXTURE2D = 3, top mip 0, SRV MipLevels from the resource.
+    view->desc.viewDimension = kind == ViewKind::DSV ? 3 : 4;
+    if (kind == ViewKind::SRV) view->desc.view[1] = view->resource->desc.mipLevels;
+  }
   Vtbl *vt = kind == ViewKind::DSV ? &ViewObject::dsvVtbl
              : kind == ViewKind::SRV ? &ViewObject::srvVtbl
                                      : &ViewObject::rtvVtbl;
@@ -975,8 +1000,21 @@ void OV_STDCALL viewGetResource(void *face, void **resource) {
   *resource = view->resource ? &view->resource->face : nullptr;
   if (*resource) textureAddRef(*resource);
 }
-void OV_STDCALL viewGetDesc(void *, void *) {}
-void OV_STDCALL stateGetDesc(void *, void *) {}
+void OV_STDCALL viewGetDesc(void *face, void *desc) {
+  if (!desc) return;
+  ViewObject *view = asView(face);
+  std::memcpy(desc, &view->desc, view->kind == ViewKind::SRV ? kSrvDescBytes : kRtvDsvDescBytes);
+}
+void OV_STDCALL stateGetDesc(void *face, void *desc) {
+  if (!desc) return;
+  StateObject *state = asState(face);
+  switch (state->kind) {
+  case StateKind::Blend: std::memcpy(desc, &state->blend, sizeof(state->blend)); break;
+  case StateKind::DepthStencil: std::memcpy(desc, &state->depthStencil, sizeof(state->depthStencil)); break;
+  case StateKind::Rasterizer: std::memcpy(desc, &state->rasterizer, sizeof(state->rasterizer)); break;
+  case StateKind::Sampler: std::memcpy(desc, &state->sampler, sizeof(state->sampler)); break;
+  }
+}
 
 HRESULT OV_STDCALL textureMap(void *face, UINT subresource, UINT, UINT, void *mapped) {
   if (!mapped) return E_INVALIDARG;
@@ -1232,25 +1270,25 @@ HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi10::D3D10_TEXTURE2
   *out = &createTexture2D(asDevice(face), desc, initialData, false)->face;
   return S_OK;
 }
-HRESULT OV_STDCALL deviceCreateRenderTargetView(void *face, void *resource, void *, void **out) {
+HRESULT OV_STDCALL deviceCreateRenderTargetView(void *face, void *resource, void *desc, void **out) {
   if (!out) return E_INVALIDARG;
   *out = nullptr;
   if (!resource) return E_INVALIDARG;
-  *out = &createView(asDevice(face), ViewKind::RTV, asTexture(resource))->face;
+  *out = &createView(asDevice(face), ViewKind::RTV, asTexture(resource), desc)->face;
   return S_OK;
 }
-HRESULT OV_STDCALL deviceCreateDepthStencilView(void *face, void *resource, void *, void **out) {
+HRESULT OV_STDCALL deviceCreateDepthStencilView(void *face, void *resource, void *desc, void **out) {
   if (!out) return E_INVALIDARG;
   *out = nullptr;
   if (!resource) return E_INVALIDARG;
-  *out = &createView(asDevice(face), ViewKind::DSV, asTexture(resource))->face;
+  *out = &createView(asDevice(face), ViewKind::DSV, asTexture(resource), desc)->face;
   return S_OK;
 }
-HRESULT OV_STDCALL deviceCreateShaderResourceView(void *face, void *resource, void *, void **out) {
+HRESULT OV_STDCALL deviceCreateShaderResourceView(void *face, void *resource, void *desc, void **out) {
   if (!out) return E_INVALIDARG;
   *out = nullptr;
   if (!resource) return E_INVALIDARG;
-  *out = &createView(asDevice(face), ViewKind::SRV, asTexture(resource))->face;
+  *out = &createView(asDevice(face), ViewKind::SRV, asTexture(resource), desc)->face;
   return S_OK;
 }
 HRESULT OV_STDCALL deviceCreateBlendState(void *face, const void *desc, void **out) {

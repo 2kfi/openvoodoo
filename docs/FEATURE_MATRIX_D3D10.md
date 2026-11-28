@@ -18,6 +18,14 @@ layouts. The shim is a compatibility layer over `ov::Backend`, not a D3D10 drive
 GUIDs and key struct sizes/offsets are asserted in `tests/test_d3d10.cpp`.
 Every unwired slot is a non-null arity-correct stub returning `E_NOTIMPL`.
 
+View/state `GetDesc` returns the descriptor captured at creation, using SDK
+struct layouts (RTV/DSV 20 bytes, SRV 24; blend/depth-stencil/rasterizer/sampler
+68/52/40/52). A null view desc yields the SDK `Texture2D` defaults for the
+resource (format from the resource, dimension 4/3/4 for RTV/DSV/SRV, top mip 0,
+SRV `MipLevels` from the resource). View dimension and union payload bytes are
+echoed from creation, not validated or translated; `GetDesc` reflects the stored
+creation input, not backend state.
+
 ## Implemented and approximated
 
 - Device creation/exports: `D3D10CreateDevice`, `D3D10CreateDeviceAndSwapChain`
@@ -102,6 +110,8 @@ presentation.
 - GUID/struct size/offset checks for D3D10/DXGI ABI.
 - Device/swapchain vtable presence for key slots and unmangled exports via `dlsym`.
 - Resource lifecycle: texture/buffer creation, map/unmap, RTV/DSV/SRV creation.
+- View/state `GetDesc` round-trips with SDK-derived literal fields, struct
+  size/offset checks, and null-desc SDK default assertions.
 - State capture/restore through `Backend::saveState`/`restoreState`.
 - Draw output pixels through backend-routed draw/clear.
 - Present path selection/reporting (`D3D10GetSwapChainPresentPath`) and truthful software fallback behavior.
