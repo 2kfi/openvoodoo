@@ -12,13 +12,6 @@
 #include <mutex>
 #include <vector>
 
-// The backend factories are contract-only until backend.cpp lands. A weak
-// reference keeps this shim linkable now and binds to the real factory later.
-namespace ov {
-std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason)
-    __attribute__((weak));
-}
-
 namespace ov {
 namespace d3d12 {
 
@@ -2013,12 +2006,9 @@ const Vtbl *vtblFor(ObjectKind kind) {
 std::shared_ptr<Backend> selectBackend(BackendKind *selected, const char **reason) {
   BackendKind kind = BackendKind::Software;
   const char *why = "backend factory unavailable";
-  std::shared_ptr<Backend> backend;
-  if (createBestBackend) {
-    backend = createBestBackend(&kind, &why);
-    if (!backend)
-      why = "no backend available";
-  }
+  std::shared_ptr<Backend> backend = createBestBackend(&kind, &why);
+  if (!backend)
+    why = "no backend available";
   if (selected)
     *selected = kind;
   if (reason)

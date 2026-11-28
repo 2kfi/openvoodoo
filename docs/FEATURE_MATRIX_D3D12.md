@@ -91,14 +91,19 @@ on the CPU mirror and mapped to line-list drawing on the backend.
   UAV/SRV sampling and compute dispatch have no backend equivalent yet.
 - MSAA resolve is a whole-resource copy; sampled resources and depth buffers are
   not represented in `ov::Backend`.
-- The backend factory (`ov::createBestBackend`) is referenced weakly because
-  `include/ov/backend.h` is currently contract-only. Once a backend is linked,
-  the real factory wins; until then hardware present fails with `E_FAIL` rather
-  than falling back to software.
+- `ov::createBestBackend` is now linked from `src/backend.cpp`. In headless
+  builds it reports that Vulkan is unavailable and falls back to Software, so
+  `selectBackend` rejects the present path with `E_FAIL` instead of fabricating
+  hardware.
+- Tests exercise the real factory directly. Hardware present and state
+  round-trip use a `FakeBackend` constructed by the test: `presentSurface`
+  already accepts `Backend *`, so no test factory override or source injection
+  hook is needed.
 
 ## Tests
 
 `tests/test_d3d12.cpp` checks vtable slot presence/arity, GUIDs, struct sizes and
 field offsets, resource lifecycle, command replay pixels, backend state
-round-trip, present path selection (software rejected, Vulkan accepted) and
-unmangled export lookup.
+round-trip through a directly constructed `FakeBackend`, real factory fallback,
+present path selection (software rejected, Vulkan accepted via direct
+injection) and unmangled export lookup.
