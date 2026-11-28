@@ -1,6 +1,6 @@
 # OpenVoodoo
 
-OpenVoodoo is a small clean-room compatibility layer with the API surface of dgVoodoo2: DirectDraw, Direct3D 7/8/9, Glide, configuration, a stable C ABI, and a Rust wrapper. It builds as a dependency-free C++17 static library and shared library.
+OpenVoodoo is a small clean-room compatibility layer with the API surface of dgVoodoo2: DirectDraw, Direct3D 7/8/9, D3D10/11/12 output shims, Glide 2.x/3.x, configuration, a stable C ABI, and a Rust wrapper. It builds as a C++17 static library and shared library. It is not dgVoodoo2 and makes no equivalence claim.
 
 Wine headers and upstream dgVoodoo2 were used as ABI and signature references only. No upstream source code is included.
 
@@ -15,7 +15,7 @@ ctest --test-dir build --output-on-failure
 cd rust && cargo test
 ```
 
-The CMake build produces `build/libov_core.a` and `build/libopenvoodoo.so`. The shared library exports `DirectDrawCreate`, `DirectDrawCreateEx`, `DirectDrawCreateClipper`, `Direct3DCreate7`, `Direct3DCreate8`, `Direct3DCreate9`, the Glide entry points, and the `ov_*` C ABI.
+The CMake build produces `build/libov_core.a` and `build/libopenvoodoo.so`. The shared library exports `DirectDrawCreate`, `DirectDrawCreateEx`, `DirectDrawCreateClipper`, `Direct3DCreate7`, `Direct3DCreate8`, `Direct3DCreate9`, the D3D10/11/12 creation entry points, the Glide 2.x/3.x entry points, and the `ov_*` C ABI.
 
 ## Usage
 
@@ -30,9 +30,13 @@ The C ABI is declared in `include/ov/ov.h`. It covers surface creation, blitting
 
 ## Scope
 
-The rasterizer is software-only and dependency-free. It supports PAL8, L8, RGB555, RGB565, RGB888, and ARGB8888 surfaces, clipping, depth testing, textures, fog, blending, and lighting. COM vtables have the correct sizes and argument counts for the supported interfaces; methods outside the supported subset return `E_NOTIMPL`.
+The rasterizer has a software reference backend and a runtime-loaded Vulkan backend. `libvulkan.so.1` is opened with `dlopen` at runtime, so there is no hard Vulkan link dependency; when no Vulkan device is available, `createBestBackend` falls back to software. Vulkan `Present` targets an offscreen image with explicit readback, not WSI/window presentation.
 
-See `docs/COVERAGE.md` for the interface matrix and known limits.
+The software rasterizer supports PAL8, L8, RGB555, RGB565, RGB888, and ARGB8888 surfaces, clipping, depth testing, textures, fog, blending, and lighting. COM vtables have the correct sizes and argument counts for the supported interfaces; methods outside the supported subset return `E_NOTIMPL`.
+
+A SwiftShader software ICD can exercise the Vulkan API and offscreen rendering tests when supplied via `VK_ICD_FILENAMES`. No hardware GPU ICD is installed on this test host, so GPU/driver-specific behavior and performance remain unverified.
+
+See `docs/COVERAGE.md` for implemented areas and limits and `docs/FEATURE_MATRIX.md` for the per-slot/per-export status inventory. Neither claims dgVoodoo2 equivalence.
 
 ## License
 

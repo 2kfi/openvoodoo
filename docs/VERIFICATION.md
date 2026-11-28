@@ -1,8 +1,12 @@
 # Verification
 
 `scripts/verify.sh` is the repeatable check for the clean-room C++/Rust compatibility layer.
-Run it from anywhere; it resolves the repository root from the script location. All build
-artifacts go under `/tmp/opencode/ov-verify`, never into the source tree.
+Run it from anywhere; it resolves the repository root from the script location. Set
+`OV_VERIFY_TMP` to isolate a run, for example
+`OV_VERIFY_TMP=/tmp/opencode/ov-verify-final scripts/verify.sh`. All CMake build trees,
+logs and generated check inputs go under that directory (default
+`/tmp/opencode/ov-verify`), never into the source tree. Cargo still writes `rust/target`
+unless `CARGO_TARGET_DIR` is also pointed inside `OV_VERIFY_TMP`.
 
 ## Prerequisites
 
@@ -21,15 +25,33 @@ Each check prints `PASS` or `FAIL` as it completes. A failing check prints its c
 The script continues through all checks, prints a summary, and exits nonzero if any check
 failed. A clean run ends with `VERIFICATION PASSED`.
 
+## Optional SwiftShader mode
+
+The default, no-ICD configuration is the required green configuration: the Vulkan backend
+is unavailable and the Vulkan-specific paths in the `backend` target skip or check the
+no-device behavior. To exercise real Vulkan API and offscreen rendering tests with the
+bundled software ICD:
+
+```sh
+VK_ICD_FILENAMES=/opt/vscodium-bin/vk_swiftshader_icd.json \
+  OV_VERIFY_TMP=/tmp/opencode/ov-verify-swiftshader scripts/verify.sh
+```
+
+SwiftShader is a software ICD, not a hardware GPU ICD. Hardware/driver-specific behavior
+and performance remain unverified, and Vulkan Present is offscreen with explicit readback,
+not WSI/window presentation.
+
 ## Checks
 
-- **gcc/clang configure, build, ctest** — Debug builds with `g++` and `clang++`, then the
-  registered `core` CTest target. The CXX compiler must be the C++ driver: passing `gcc` or
-  `clang` as `CMAKE_CXX_COMPILER` fails at link time on `operator new` and libstdc++ symbols.
+- **gcc/clang configure, build, ctest** — Debug builds with `g++` and `clang++`, then all 12
+  registered CTest targets: `core`, `backend`, `input`, `d3d12`, `d3d10`, `d3d11`, `d3d7`,
+  `d3d8`, `d3d9`, `ddraw`, `glide`, `app_corpus`. The CXX compiler must be the C++ driver:
+  passing `gcc` or `clang` as `CMAKE_CXX_COMPILER` fails at link time on `operator new` and
+  libstdc++ symbols.
 - **asan/ubsan configure, build, ctest** — full mode only. Adds
   `-fsanitize=address,undefined -fno-omit-frame-pointer`, matching link flags, and
-  `UBSAN_OPTIONS=halt_on_error=1`. UBSan errors fail the check immediately rather than being
-  logged and ignored.
+  `UBSAN_OPTIONS=halt_on_error=1`, then runs the same 12 CTest targets. UBSan errors fail the
+  check immediately rather than being logged and ignored.
 - **rust fmt/clippy/test/release build** — formatting, lint with `-D warnings`, unit tests,
   and an optimized build in `rust/`.
 - **c header compile** — compiles a small C11 translation unit including `include/ov/ov.h`
@@ -56,9 +78,10 @@ failed. A clean run ends with `VERIFICATION PASSED`.
 - Deterministic rasterizer pixels through the public C ABI for opaque, additive-blended, and
   textured triangles.
 
-## Baseline evidence
+## Baseline evidence (historical)
 
-Baseline at `771166d` before these checks were added:
+Baseline at `771166d`, before the 12 CTest targets were registered. These results are
+historical evidence only, not a report of the final gate. The baseline ran one CTest target:
 
 - GCC Debug build and `ctest`: `100% tests passed, 0 tests failed out of 1`.
 - Clang Debug build and `ctest`: `100% tests passed, 0 tests failed out of 1`.
@@ -68,8 +91,8 @@ Baseline at `771166d` before these checks were added:
 - `nm -D --defined-only` found every unmangled export listed in `scripts/verify.sh`;
   `ldd -r` reported no undefined symbols.
 
-## Known discrepancy
+## Caps layout (corrected)
 
-`docs/COVERAGE.md` describes the DX5+ `DDCAPS` prefix as 140 bytes. The actual
-`ov::abi::Caps` layout is 148 bytes. The regression test asserts the real 148-byte layout;
-updating the coverage doc is outside this verification task and should be handled separately.
+`docs/COVERAGE.md` and the regression tests agree: the DX5+ `ov::abi::Caps` prefix used by
+DirectDraw 7 is 148 bytes, and `DDCAPS_DX3` (`ov::abi::Caps3`) is 332 bytes. Earlier notes
+claiming a 140-byte DX5+ prefix were stale.
