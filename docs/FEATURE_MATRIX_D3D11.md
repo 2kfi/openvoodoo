@@ -65,14 +65,17 @@ below.
 - Device: 0-3, 5, 7, 9-12, 15, 20-24, 30, 37-40.
 - Immediate context: 0-3, 8-19, 24, 33, 35-36, 43-45, 48, 50, 53, 83, 95-96,
   110-113.
-- Swapchain: 0-3, 7-9, 12.
+- Swapchain: 0-2, 7-9, 12.
 - Resource: 0-2, 7, 10 (`GetDesc` on buffer/texture objects).
 - View: 0-2, 7.
 - State/input-layout/shader/query objects: 0-2.
 
-Slot 3 (`GetDevice`) is assigned on buffers, textures and state/layout/shader/
-query objects but writes `nullptr`; the matrix scores those rows `Approximated`,
-so the slot is assigned but does not return an owning device.
+Swapchain slot 3 (`IDXGIObject::SetPrivateData`) is an arity-correct
+`E_NOTIMPL` stub; slot 7 (`IDXGIDeviceSubObject::GetDevice`) returns the owning
+D3D11 device for `IID_IUnknown` and `IID_ID3D11Device`. On buffers, textures and
+state/layout/shader/query objects, slot 3 (`GetDevice`) is assigned but writes
+`nullptr`; the matrix scores those rows `Approximated`, so the slot is assigned
+but does not return an owning device.
 
 `QueryInterface` supports `IID_IUnknown`, `ID3D11Device`, `ID3D11DeviceContext`,
 `ID3D11DeviceChild`, `ID3D11Resource`, `ID3D11View`, the buffer/texture/view/
@@ -93,7 +96,7 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
 | Context | 46-47, 49, 51-52, 54-58 | Copies, structure counts, UAV clears, mip generation, resource LOD, resolve, command lists. |
 | Context | 59-82, 84-94, 97-109 | Shader-stage setters/getters other than PS/VS shaders, PS resources/samplers, topology and viewport/scissor getters. |
 | Context | 114 | `FinishCommandList`; deferred execution is unsupported. |
-| Swapchain | 4-6, 10-11, 13-17 | Private data/parent, fullscreen state, resize, output, frame statistics and present count. |
+| Swapchain | 3-6, 10-11, 13-17 | Private data/parent, fullscreen state, resize, output, frame statistics and present count. |
 | Resource | 4-6, 8-9 | Private data and eviction priority. |
 | View | 4-6, 8 | Private data and view `GetDesc`. |
 | State object | 4-6, 7 | Private data and state `GetDesc` (kept as a stub because the existing core ABI test asserts `E_NOTIMPL`). |

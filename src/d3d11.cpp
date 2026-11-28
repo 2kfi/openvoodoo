@@ -1778,7 +1778,8 @@ void initVtables() {
   set<0>(SwapChainObject::vtbl, swapQuery);
   set<1>(SwapChainObject::vtbl, swapAddRef);
   set<2>(SwapChainObject::vtbl, swapRelease);
-  set<3>(SwapChainObject::vtbl, swapGetDevice);
+  // Slot 3 is IDXGIObject::SetPrivateData; it stays an arity-correct stub.
+  set<7>(SwapChainObject::vtbl, swapGetDevice);
   set<8>(SwapChainObject::vtbl, swapPresent);
   set<9>(SwapChainObject::vtbl, swapGetBuffer);
   set<12>(SwapChainObject::vtbl, swapGetDesc);
