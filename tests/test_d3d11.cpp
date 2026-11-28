@@ -573,6 +573,46 @@ void testHardwareResourcesAndState() {
   assert(method<Ref>(device, 2)(device) == 0);
 }
 
+void testSwapChainSdkVtableOrder(void *swap, void *device) {
+  // SDK IDXGISwapChainVtbl order (dxgi.h): 0-2 IUnknown, 3-6 IDXGIObject,
+  // 7 IDXGIDeviceSubObject::GetDevice, 8 Present, 9 GetBuffer, 12 GetDesc.
+  constexpr size_t kSetPrivateData = 3;
+  constexpr size_t kGetDevice = 7;
+  using SetPrivateDataFn = ov::HRESULT (*)(void *, const ov::Guid &, u32, const void *);
+  using GetDeviceFn = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+
+  auto **table = *reinterpret_cast<void ***>(swap);
+  assert(table[kSetPrivateData] != table[kGetDevice]);
+
+  const ov::ULONG refsAfterAdd = method<Ref>(device, 1)(device);
+  assert(method<Ref>(device, 2)(device) == refsAfterAdd - 1);
+
+  const auto *name = reinterpret_cast<const ov::Guid *>(0x1000);
+  const void *data = reinterpret_cast<const void *>(0x2000);
+  assert(method<SetPrivateDataFn>(swap, kSetPrivateData)(swap, *name, 4, data) == ov::E_NOTIMPL);
+
+  void *fromDevice = nullptr;
+  assert(method<GetDeviceFn>(swap, kGetDevice)(swap, A::IID_ID3D11Device, &fromDevice) == ov::S_OK);
+  assert(fromDevice == device);
+  void *queried = nullptr;
+  assert(method<Query>(fromDevice, 0)(fromDevice, A::IID_ID3D11Device, &queried) == ov::S_OK);
+  assert(queried == device);
+  assert(method<Ref>(queried, 2)(queried) == refsAfterAdd);
+  assert(method<Ref>(fromDevice, 2)(fromDevice) == refsAfterAdd - 1);
+
+  void *fromUnknown = nullptr;
+  assert(method<GetDeviceFn>(swap, kGetDevice)(swap, ov::IID_IUnknown, &fromUnknown) == ov::S_OK);
+  assert(fromUnknown == device);
+  assert(method<Ref>(fromUnknown, 2)(fromUnknown) == refsAfterAdd - 1);
+
+  void *unsupported = nullptr;
+  assert(method<GetDeviceFn>(swap, kGetDevice)(swap, A::IID_ID3D11DeviceContext, &unsupported) ==
+         ov::E_NOINTERFACE);
+  assert(unsupported == nullptr);
+  assert(method<GetDeviceFn>(swap, kGetDevice)(swap, A::IID_ID3D11Device, nullptr) ==
+         ov::E_INVALIDARG);
+}
+
 void testHardwarePresentPath() {
   injectBackend(TestMode::HardwareBackend);
   A::SwapChainDesc desc{};
@@ -590,6 +630,7 @@ void testHardwarePresentPath() {
                                           0, A::D3D11_SDK_VERSION, &desc, &swap, &device, &level,
                                           &context) == ov::S_OK);
   assertVtable(swap, 18);
+  testSwapChainSdkVtableOrder(swap, device);
   assert(g_fake != nullptr && g_fake->kind() == ov::BackendKind::Vulkan);
   void *back = nullptr;
   assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
