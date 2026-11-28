@@ -51,3 +51,8 @@ add_executable(ov_d3d12_tests tests/test_d3d12.cpp)
 target_link_libraries(ov_d3d12_tests PRIVATE openvoodoo ov_core)
 target_compile_options(ov_d3d12_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME d3d12 COMMAND ov_d3d12_tests)
+
+add_executable(ov_glide_tests tests/test_glide.cpp)
+target_link_libraries(ov_glide_tests PRIVATE openvoodoo ov_core)
+target_compile_options(ov_glide_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME glide COMMAND ov_glide_tests)
