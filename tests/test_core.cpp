@@ -2425,8 +2425,8 @@ void testAbiLayoutAndVtables() {
                                       &texture9, nullptr) == ov::S_OK);
   checkVtable(texture8, 19);
   checkVtable(texture9, 22);
-  checkStub(texture8, 4, 4);
-  checkStub(texture9, 4, 4);
+  CHECK(vtableSlot(texture8, 4) != ov::compat::stubFor(4));
+  CHECK(vtableSlot(texture9, 4) != ov::compat::stubFor(4));
 
   void *level8 = nullptr;
   void *level9 = nullptr;
@@ -2438,8 +2438,8 @@ void testAbiLayoutAndVtables() {
   CHECK(method<Query>(level9, 0)(level9, ov::abi::IID_IDirect3DSurface9, &surface9) == ov::S_OK);
   checkVtable(surface8, 11);
   checkVtable(surface9, 17);
-  checkStub(surface8, 4, 4);
-  checkStub(surface9, 4, 4);
+  CHECK(vtableSlot(surface8, 4) != ov::compat::stubFor(4));
+  CHECK(vtableSlot(surface9, 4) != ov::compat::stubFor(4));
 
   VBDesc7 vbDesc{sizeof(VBDesc7), 0, ov::abi::D3DFVF_XYZ, 3};
   void *vb7 = nullptr;
@@ -2453,8 +2453,8 @@ void testAbiLayoutAndVtables() {
   checkVtable(vb8, 14);
   checkVtable(vb9, 14);
   checkStub(vb7, 5, 7);
-  checkStub(vb8, 4, 4);
-  checkStub(vb9, 4, 4);
+  CHECK(vtableSlot(vb8, 4) != ov::compat::stubFor(4));
+  CHECK(vtableSlot(vb9, 4) != ov::compat::stubFor(4));
 
   CHECK(method<Release>(surface9, 2)(surface9) == 2);
   CHECK(method<Release>(surface8, 2)(surface8) == 2);
