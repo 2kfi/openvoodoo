@@ -382,6 +382,39 @@ struct Face {
   void *object;
 };
 
+struct PrivateDataValue {
+  std::vector<u8> bytes;
+  void *unknown = nullptr; // strong reference when set with D3DSPD_IUNKNOWN
+};
+
+using PrivateDataStore = std::unordered_map<Guid, PrivateDataValue>;
+
+using UnknownMethod = ULONG (OV_STDCALL *)(void *);
+
+ULONG addRefUnknown(void *object) {
+  auto **table = reinterpret_cast<Fn **>(object);
+  return reinterpret_cast<UnknownMethod>((*table)[1])(object);
+}
+
+void releaseUnknown(void *object) {
+  auto **table = reinterpret_cast<Fn **>(object);
+  reinterpret_cast<UnknownMethod>((*table)[2])(object);
+}
+
+void clearPrivateData(PrivateDataValue &value) {
+  if (value.unknown) {
+    releaseUnknown(value.unknown);
+    value.unknown = nullptr;
+  }
+  value.bytes.clear();
+}
+
+void clearPrivateData(PrivateDataStore &store) {
+  for (auto &entry : store)
+    clearPrivateData(entry.second);
+  store.clear();
+}
+
 struct TextureObject;
 
 struct SurfaceFace {
@@ -418,6 +451,12 @@ struct TextureObject {
   u64 backendTexture = 0;
   std::shared_ptr<bool> deviceAlive;
   bool locked = false;
+  PrivateDataStore privateData;
+  PrivateDataStore surfacePrivateData;
+  ~TextureObject() {
+    clearPrivateData(privateData);
+    clearPrivateData(surfacePrivateData);
+  }
 };
 
 struct BufferObject {
@@ -439,6 +478,8 @@ struct BufferObject {
   std::weak_ptr<Backend> backend;
   u64 backendBuffer = 0;
   std::shared_ptr<bool> deviceAlive;
+  PrivateDataStore privateData;
+  ~BufferObject() { clearPrivateData(privateData); }
 };
 
 struct SavedState7 {
@@ -5076,6 +5117,86 @@ HRESULT OV_STDCALL bufferQuery8(void *face, const Guid &iid, void **result) {
   return *result ? S_OK : E_NOINTERFACE;
 }
 
+constexpr DWORD kD3DSPD_IUNKNOWN = 0x1; // d3d8.h/d3d9.h SetPrivateData flag
+
+HRESULT storeSetPrivateData(PrivateDataStore &store, const Guid &tag, const void *data,
+                            u32 size, u32 flags) {
+  if ((!data && size != 0) || ((flags & kD3DSPD_IUNKNOWN) && size != 0 && size != sizeof(void *)))
+    return E_INVALIDARG;
+  auto old = store.find(tag);
+  if (old != store.end()) {
+    clearPrivateData(old->second);
+    store.erase(old);
+  }
+  if (size == 0 || !data)
+    return S_OK;
+  if (flags & kD3DSPD_IUNKNOWN) {
+    void *interfacePointer = nullptr;
+    std::memcpy(&interfacePointer, data, sizeof(interfacePointer));
+    if (!interfacePointer)
+      return S_OK;
+    PrivateDataValue &value = store[tag];
+    addRefUnknown(interfacePointer);
+    value.unknown = interfacePointer;
+    const u8 *bytes = reinterpret_cast<const u8 *>(&interfacePointer);
+    value.bytes.assign(bytes, bytes + sizeof(interfacePointer));
+    return S_OK;
+  }
+  const u8 *bytes = static_cast<const u8 *>(data);
+  store[tag].bytes.assign(bytes, bytes + size);
+  return S_OK;
+}
+
+HRESULT storeGetPrivateData(const PrivateDataStore &store, const Guid &tag, void *data, u32 *size) {
+  if (!size)
+    return E_INVALIDARG;
+  auto it = store.find(tag);
+  if (it == store.end())
+    return E_FAIL;
+  const u32 available = static_cast<u32>(it->second.bytes.size());
+  if (!data) {
+    *size = available;
+    return S_OK;
+  }
+  if (*size < available) {
+    *size = available;
+    return E_INVALIDARG;
+  }
+  if (available)
+    std::memcpy(data, it->second.bytes.data(), available);
+  *size = available;
+  if (it->second.unknown)
+    addRefUnknown(it->second.unknown);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL resourceSetPrivateData(void *face, const Guid &tag, const void *data, u32 size,
+                                          u32 flags) {
+  return storeSetPrivateData(asTexture(face)->privateData, tag, data, size, flags);
+}
+
+HRESULT OV_STDCALL resourceGetPrivateData(void *face, const Guid &tag, void *data, u32 *size) {
+  return storeGetPrivateData(asTexture(face)->privateData, tag, data, size);
+}
+
+HRESULT OV_STDCALL textureSurfaceSetPrivateData(void *face, const Guid &tag, const void *data,
+                                                u32 size, u32 flags) {
+  return storeSetPrivateData(asSurface(face)->surfacePrivateData, tag, data, size, flags);
+}
+
+HRESULT OV_STDCALL textureSurfaceGetPrivateData(void *face, const Guid &tag, void *data, u32 *size) {
+  return storeGetPrivateData(asSurface(face)->surfacePrivateData, tag, data, size);
+}
+
+HRESULT OV_STDCALL bufferSetPrivateData(void *face, const Guid &tag, const void *data, u32 size,
+                                        u32 flags) {
+  return storeSetPrivateData(asBuffer(face)->privateData, tag, data, size, flags);
+}
+
+HRESULT OV_STDCALL bufferGetPrivateData(void *face, const Guid &tag, void *data, u32 *size) {
+  return storeGetPrivateData(asBuffer(face)->privateData, tag, data, size);
+}
+
 struct D3DBufferDesc8 {
   u32 format;
   u32 type;
@@ -6060,6 +6181,8 @@ void initVtables() {
     set<0>(*table, textureQuery);
     set<1>(*table, textureAddRef);
     set<2>(*table, textureRelease);
+    set<4>(*table, resourceSetPrivateData);
+    set<5>(*table, resourceGetPrivateData);
   }
   set<3>(TextureObject::vtbl8, textureGetDevice8);
   set<7>(TextureObject::vtbl8, textureSetPriority8);
@@ -6087,6 +6210,8 @@ void initVtables() {
     set<0>(*table, surfaceQuery);
     set<1>(*table, surfaceAddRef);
     set<2>(*table, surfaceRelease);
+    set<4>(*table, textureSurfaceSetPrivateData);
+    set<5>(*table, textureSurfaceGetPrivateData);
   }
   set<3>(TextureObject::surfaceVtbl8, surfaceGetDevice8);
   set<3>(TextureObject::surfaceVtbl9, surfaceGetDevice9);
@@ -6104,6 +6229,10 @@ void initVtables() {
     set<0>(*table, bufferQuery);
     set<1>(*table, bufferAddRef);
     set<2>(*table, bufferRelease);
+  }
+  for (Vtbl *table : {&BufferObject::vtbl8, &BufferObject::vtbl89}) {
+    set<4>(*table, bufferSetPrivateData);
+    set<5>(*table, bufferGetPrivateData);
   }
   set<0>(BufferObject::vtbl8, bufferQuery8);
   set<3>(BufferObject::vtbl8, bufferGetDevice8);

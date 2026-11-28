@@ -80,6 +80,15 @@ using Unlock = ov::HRESULT (*)(void *);
 using GetBufferType = ov::DWORD (*)(void *);
 using GetBufferDesc = ov::HRESULT (*)(void *, void *);
 using GetSurfaceDesc = ov::HRESULT (*)(void *, void *);
+using SetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, const void *, ov::DWORD, ov::DWORD);
+using GetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, void *, ov::DWORD *);
+
+// Literal SDK IIDs, also used as private-data tag values.
+const ov::Guid kIidDevice8 = {0x7385e5df, 0x8fe8, 0x41d5, {0x86, 0xb6, 0xd7, 0xb4, 0x85, 0x47, 0xb6, 0xcf}};
+const ov::Guid kIidTexture8 = {0xe4cdd575, 0x2866, 0x4f01, {0xb1, 0x2e, 0x7e, 0xec, 0xe1, 0xec, 0x93, 0x58}};
+const ov::Guid kIidSurface8 = {0xb96eebca, 0xb326, 0x4ea5, {0x88, 0x2f, 0x2f, 0xf5, 0xba, 0xe0, 0x21, 0xdd}};
+const ov::Guid kIidVertexBuffer8 = {0x8aeeeac7, 0x05f9, 0x44d4, {0xb5, 0x91, 0, 0x0b, 0x0d, 0xf1, 0xcb, 0x95}};
+constexpr ov::DWORD kD3DSPD_IUNKNOWN = 0x1; // d3d8.h
 
 const int d3d8Arity[] = {2, 0, 0, 1, 0, 3, 1, 3, 2, 5, 6, 5, 5, 3, 1, 6};
 const int dev8Arity[97] = {
@@ -114,15 +123,11 @@ void checkVtable(void *face, const int *arity, size_t count, const char *name) {
 
 void testLayout() {
   const ov::Guid d3d8 = {0x1dd9e8da, 0x1c77, 0x4d40, {0xb0, 0xcf, 0x98, 0xfe, 0xfd, 0xff, 0x95, 0x12}};
-  const ov::Guid device8 = {0x7385e5df, 0x8fe8, 0x41d5, {0x86, 0xb6, 0xd7, 0xb4, 0x85, 0x47, 0xb6, 0xcf}};
-  const ov::Guid texture8 = {0xe4cdd575, 0x2866, 0x4f01, {0xb1, 0x2e, 0x7e, 0xec, 0xe1, 0xec, 0x93, 0x58}};
-  const ov::Guid surface8 = {0xb96eebca, 0xb326, 0x4ea5, {0x88, 0x2f, 0x2f, 0xf5, 0xba, 0xe0, 0x21, 0xdd}};
-  const ov::Guid vertexBuffer8 = {0x8aeeeac7, 0x05f9, 0x44d4, {0xb5, 0x91, 0, 0x0b, 0x0d, 0xf1, 0xcb, 0x95}};
   assert(ov::abi::IID_IDirect3D8 == d3d8);
-  assert(ov::abi::IID_IDirect3DDevice8 == device8);
-  assert(ov::abi::IID_IDirect3DTexture8 == texture8);
-  assert(ov::abi::IID_IDirect3DSurface8 == surface8);
-  assert(ov::abi::IID_IDirect3DVertexBuffer8 == vertexBuffer8);
+  assert(ov::abi::IID_IDirect3DDevice8 == kIidDevice8);
+  assert(ov::abi::IID_IDirect3DTexture8 == kIidTexture8);
+  assert(ov::abi::IID_IDirect3DSurface8 == kIidSurface8);
+  assert(ov::abi::IID_IDirect3DVertexBuffer8 == kIidVertexBuffer8);
   assert(ov::abi::D3D_SDK_VERSION_8 == 220);
 
   assert(sizeof(ov::abi::D3DMatrix) == 64);
@@ -456,6 +461,125 @@ void testStateBlocks(void *device) {
   assert(method<Release>(vb, 2)(vb) == 0);
 }
 
+ov::ULONG refCount(void *face) {
+  const ov::ULONG afterAdd = method<AddRef>(face, 1)(face);
+  assert(method<Release>(face, 2)(face) == afterAdd - 1);
+  return afterAdd - 1;
+}
+
+void testPrivateDataOn(void *face, void *firstInterface, void *secondInterface, const char *name) {
+  const auto set = method<SetPrivateData>(face, 4);
+  const auto get = method<GetPrivateData>(face, 5);
+  const ov::Guid binaryTag = kIidTexture8;
+  const ov::Guid interfaceTag = kIidVertexBuffer8;
+  const ov::Guid absentTag = kIidSurface8;
+
+  ov::DWORD size = 0;
+  assert(get(face, binaryTag, nullptr, &size) == ov::E_FAIL && "absent GUID");
+  assert(get(face, binaryTag, nullptr, nullptr) == ov::E_INVALIDARG && "null size");
+  assert(set(face, binaryTag, nullptr, 4, 0) == ov::E_INVALIDARG && "null data");
+
+  const ov::u8 payload[] = {0xde, 0xad, 0xbe, 0xef, 0x42};
+  ov::u8 output[8];
+  std::memset(output, 0xcc, sizeof(output));
+  assert(set(face, binaryTag, payload, sizeof(payload), 0) == ov::S_OK);
+  assert(get(face, binaryTag, nullptr, &size) == ov::S_OK && size == sizeof(payload));
+  size = sizeof(output);
+  assert(get(face, binaryTag, output, &size) == ov::S_OK && size == sizeof(payload));
+  assert(std::memcmp(output, payload, sizeof(payload)) == 0 && "binary round trip");
+  assert(output[sizeof(payload)] == 0xcc && "no overrun");
+  size = sizeof(payload) - 1;
+  assert(get(face, binaryTag, output, &size) == ov::E_INVALIDARG && size == sizeof(payload));
+
+  const ov::u8 replacement[] = {0x11, 0x22};
+  assert(set(face, binaryTag, replacement, sizeof(replacement), 0) == ov::S_OK);
+  std::memset(output, 0xcc, sizeof(output));
+  size = sizeof(output);
+  assert(get(face, binaryTag, output, &size) == ov::S_OK && size == sizeof(replacement));
+  assert(std::memcmp(output, replacement, sizeof(replacement)) == 0 && "replacement");
+  assert(output[sizeof(replacement)] == 0xcc && "replacement shrinks data");
+  assert(set(face, binaryTag, nullptr, 0, 0) == ov::S_OK);
+  assert(get(face, binaryTag, nullptr, &size) == ov::E_FAIL && "zero-size clear");
+  assert(set(face, binaryTag, payload, sizeof(payload), 0) == ov::S_OK);
+  assert(set(face, binaryTag, payload, 0, 0) == ov::S_OK);
+  assert(get(face, binaryTag, nullptr, &size) == ov::E_FAIL && "zero-length clear");
+
+  assert(name != nullptr);
+  assert(refCount(firstInterface) == 1);
+  assert(refCount(secondInterface) == 1);
+  void *value = firstInterface;
+  assert(set(face, interfaceTag, &value, sizeof(value), kD3DSPD_IUNKNOWN) == ov::S_OK);
+  assert(refCount(firstInterface) == 2 && "SetPrivateData AddRef");
+  assert(set(face, interfaceTag, &value, 3, kD3DSPD_IUNKNOWN) == ov::E_INVALIDARG);
+  assert(refCount(firstInterface) == 2 && "bad size keeps prior value");
+  assert(get(face, absentTag, nullptr, &size) == ov::E_FAIL);
+
+  void *retrieved = nullptr;
+  size = sizeof(retrieved);
+  assert(get(face, interfaceTag, &retrieved, &size) == ov::S_OK && size == sizeof(void *));
+  assert(retrieved == firstInterface && "interface bytes");
+  assert(refCount(firstInterface) == 3 && "GetPrivateData AddRef");
+  assert(method<Release>(retrieved, 2)(retrieved) == 2);
+  assert(refCount(firstInterface) == 2);
+
+  value = secondInterface;
+  assert(set(face, interfaceTag, &value, sizeof(value), kD3DSPD_IUNKNOWN) == ov::S_OK);
+  assert(refCount(firstInterface) == 1 && "replacement releases old interface");
+  assert(refCount(secondInterface) == 2);
+  retrieved = nullptr;
+  size = sizeof(retrieved);
+  assert(get(face, interfaceTag, &retrieved, &size) == ov::S_OK && retrieved == secondInterface);
+  assert(refCount(secondInterface) == 3);
+  assert(method<Release>(retrieved, 2)(retrieved) == 2);
+
+  void *nullInterface = nullptr;
+  assert(set(face, interfaceTag, &nullInterface, sizeof(nullInterface), kD3DSPD_IUNKNOWN) == ov::S_OK);
+  assert(refCount(secondInterface) == 1 && "null interface clears");
+  assert(get(face, interfaceTag, nullptr, &size) == ov::E_FAIL);
+  value = firstInterface;
+  assert(set(face, interfaceTag, &value, sizeof(value), kD3DSPD_IUNKNOWN) == ov::S_OK);
+  assert(set(face, interfaceTag, nullptr, 0, kD3DSPD_IUNKNOWN) == ov::S_OK);
+  assert(refCount(firstInterface) == 1 && "zero-size interface clear");
+  assert(get(face, interfaceTag, nullptr, &size) == ov::E_FAIL);
+}
+
+void testPrivateData() {
+  ov::abi::D3DPresentParameters pp = presentParameters();
+  void *d3d = ov::Direct3DCreate8(ov::abi::D3D_SDK_VERSION_8);
+  assert(d3d != nullptr);
+  void *device = nullptr;
+  assert(method<CreateDevice>(d3d, 15)(d3d, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                       ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                       &device) == ov::S_OK);
+  void *texture = nullptr;
+  assert(method<CreateTexture>(device, 20)(device, 4, 4, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                           &texture) == ov::S_OK);
+  void *surface = nullptr;
+  assert(method<Query>(texture, 0)(texture, ov::abi::IID_IDirect3DSurface8, &surface) == ov::S_OK);
+  void *buffer = nullptr;
+  assert(method<CreateBuffer>(device, 23)(device, 12, 0,
+                                          ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE, 0,
+                                          &buffer) == ov::S_OK);
+  void *first = nullptr;
+  void *second = nullptr;
+  assert(method<CreateTexture>(device, 20)(device, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                           &first) == ov::S_OK);
+  assert(method<CreateTexture>(device, 20)(device, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                           &second) == ov::S_OK);
+
+  testPrivateDataOn(texture, first, second, "texture");
+  testPrivateDataOn(surface, first, second, "surface");
+  testPrivateDataOn(buffer, first, second, "buffer");
+
+  assert(method<Release>(surface, 2)(surface) == 1);
+  assert(method<Release>(texture, 2)(texture) == 0);
+  assert(method<Release>(buffer, 2)(buffer) == 0);
+  assert(method<Release>(first, 2)(first) == 0);
+  assert(method<Release>(second, 2)(second) == 0);
+  assert(method<Release>(device, 2)(device) == 0);
+  assert(method<Release>(d3d, 2)(d3d) == 0);
+}
+
 struct FakeBackend final : ov::Backend {
   ov::BackendKind kind() const override { return ov::BackendKind::Vulkan; }
   ov::Status initialize(const ov::BackendDesc &) override {
@@ -612,6 +736,7 @@ int main() {
   testDrawing(device);
   testStateBlocks(device);
   testResources(device);
+  testPrivateData();
 
   assert(method<Release>(device, 2)(device) == 0);
   assert(method<Release>(d3d8, 2)(d3d8) == 0);

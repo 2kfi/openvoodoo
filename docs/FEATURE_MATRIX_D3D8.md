@@ -18,12 +18,20 @@
 ## Implemented surface
 
 - ABI: `IDirect3D8`, `IDirect3DDevice8`, `IDirect3DTexture8`, `IDirect3DSurface8`, and
-  `IDirect3DVertexBuffer8` vtables match the MinGW D3D8 headers, including stub arities.
+  `IDirect3DVertexBuffer8` vtables match the MinGW-w64 D3D8 headers, including stub arities.
+  No authoritative Microsoft `d3d8.h` was found in the checked sources; these rows are
+  MinGW-w64-derived and exact ABI parity is UNVERIFIED, not claimed.
 - Device: cooperative level, texture memory, `GetDirect3D`, caps, display mode, creation
   parameters, reset, present, back-buffer views, raster status, gamma ramp, info, and validation.
 - Resources: single-level ARGB8888/X8R8G8B8 textures, vertex buffers with FVF decoding, 16- and
   32-bit index buffers, render-target/depth/image surface views, `CopyRects`, `UpdateTexture`,
   and front-buffer copies.
+- Private data: texture, texture-surface, and vertex-buffer slots 4/5 store GUID-tagged bytes in
+  the shim. `D3DSPD_IUNKNOWN` (`0x1`) keeps an AddRef'd interface pointer; `GetPrivateData`
+  AddRefs again for the caller, and replacement, clear, or destruction releases the stored
+  reference. Slot 6 (`FreePrivateData`) stays an arity-correct stub; use a null/zero-size set
+  to clear a tag. The device interface has no private-data slots in this header, so no device
+  rows are affected.
 - State: transforms, viewport, material, lights, clip planes, render states, texture-stage
   states, textures, streams, clip status, and shading.
 - Drawing: `DrawPrimitive`, `DrawIndexedPrimitive`, `DrawPrimitiveUP`, and
@@ -54,6 +62,10 @@
 
 Other approximations:
 
+- Private data is CPU-side shim metadata only: it is not sent to the backend, shared with
+  hardware, or persisted outside the object. Absent GUIDs return `E_FAIL`; a null size,
+  null data with nonzero size, a short output buffer, and a `D3DSPD_IUNKNOWN` size that is not
+  a pointer return `E_INVALIDARG`.
 - `d3d_abi.h` keeps the D3D7 value `D3DRS_ALPHAREF = 16`. D3D8 calls use real D3D8 values via
   local constants (`ALPHAREF = 24`, etc.); the ABI header and layout assertions are unchanged.
 - `SetVertexShader` treats its handle as an FVF bitmask and `GetVertexShader` returns that
@@ -71,7 +83,8 @@ Other approximations:
 ## Verification
 
 `tests/test_d3d8.cpp` checks layouts, vtables and stub arities, backend/kind agreement with
-`ov::createBestBackend`, software caps, resources, drawing, state blocks, and a test-only
-injected fake backend. The fake verifies that resource creation, clear, state restore, draw,
-and present are delegated without asserting any `VkResult` value. Tests do not define
-`ov::createBackend` or `ov::createBestBackend`.
+`ov::createBestBackend`, software caps, resources, drawing, state blocks, private data (binary
+round trip, interface refcounts, absent-GUID and size errors, replacement/clear), and a
+test-only injected fake backend. The fake verifies that resource creation, clear, state
+restore, draw, and present are delegated without asserting any `VkResult` value. Tests do not
+define `ov::createBackend` or `ov::createBestBackend`.

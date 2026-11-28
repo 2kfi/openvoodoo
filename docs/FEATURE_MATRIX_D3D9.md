@@ -1,8 +1,8 @@
 # D3D9 feature matrix
 
 Scope: the D3D9 portions of `src/d3d.cpp`, `tests/test_d3d9.cpp`, and this matrix.
-D3D7/D3D8 behaviour in `src/d3d.cpp` is unchanged. Slot numbers are zero-based
-Wine `IDirect3DDevice9` vtable slots.
+D3D7 is unchanged here; D3D8 private data is tracked in `FEATURE_MATRIX_D3D8.md`.
+Slot numbers are zero-based Wine `IDirect3DDevice9` vtable slots.
 
 ## ABI and layout
 
@@ -58,6 +58,15 @@ Wine `IDirect3DDevice9` vtable slots.
 | Draws | 81-84 | Point list, line list/strip, triangle list/strip/fan; index ranges validated. |
 | Queries | 118, query interface slots 0-7 | Type 8 (`EVENT`) returns real event serial data; `Issue` accepts flags 1 (begin) and 2 (end). Other types return `D3DERR_NOTAVAILABLE` from `GetData`. |
 | Surfaced memory | texture/surface slots | `LockRect`/`UnlockRect`/`AddDirtyRect` copy CPU pixels and mark backend textures dirty. |
+| Private data | texture/surface/buffer slots 4-5 | GUID-tagged CPU-side bytes; `D3DSPD_IUNKNOWN` (`0x1`) AddRefs on set and get, releasing on replacement/clear/destruction. |
+
+Private data is shim-local metadata: not sent to the backend, not visible to hardware, and not
+persisted outside the object. `GetPrivateData` returns `E_FAIL` for an absent GUID and
+`E_INVALIDARG` for a null size or a buffer smaller than the stored value, reporting the needed
+size in the latter case. `SetPrivateData` rejects null data with nonzero size and
+`D3DSPD_IUNKNOWN` values whose size is not a pointer; null/zero-size sets clear a tag. Slot 6
+(`FreePrivateData`) remains an arity-correct stub. The device interface has no private-data
+slots in this header, so no device rows are affected.
 
 Default blend is no blending (`SRCBLEND=ONE`, `DESTBLEND=ZERO`). Unset render
 states (zero) are treated as those D3D9 defaults; explicit alpha/additive

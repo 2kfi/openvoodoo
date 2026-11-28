@@ -35,6 +35,19 @@ void check(bool condition, const char *expression, int line) {
 #define CHECK(expr) check(static_cast<bool>(expr), #expr, __LINE__)
 
 using Fn = void (*)();
+using AddRef = ov::ULONG (*)(void *);
+using Release = ov::ULONG (*)(void *);
+using SetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, const void *, ov::DWORD, ov::DWORD);
+using GetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, void *, ov::DWORD *);
+
+// Literal SDK IIDs, also used as private-data tag values.
+const ov::Guid kIidTexture9 = {0x85c31227, 0x3de5, 0x4f00,
+                               {0x9b, 0x3a, 0xf1, 0x1a, 0xc3, 0x8c, 0x18, 0xb5}};
+const ov::Guid kIidSurface9 = {0x0cfbaf3a, 0x9ff6, 0x429a,
+                               {0x99, 0xb3, 0xa2, 0x79, 0x6a, 0xf8, 0xb8, 0x9b}};
+const ov::Guid kIidVertexBuffer9 = {0xb64bb1b5, 0xfd70, 0x4df6,
+                                    {0xbf, 0x91, 0x19, 0xd0, 0xa1, 0x24, 0x55, 0xe3}};
+constexpr ov::DWORD kD3DSPD_IUNKNOWN = 0x1; // d3d9.h
 
 template <typename Signature> Signature method(void *face, size_t index) {
   auto **vtable = reinterpret_cast<Fn **>(face);
@@ -190,7 +203,7 @@ void testVtableLayout() {
   CHECK(slot(texture9, 21) != nullptr);
   CHECK(slot(texture9, 22) == nullptr);
   {
-    const int explicitSlots[] = {0, 1, 2, 3, 17, 18, 19, 20, 21};
+    const int explicitSlots[] = {0, 1, 2, 3, 4, 5, 17, 18, 19, 20, 21};
     for (size_t i = 0; i < 22; ++i) {
       CHECK(slot(texture9, i) != nullptr);
       if (inSlots(i, explicitSlots, sizeof(explicitSlots) / sizeof(explicitSlots[0])))
@@ -206,7 +219,7 @@ void testVtableLayout() {
   CHECK(slot(surface9, 16) != nullptr);
   CHECK(slot(surface9, 17) == nullptr);
   {
-    const int explicitSlots[] = {0, 1, 2, 3, 12, 13, 14};
+    const int explicitSlots[] = {0, 1, 2, 3, 4, 5, 12, 13, 14};
     for (size_t i = 0; i < 17; ++i) {
       CHECK(slot(surface9, i) != nullptr);
       if (inSlots(i, explicitSlots, sizeof(explicitSlots) / sizeof(explicitSlots[0])))
@@ -225,7 +238,7 @@ void testVtableLayout() {
   CHECK(slot(buffer9, 14) == nullptr);
   for (size_t i = 0; i < 14; ++i) {
     CHECK(slot(buffer9, i) != nullptr);
-    if (i == 0 || i == 1 || i == 2 || i == 11 || i == 12)
+    if (i == 0 || i == 1 || i == 2 || i == 4 || i == 5 || i == 11 || i == 12)
       CHECK(slot(buffer9, i) != ov::compat::stubFor(buffer89Arity[i]));
     else
       checkStub(buffer9, i, buffer89Arity[i]);
@@ -742,6 +755,136 @@ void testDrawPresentAndUnsupported() {
   CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
 }
 
+ov::ULONG refCount(void *face) {
+  const ov::ULONG afterAdd = method<AddRef>(face, 1)(face);
+  CHECK(method<Release>(face, 2)(face) == afterAdd - 1);
+  return afterAdd - 1;
+}
+
+void testPrivateDataOn(void *face, void *firstInterface, void *secondInterface) {
+  const auto set = method<SetPrivateData>(face, 4);
+  const auto get = method<GetPrivateData>(face, 5);
+  const ov::Guid binaryTag = kIidTexture9;
+  const ov::Guid interfaceTag = kIidVertexBuffer9;
+  const ov::Guid absentTag = kIidSurface9;
+
+  ov::DWORD size = 0;
+  CHECK(get(face, binaryTag, nullptr, &size) == ov::E_FAIL);
+  CHECK(get(face, binaryTag, nullptr, nullptr) == ov::E_INVALIDARG);
+  CHECK(set(face, binaryTag, nullptr, 4, 0) == ov::E_INVALIDARG);
+
+  const ov::u8 payload[] = {0xde, 0xad, 0xbe, 0xef, 0x42};
+  ov::u8 output[8];
+  std::memset(output, 0xcc, sizeof(output));
+  CHECK(set(face, binaryTag, payload, sizeof(payload), 0) == ov::S_OK);
+  CHECK(get(face, binaryTag, nullptr, &size) == ov::S_OK && size == sizeof(payload));
+  size = sizeof(output);
+  CHECK(get(face, binaryTag, output, &size) == ov::S_OK && size == sizeof(payload));
+  CHECK(std::memcmp(output, payload, sizeof(payload)) == 0);
+  CHECK(output[sizeof(payload)] == 0xcc);
+  size = sizeof(payload) - 1;
+  CHECK(get(face, binaryTag, output, &size) == ov::E_INVALIDARG && size == sizeof(payload));
+
+  const ov::u8 replacement[] = {0x11, 0x22};
+  CHECK(set(face, binaryTag, replacement, sizeof(replacement), 0) == ov::S_OK);
+  std::memset(output, 0xcc, sizeof(output));
+  size = sizeof(output);
+  CHECK(get(face, binaryTag, output, &size) == ov::S_OK && size == sizeof(replacement));
+  CHECK(std::memcmp(output, replacement, sizeof(replacement)) == 0);
+  CHECK(output[sizeof(replacement)] == 0xcc);
+  CHECK(set(face, binaryTag, nullptr, 0, 0) == ov::S_OK);
+  CHECK(get(face, binaryTag, nullptr, &size) == ov::E_FAIL);
+  CHECK(set(face, binaryTag, payload, sizeof(payload), 0) == ov::S_OK);
+  CHECK(set(face, binaryTag, payload, 0, 0) == ov::S_OK);
+  CHECK(get(face, binaryTag, nullptr, &size) == ov::E_FAIL);
+
+  CHECK(refCount(firstInterface) == 1);
+  CHECK(refCount(secondInterface) == 1);
+  void *value = firstInterface;
+  CHECK(set(face, interfaceTag, &value, sizeof(value), kD3DSPD_IUNKNOWN) == ov::S_OK);
+  CHECK(refCount(firstInterface) == 2);
+  CHECK(set(face, interfaceTag, &value, 3, kD3DSPD_IUNKNOWN) == ov::E_INVALIDARG);
+  CHECK(refCount(firstInterface) == 2);
+  CHECK(get(face, absentTag, nullptr, &size) == ov::E_FAIL);
+
+  void *retrieved = nullptr;
+  size = sizeof(retrieved);
+  CHECK(get(face, interfaceTag, &retrieved, &size) == ov::S_OK && size == sizeof(void *));
+  CHECK(retrieved == firstInterface);
+  CHECK(refCount(firstInterface) == 3);
+  CHECK(method<Release>(retrieved, 2)(retrieved) == 2);
+  CHECK(refCount(firstInterface) == 2);
+
+  value = secondInterface;
+  CHECK(set(face, interfaceTag, &value, sizeof(value), kD3DSPD_IUNKNOWN) == ov::S_OK);
+  CHECK(refCount(firstInterface) == 1);
+  CHECK(refCount(secondInterface) == 2);
+  retrieved = nullptr;
+  size = sizeof(retrieved);
+  CHECK(get(face, interfaceTag, &retrieved, &size) == ov::S_OK && retrieved == secondInterface);
+  CHECK(refCount(secondInterface) == 3);
+  CHECK(method<Release>(retrieved, 2)(retrieved) == 2);
+
+  void *nullInterface = nullptr;
+  CHECK(set(face, interfaceTag, &nullInterface, sizeof(nullInterface), kD3DSPD_IUNKNOWN) == ov::S_OK);
+  CHECK(refCount(secondInterface) == 1);
+  CHECK(get(face, interfaceTag, nullptr, &size) == ov::E_FAIL);
+  value = firstInterface;
+  CHECK(set(face, interfaceTag, &value, sizeof(value), kD3DSPD_IUNKNOWN) == ov::S_OK);
+  CHECK(set(face, interfaceTag, nullptr, 0, kD3DSPD_IUNKNOWN) == ov::S_OK);
+  CHECK(refCount(firstInterface) == 1);
+  CHECK(get(face, interfaceTag, nullptr, &size) == ov::E_FAIL);
+}
+
+void testPrivateData() {
+  using Create89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWORD,
+                                   ov::abi::D3DPresentParameters *, void **);
+  using CreateTexture9 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::DWORD,
+                                         ov::DWORD, ov::DWORD, void **, void *);
+  using CreateBuffer9 = ov::HRESULT (*)(void *, ov::UINT, ov::DWORD, ov::DWORD, ov::DWORD,
+                                        void **, void *);
+  using GetLevel = ov::HRESULT (*)(void *, ov::DWORD, void **);
+
+  ov::abi::D3DPresentParameters pp{};
+  pp.backBufferWidth = 64;
+  pp.backBufferHeight = 64;
+  pp.backBufferFormat = ov::abi::D3DFMT_A8R8G8B8;
+  pp.windowed = 1;
+  void *d3d9 = ov::Direct3DCreate9(ov::abi::D3D_SDK_VERSION_9);
+  CHECK(d3d9 != nullptr);
+  void *device = nullptr;
+  CHECK(method<Create89>(d3d9, 16)(d3d9, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                   ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                   &device) == ov::S_OK);
+
+  void *texture = nullptr;
+  CHECK(method<CreateTexture9>(device, 23)(device, 4, 4, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                           &texture, nullptr) == ov::S_OK);
+  void *surface = nullptr;
+  CHECK(method<GetLevel>(texture, 18)(texture, 0, &surface) == ov::S_OK);
+  void *buffer = nullptr;
+  CHECK(method<CreateBuffer9>(device, 26)(device, 16, 0, ov::abi::D3DFVF_XYZ, 0, &buffer,
+                                          nullptr) == ov::S_OK);
+  void *first = nullptr;
+  void *second = nullptr;
+  CHECK(method<CreateTexture9>(device, 23)(device, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                           &first, nullptr) == ov::S_OK);
+  CHECK(method<CreateTexture9>(device, 23)(device, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                           &second, nullptr) == ov::S_OK);
+
+  testPrivateDataOn(texture, first, second);
+  testPrivateDataOn(surface, first, second);
+  testPrivateDataOn(buffer, first, second);
+
+  CHECK(method<Release>(surface, 2)(surface) == 1);
+  CHECK(method<Release>(texture, 2)(texture) == 0);
+  CHECK(method<Release>(buffer, 2)(buffer) == 0);
+  CHECK(method<Release>(first, 2)(first) == 0);
+  CHECK(method<Release>(second, 2)(second) == 0);
+  CHECK(method<Release>(device, 2)(device) == 0);
+  CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
+}
+
 } // namespace
 
 int main() {
@@ -752,6 +895,7 @@ int main() {
   testStateBlockRoundTrip();
   testQueries();
   testDrawPresentAndUnsupported();
+  testPrivateData();
   if (failures != 0)
     std::fprintf(stderr, "D3D9 tests failed: %d\n", failures);
   return failures == 0 ? 0 : 1;
