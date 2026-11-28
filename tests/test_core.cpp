@@ -1,3 +1,4 @@
+#include "ov/compat/d3d11_abi.h"
 #include "ov/compat/d3d12_abi.h"
 #include "ov/compat/d3d_abi.h"
 #include "ov/compat/glide_abi.h"
@@ -1071,6 +1072,213 @@ void testD3d12Abi() {
   CHECK(method<Release>(device, 2)(device) == 0);
 }
 
+void testD3d11Abi() {
+  namespace A = ov::abi11;
+  using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+  using Ref = ov::ULONG (*)(void *);
+  using CreateBuffer = ov::HRESULT (*)(void *, const A::BufferDesc *, const A::SubresourceData *, void **);
+  using CreateView = ov::HRESULT (*)(void *, void *, void *, void **);
+  using CreateState = ov::HRESULT (*)(void *, void *, void **);
+  using GetDevice = ov::HRESULT (*)(void *, void **);
+  using GetImmediateContext = ov::HRESULT (*)(void *, void **);
+  using GetType = ov::HRESULT (*)(void *, ov::u32 *);
+  using BufferGetDesc = ov::HRESULT (*)(void *, A::BufferDesc *);
+  using TextureGetDesc = ov::HRESULT (*)(void *, A::Texture2DDesc *);
+  using Map = ov::HRESULT (*)(void *, void *, ov::u32, ov::u32, ov::u32, A::MappedSubresource *);
+  using Unmap = ov::HRESULT (*)(void *, void *, ov::u32);
+  using SetVertexBuffers = ov::HRESULT (*)(void *, ov::u32, ov::u32, void **, const ov::u32 *, const ov::u32 *);
+  using SetTopology = ov::HRESULT (*)(void *, ov::u32);
+  using SetTargets = ov::HRESULT (*)(void *, ov::u32, void **, void *);
+  using SetViewports = ov::HRESULT (*)(void *, ov::u32, const A::Viewport *);
+  using Update = ov::HRESULT (*)(void *, void *, ov::u32, const void *, const void *, ov::u32, ov::u32);
+  using Clear = ov::HRESULT (*)(void *, void *, const float *);
+  using Draw = ov::HRESULT (*)(void *, ov::u32, ov::u32);
+  using NoArgs = ov::HRESULT (*)(void *);
+  using Stub3 = ov::HRESULT (*)(void *, void *, void *, void *);
+  using GetU32 = ov::u32 (*)(void *);
+  using SwapGetBuffer = ov::HRESULT (*)(void *, ov::u32, const ov::Guid &, void **);
+  using SwapGetDesc = ov::HRESULT (*)(void *, A::SwapChainDesc *);
+  using SwapPresent = ov::HRESULT (*)(void *, ov::u32, ov::u32);
+
+  CHECK(A::IID_ID3D11Device.data1 == 0xdb6f6ddbu);
+  CHECK(A::IID_ID3D11Device.data2 == 0xac77u);
+  CHECK(A::IID_ID3D11DeviceContext.data1 == 0xc0bfa96cu);
+  CHECK(A::IID_IDXGISwapChain.data1 == 0x310d36a0u);
+  CHECK(A::D3D11_SDK_VERSION == 7);
+  CHECK(A::DXGI_FORMAT_R8G8B8A8_UNORM == 0x1c);
+  CHECK(A::DXGI_ERROR_INVALID_CALL == static_cast<ov::HRESULT>(0x887a0001u));
+
+  const ov::u32 levels[] = {A::D3D_FEATURE_LEVEL_9_1, A::D3D_FEATURE_LEVEL_11_0};
+  void *dev = nullptr;
+  void *ctx = nullptr;
+  ov::u32 level = 0;
+  CHECK(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_SOFTWARE, nullptr, 0, levels, 2, 0, &dev,
+                              &level, &ctx) == ov::E_INVALIDARG);
+  CHECK(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2,
+                              A::D3D11_SDK_VERSION, nullptr, &level, &ctx) == ov::E_INVALIDARG);
+  const ov::u32 tooNew = 0xc000; // D3D_FEATURE_LEVEL_12_0
+  CHECK(ov::D3D11CreateDevice(nullptr, 0, nullptr, 0, &tooNew, 1, A::D3D11_SDK_VERSION, &dev,
+                              &level, &ctx) == ov::E_INVALIDARG);
+  CHECK(dev == nullptr && ctx == nullptr);
+  CHECK(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_SOFTWARE, nullptr, 0, levels, 2,
+                              A::D3D11_SDK_VERSION, &dev, &level, &ctx) == ov::S_OK);
+  CHECK(level == A::D3D_FEATURE_LEVEL_11_0);
+
+  void *other = nullptr;
+  CHECK(method<Query>(dev, 0)(dev, ov::IID_IUnknown, &other) == ov::S_OK);
+  CHECK(other == dev);
+  CHECK(method<Ref>(other, 2)(other) == 2);
+  CHECK(method<Query>(dev, 0)(dev, A::IID_ID3D11DeviceContext, &other) == ov::E_NOINTERFACE);
+  CHECK(other == nullptr);
+  CHECK(method<GetU32>(dev, 37)(dev) == A::D3D_FEATURE_LEVEL_11_0);
+  CHECK(method<GetU32>(dev, 38)(dev) == 0);
+  void *parent = nullptr;
+  CHECK(method<GetDevice>(ctx, 3)(ctx, &parent) == ov::S_OK);
+  CHECK(parent == dev);
+  CHECK(method<Ref>(parent, 2)(parent) == 2);
+  void *same = nullptr;
+  CHECK(method<GetImmediateContext>(dev, 40)(dev, &same) == ov::S_OK);
+  CHECK(same == ctx);
+  CHECK(method<Ref>(same, 2)(same) == 1);
+
+  A::BufferDesc bd{};
+  bd.byteWidth = static_cast<ov::u32>(3 * sizeof(ov::Vertex));
+  bd.usage = A::D3D11_USAGE_DEFAULT;
+  bd.bindFlags = A::D3D11_BIND_VERTEX_BUFFER;
+  void *vb = nullptr;
+  CHECK(method<CreateBuffer>(dev, 3)(dev, &bd, nullptr, &vb) == ov::S_OK);
+  CHECK(vb != nullptr);
+  ov::u32 dim = 0;
+  CHECK(method<GetType>(vb, 7)(vb, &dim) == ov::S_OK);
+  CHECK(dim == A::D3D11_RESOURCE_DIMENSION_BUFFER);
+  A::BufferDesc got{};
+  CHECK(method<BufferGetDesc>(vb, 10)(vb, &got) == ov::S_OK);
+  CHECK(got.byteWidth == bd.byteWidth);
+  CHECK(method<Query>(vb, 0)(vb, A::IID_ID3D11Buffer, &other) == ov::S_OK);
+  CHECK(other == vb);
+  CHECK(method<Ref>(other, 2)(other) == 1);
+  CHECK(method<Query>(vb, 0)(vb, A::IID_ID3D11Texture2D, &other) == ov::E_NOINTERFACE);
+  A::BufferDesc empty{};
+  CHECK(method<CreateBuffer>(dev, 3)(dev, &empty, nullptr, &other) == ov::E_INVALIDARG);
+
+  const ov::Vertex tri[] = {vertex(-0.75f, -0.75f, 0, 0xffff0000),
+                            vertex(0.75f, -0.75f, 0, 0xffff0000),
+                            vertex(0, 0.75f, 0, 0xffff0000)};
+  A::MappedSubresource mapped{};
+  CHECK(method<Map>(ctx, 14)(ctx, vb, 0, A::D3D11_MAP_WRITE_DISCARD, 0, &mapped) == ov::S_OK);
+  CHECK(mapped.data != nullptr);
+  std::memcpy(mapped.data, tri, sizeof(tri));
+  CHECK(method<Unmap>(ctx, 15)(ctx, vb, 0) == ov::S_OK);
+  CHECK(method<Update>(ctx, 48)(ctx, vb, 0, nullptr, tri, bd.byteWidth, 0) == ov::S_OK);
+  void *buffers[1] = {vb};
+  ov::u32 stride = sizeof(ov::Vertex);
+  CHECK(method<SetVertexBuffers>(ctx, 18)(ctx, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
+  CHECK(method<SetTopology>(ctx, 24)(ctx, A::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) == ov::S_OK);
+  CHECK(method<Draw>(ctx, 13)(ctx, 3, 0) == ov::S_OK);
+  CHECK(method<Draw>(ctx, 13)(ctx, 0, 0) == A::DXGI_ERROR_INVALID_CALL);
+  CHECK(method<NoArgs>(ctx, 111)(ctx) == ov::S_OK);
+  CHECK(method<Stub3>(dev, 8)(dev, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+  CHECK(method<Stub3>(ctx, 7)(ctx, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+  CHECK(method<Ref>(vb, 2)(vb) == 0);
+
+  void *blend = nullptr;
+  void *depth = nullptr;
+  void *rasterState = nullptr;
+  void *sampler = nullptr;
+  CHECK(method<CreateState>(dev, 20)(dev, nullptr, &blend) == ov::S_OK);
+  CHECK(method<CreateState>(dev, 21)(dev, nullptr, &depth) == ov::S_OK);
+  CHECK(method<CreateState>(dev, 22)(dev, nullptr, &rasterState) == ov::S_OK);
+  CHECK(method<CreateState>(dev, 23)(dev, nullptr, &sampler) == ov::S_OK);
+  CHECK(method<Query>(blend, 0)(blend, A::IID_ID3D11BlendState, &other) == ov::S_OK);
+  CHECK(method<Ref>(other, 2)(other) == 1);
+  CHECK(method<Query>(sampler, 0)(sampler, A::IID_ID3D11SamplerState, &other) == ov::S_OK);
+  CHECK(method<Ref>(other, 2)(other) == 1);
+  CHECK(method<Stub3>(blend, 7)(blend, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+  CHECK(method<Ref>(blend, 2)(blend) == 0);
+  CHECK(method<Ref>(depth, 2)(depth) == 0);
+  CHECK(method<Ref>(rasterState, 2)(rasterState) == 0);
+  CHECK(method<Ref>(sampler, 2)(sampler) == 0);
+  CHECK(method<Ref>(ctx, 2)(ctx) == 0);
+  CHECK(method<Ref>(dev, 2)(dev) == 0);
+
+  A::SwapChainDesc sd{};
+  sd.bufferDesc.width = 64;
+  sd.bufferDesc.height = 64;
+  sd.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  sd.sampleDesc.count = 1;
+  sd.bufferUsage = 0x20; // DXGI_USAGE_RENDER_TARGET_OUTPUT
+  sd.bufferCount = 1;
+  sd.windowed = 1;
+  sd.swapEffect = A::DXGI_SWAP_EFFECT_DISCARD;
+  dev = nullptr;
+  ctx = nullptr;
+  void *sw = nullptr;
+  CHECK(ov::D3D11CreateDeviceAndSwapChain(nullptr, 0, nullptr, 0, nullptr, 0, 0, &sd, &sw, &dev,
+                                          &level, &ctx) == ov::E_INVALIDARG);
+  CHECK(ov::D3D11CreateDeviceAndSwapChain(nullptr, 0, nullptr, 0, nullptr, 0, A::D3D11_SDK_VERSION,
+                                          nullptr, &sw, &dev, &level, &ctx) == ov::E_INVALIDARG);
+  sd.bufferDesc.width = 0;
+  CHECK(ov::D3D11CreateDeviceAndSwapChain(nullptr, 0, nullptr, 0, nullptr, 0, A::D3D11_SDK_VERSION,
+                                          &sd, &sw, &dev, &level, &ctx) == ov::E_INVALIDARG);
+  sd.bufferDesc.width = 64;
+  CHECK(ov::D3D11CreateDeviceAndSwapChain(nullptr, 0, nullptr, 0, nullptr, 0, A::D3D11_SDK_VERSION,
+                                          &sd, &sw, &dev, &level, &ctx) == ov::S_OK);
+  CHECK(sw != nullptr && dev != nullptr && ctx != nullptr);
+
+  A::SwapChainDesc described{};
+  CHECK(method<SwapGetDesc>(sw, 12)(sw, &described) == ov::S_OK);
+  CHECK(described.bufferDesc.width == 64 && described.bufferDesc.height == 64);
+  CHECK(method<Query>(sw, 0)(sw, A::IID_IDXGISwapChain, &other) == ov::S_OK);
+  CHECK(other == sw);
+  CHECK(method<Ref>(other, 2)(other) == 1);
+  void *bb = nullptr;
+  CHECK(method<SwapGetBuffer>(sw, 9)(sw, 1, A::IID_ID3D11Texture2D, &bb) == A::DXGI_ERROR_INVALID_CALL);
+  CHECK(method<SwapGetBuffer>(sw, 9)(sw, 0, A::IID_ID3D11DeviceContext, &bb) == ov::E_NOINTERFACE);
+  CHECK(method<SwapGetBuffer>(sw, 9)(sw, 0, A::IID_ID3D11Texture2D, &bb) == ov::S_OK);
+  CHECK(method<GetType>(bb, 7)(bb, &dim) == ov::S_OK);
+  CHECK(dim == A::D3D11_RESOURCE_DIMENSION_TEXTURE2D);
+  A::Texture2DDesc td{};
+  CHECK(method<TextureGetDesc>(bb, 10)(bb, &td) == ov::S_OK);
+  CHECK(td.width == 64 && td.height == 64);
+
+  void *rtv = nullptr;
+  CHECK(method<CreateView>(dev, 9)(dev, bb, nullptr, &rtv) == ov::S_OK);
+  CHECK(method<Query>(rtv, 0)(rtv, A::IID_ID3D11RenderTargetView, &other) == ov::S_OK);
+  CHECK(method<Ref>(other, 2)(other) == 1);
+  void *views[1] = {rtv};
+  CHECK(method<SetTargets>(ctx, 33)(ctx, 1, views, nullptr) == ov::S_OK);
+  A::Viewport vp{0, 0, 64, 64, 0, 1};
+  CHECK(method<SetViewports>(ctx, 44)(ctx, 1, &vp) == ov::S_OK);
+  const float red[4] = {1, 0, 0, 1};
+  CHECK(method<Clear>(ctx, 50)(ctx, rtv, red) == ov::S_OK);
+  A::MappedSubresource pm{};
+  CHECK(method<Map>(ctx, 14)(ctx, bb, 0, A::D3D11_MAP_READ, 0, &pm) == ov::S_OK);
+  auto *pixels = static_cast<ov::u8 *>(pm.data);
+  CHECK(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0xff); // ARGB8888 is stored BGRA
+
+  CHECK(method<CreateBuffer>(dev, 3)(dev, &bd, nullptr, &vb) == ov::S_OK);
+  CHECK(method<Map>(ctx, 14)(ctx, vb, 0, A::D3D11_MAP_WRITE_DISCARD, 0, &mapped) == ov::S_OK);
+  std::memcpy(mapped.data, tri, sizeof(tri));
+  CHECK(method<Unmap>(ctx, 15)(ctx, vb, 0) == ov::S_OK);
+  buffers[0] = vb;
+  CHECK(method<SetVertexBuffers>(ctx, 18)(ctx, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
+  CHECK(method<Draw>(ctx, 13)(ctx, 3, 0) == ov::S_OK);
+  const size_t center = 32 * static_cast<size_t>(pm.rowPitch) + 32 * 4;
+  CHECK(pixels[center + 2] == 0xff);
+
+  CHECK(method<SwapPresent>(sw, 8)(sw, 0, 0) == ov::S_OK);
+  CHECK(method<Map>(ctx, 14)(ctx, bb, 0, A::D3D11_MAP_READ, 0, &pm) == ov::S_OK);
+  pixels = static_cast<ov::u8 *>(pm.data);
+  CHECK(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+
+  CHECK(method<Ref>(vb, 2)(vb) == 0);
+  CHECK(method<Ref>(rtv, 2)(rtv) == 0);
+  CHECK(method<Ref>(bb, 2)(bb) == 1); // swapchain releases the last reference
+  CHECK(method<Ref>(sw, 2)(sw) == 0);
+  CHECK(method<Ref>(ctx, 2)(ctx) == 0);
+  CHECK(method<Ref>(dev, 2)(dev) == 0);
+}
+
 void testDrawCaps() {
   using GetCaps = ov::HRESULT (*)(void *, void *, void *);
   using Release = ov::ULONG (*)(void *);
@@ -1676,6 +1884,7 @@ int main() {
   testD3d9StateBlocksAndQueries();
   testD3d8StateBlocks();
   testD3d12Abi();
+  testD3d11Abi();
   testGlideAbi();
   testGlideState();
   if (failures != 0) {
