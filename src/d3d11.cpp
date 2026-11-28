@@ -1918,9 +1918,9 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   back->textureDesc.usage = abi11::D3D11_USAGE_DEFAULT;
   back->textureDesc.bindFlags = abi11::D3D11_BIND_RENDER_TARGET;
   back->backendHandle = handle;
-  back->surface = (owner->localBackend || owner->backend->kind() == BackendKind::Software)
-                      ? owner->backend->frontSurface()
-                      : nullptr;
+  // Keep a CPU mirror surface for legacy Map(READ). MirroringBackend exposes
+  // the software mirror even when the selected backend kind is Vulkan.
+  back->surface = owner->backend->frontSurface();
   auto *swap = new d3d11::SwapChainObject(owner, *swapChainDesc, std::move(front), back->keeper);
   swap->face = {&d3d11::SwapChainObject::vtbl, swap};
   owner->refs++; // swapchain holds a device reference

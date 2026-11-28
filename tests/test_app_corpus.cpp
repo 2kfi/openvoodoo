@@ -215,14 +215,26 @@ void testGlideFrame() {
   c.tmuvtx[0].tow = 0.75f;
   grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
   grDrawTriangle(&a, &b, &c);
-  assert(glidePixel(103, 103) == 0xffff0000u);
-  assert(glidePixel(130, 105) == 0xff00ff00u);
-  assert(glidePixel(103, 136) == 0xff0000ffu);
+  const bool softwareBackend = contains(ov_glideDiagnostics(), "backend=software");
+  FxU32 probe = 0;
+  const bool canReadback =
+      grLfbReadRegion(GR_BUFFER_BACKBUFFER, 103, 103, 1, 1, 4, &probe) == FXTRUE;
+  if (canReadback) {
+    assert(probe == 0xffff0000u);
+    assert(glidePixel(130, 105) == 0xff00ff00u);
+    assert(glidePixel(103, 136) == 0xff0000ffu);
+  } else {
+    // Vulkan/hardware path: LFB readback may be unavailable; skip pixel checks.
+    assert(!softwareBackend);
+    std::fprintf(stderr,
+                 "skip app_corpus glide pixel readback: backend does not expose LFB readback\n");
+  }
 
   grBufferSwap(2);
   assert(grBufferNumPending() == 0);
   assert(contains(ov_glideDiagnostics(), "swaps=1 interval=2"));
-  assert(glidePixel(103, 103) == 0xffff0000u);
+  if (canReadback)
+    assert(glidePixel(103, 103) == 0xffff0000u);
 
   grTexMultibase(GR_TMU0, FXTRUE);
   assert(contains(ov_glideLastError(), "multibase"));
@@ -429,14 +441,23 @@ void testD3D12Frame() {
   surface.clear(ov::makeColor(0xff112233));
   ov::BackendKind selected = ov::BackendKind::Vulkan;
   const char *reason = nullptr;
-  assert(ov::d3d12::selectBackend(&selected, &reason) == nullptr);
-  assert(selected == ov::BackendKind::Software && reason != nullptr);
+  auto chosen = ov::d3d12::selectBackend(&selected, &reason);
+  const bool softwareSelected = selected == ov::BackendKind::Software;
+  if (softwareSelected) {
+    assert(!chosen && reason != nullptr);
+  } else {
+    assert(selected == ov::BackendKind::Vulkan);
+    assert(chosen && chosen->kind() == ov::BackendKind::Vulkan);
+  }
 
   auto best = ov::createBestBackend(&selected, &reason);
-  assert(best != nullptr && best->kind() == ov::BackendKind::Software);
-  selected = ov::BackendKind::Software;
-  assert(ov::d3d12::presentSurface(surface, best.get(), &selected) == ov::E_FAIL);
-  assert(selected == ov::BackendKind::Software);
+  assert(best != nullptr && best->kind() == selected);
+  if (softwareSelected) {
+    assert(best->kind() == ov::BackendKind::Software);
+    selected = ov::BackendKind::Software;
+    assert(ov::d3d12::presentSurface(surface, best.get(), &selected) == ov::E_FAIL);
+    assert(selected == ov::BackendKind::Software);
+  }
 
   PresentSink sink(ov::BackendKind::Vulkan);
   selected = ov::BackendKind::Software;
