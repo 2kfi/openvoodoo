@@ -1799,7 +1799,7 @@ void OV_STDCALL debugEnableLayer(void *) {}
 const int deviceArity[44] = {
     2, 0, 0, 3, 3, 2, 1, 0, 3, 3,
     3, 3, 6, 3, 3, 1, 5, 2, 3, 4,
-    3, 3, 2, 7, 4, 5, 4, 7, 3, 7,
+    3, 3, 2, 7, 4, 4, 3, 7, 3, 7,
     5, 5, 3, 3, 2, 2, 3, 0, 8, 3,
     1, 4, 7, 1
 };
@@ -1899,10 +1899,11 @@ void initVtables() {
   set<26>(CommandList::vtbl, listResourceBarrier);
   set<27>(CommandList::vtbl, listExecuteBundle);
   set<28>(CommandList::vtbl, listSetHeaps);
+  set<29>(CommandList::vtbl, listRootSignature);
   set<30>(CommandList::vtbl, listRootSignature);
-  set<31>(CommandList::vtbl, listRootSignature);
+  set<31>(CommandList::vtbl, listRootTable);
   set<32>(CommandList::vtbl, listRootTable);
-  set<33>(CommandList::vtbl, listRootTable);
+  // Slot 33 keeps the SDK's 3-argument E_NOTIMPL stub: constants have no shim behavior.
   set<43>(CommandList::vtbl, listIndexBuffer);
   set<44>(CommandList::vtbl, listVertexBuffers);
   set<46>(CommandList::vtbl, listRenderTargets);

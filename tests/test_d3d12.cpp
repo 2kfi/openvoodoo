@@ -155,6 +155,24 @@ constexpr ov::u32 D3D12_CULL_NONE_VALUE = 1;
 
 const ov::Guid IID_ID3D12PipelineStateForTest = {
     0x765a30f3, 0xf624, 0x4c6f, {0xa8, 0x28, 0xac, 0xe9, 0x48, 0x62, 0x24, 0x45}};
+const ov::Guid IID_ID3D12RootSignatureForTest = {
+    0xc54a6b66, 0x72df, 0x4ee8, {0x8b, 0xe5, 0xa9, 0x46, 0xa1, 0x42, 0x92, 0x14}};
+
+// Zero-based slots and explicit parameter counts transcribed from Microsoft
+// d3d12.h: ID3D12DeviceVtbl and ID3D12GraphicsCommandListVtbl. Struct-return
+// methods include the hidden result pointer used by the MinGW vtable.
+constexpr size_t deviceSlotGetResourceAllocationInfo = 25;
+constexpr size_t deviceSlotGetCustomHeapProperties = 26;
+constexpr int deviceGetResourceAllocationInfoParams = 4;
+constexpr int deviceGetCustomHeapPropertiesParams = 3;
+constexpr size_t listSetComputeRootSignatureSlot = 29;
+constexpr size_t listSetGraphicsRootSignatureSlot = 30;
+constexpr size_t listSetComputeRootDescriptorTableSlot = 31;
+constexpr size_t listSetGraphicsRootDescriptorTableSlot = 32;
+constexpr size_t listSetComputeRoot32BitConstantSlot = 33;
+constexpr int rootSignatureParams = 1;
+constexpr int rootDescriptorTableParams = 2;
+constexpr int root32BitConstantParams = 3;
 
 struct RenderTargetBlend {
   ov::u32 blendEnable = 0;
@@ -287,9 +305,10 @@ void testLayoutAndArity() {
   CHECK(A::IID_ID3D12GraphicsCommandList == listGuid);
   CHECK(A::IID_ID3D12Debug == debugGuid);
 
+  // SDK-derived literals, not a copy of the source's arity table.
   const int deviceExpected[44] = {
       2, 0, 0, 3, 3, 2, 1, 0, 3, 3, 3, 3, 6, 3, 3, 1, 5, 2, 3, 4, 3, 3,
-      2, 7, 4, 5, 4, 7, 3, 7, 5, 5, 3, 3, 2, 2, 3, 0, 8, 3, 1, 4, 7, 1};
+      2, 7, 4, 4, 3, 7, 3, 7, 5, 5, 3, 3, 2, 2, 3, 0, 8, 3, 1, 4, 7, 1};
   const int resourceExpected[15] = {2, 0, 0, 3, 3, 2, 1, 2, 3, 2, 1, 0, 5, 5, 2};
   const int heapExpected[11] = {2, 0, 0, 3, 3, 2, 1, 2, 1, 1, 1};
   const int allocatorExpected[9] = {2, 0, 0, 3, 3, 2, 1, 2, 0};
@@ -612,6 +631,107 @@ void testStateRoundTrip() {
   CHECK(method<Ref>(device, 2)(device) == 0);
 }
 
+void testSdkRootSlots() {
+  static_assert(A::D3D12_SDK_VERSION == 617, "D3D12_SDK_VERSION from Microsoft d3d12.h");
+
+  void *device = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) == ov::S_OK);
+
+  const ov::d3d12::Vtbl *deviceVtbl = ov::d3d12::vtblFor(ov::d3d12::ObjectKind::Device);
+  CHECK(deviceVtbl != nullptr);
+  CHECK((*deviceVtbl)[deviceSlotGetResourceAllocationInfo] ==
+        ov::compat::stubFor(deviceGetResourceAllocationInfoParams));
+  CHECK((*deviceVtbl)[deviceSlotGetCustomHeapProperties] ==
+        ov::compat::stubFor(deviceGetCustomHeapPropertiesParams));
+  using AllocationInfoStub = ov::HRESULT (*)(void *, void *, void *, void *, void *);
+  using HeapPropertiesStub = ov::HRESULT (*)(void *, void *, void *, void *);
+  CHECK(method<AllocationInfoStub>(device, deviceSlotGetResourceAllocationInfo)(
+            device, nullptr, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+  CHECK(method<HeapPropertiesStub>(device, deviceSlotGetCustomHeapProperties)(
+            device, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+
+  void *allocator = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::u32, const ov::Guid &, void **)>(device, 9)(
+            device, A::D3D12_COMMAND_LIST_TYPE_DIRECT, A::IID_ID3D12CommandAllocator,
+            &allocator) == ov::S_OK);
+  void *list = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, ov::u32, void *, void *, const ov::Guid &,
+                               void **)>(device, 12)(device, 0,
+                                                     A::D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                                     nullptr, A::IID_ID3D12GraphicsCommandList,
+                                                     &list) == ov::S_OK);
+  const ov::u8 blob[4] = {1, 2, 3, 4};
+  void *root = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, const void *, size_t, const ov::Guid &,
+                               void **)>(device, 16)(device, 0, blob, sizeof(blob),
+                                                     IID_ID3D12RootSignatureForTest,
+                                                     &root) == ov::S_OK);
+
+  const ov::d3d12::Vtbl *listVtbl = ov::d3d12::vtblFor(ov::d3d12::ObjectKind::CommandList);
+  CHECK(listVtbl != nullptr);
+  using RootSignatureFn = void (*)(void *, void *);
+  using RootTableFn = void (*)(void *, ov::UINT, A::D3D12GpuDescriptorHandle);
+  const RootSignatureFn signature = method<RootSignatureFn>(list, listSetGraphicsRootSignatureSlot);
+  const RootTableFn table = method<RootTableFn>(list, listSetGraphicsRootDescriptorTableSlot);
+  CHECK((*listVtbl)[listSetComputeRootSignatureSlot] == reinterpret_cast<ov::compat::Fn>(signature));
+  CHECK((*listVtbl)[listSetGraphicsRootSignatureSlot] == reinterpret_cast<ov::compat::Fn>(signature));
+  CHECK((*listVtbl)[listSetComputeRootDescriptorTableSlot] == reinterpret_cast<ov::compat::Fn>(table));
+  CHECK((*listVtbl)[listSetGraphicsRootDescriptorTableSlot] == reinterpret_cast<ov::compat::Fn>(table));
+  CHECK((*listVtbl)[listSetComputeRoot32BitConstantSlot] == ov::compat::stubFor(root32BitConstantParams));
+  CHECK((*listVtbl)[listSetComputeRootSignatureSlot] != ov::compat::stubFor(rootSignatureParams));
+  CHECK((*listVtbl)[listSetComputeRootDescriptorTableSlot] != ov::compat::stubFor(rootDescriptorTableParams));
+
+  method<RootSignatureFn>(list, listSetComputeRootSignatureSlot)(list, root);
+  method<RootSignatureFn>(list, listSetGraphicsRootSignatureSlot)(list, root);
+
+  // Slots 31/32 share the two-explicit-argument CPU-token table binder; slot 33
+  // takes three explicit arguments and stays an arity-correct E_NOTIMPL stub.
+  A::D3D12HeapProperties props{};
+  props.type = A::D3D12_HEAP_TYPE_DEFAULT;
+  A::D3D12ResourceDesc resourceDesc{};
+  resourceDesc.dimension = A::D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  resourceDesc.width = 8;
+  resourceDesc.height = 8;
+  resourceDesc.depthOrArraySize = 1;
+  resourceDesc.mipLevels = 1;
+  resourceDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  resourceDesc.sampleDesc.count = 1;
+  resourceDesc.layout = A::D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  void *resource = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12HeapProperties *, ov::u32,
+                               const A::D3D12ResourceDesc *, ov::u32, const void *,
+                               const ov::Guid &, void **)>(device, 27)(
+            device, &props, A::D3D12_HEAP_FLAG_NONE, &resourceDesc,
+            A::D3D12_RESOURCE_STATE_COMMON, nullptr, A::IID_ID3D12Resource, &resource) == ov::S_OK);
+  A::D3D12DescriptorHeapDesc heapDesc{};
+  heapDesc.type = A::D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+  heapDesc.numDescriptors = 1;
+  void *heap = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12DescriptorHeapDesc *, const ov::Guid &,
+                               void **)>(device, 14)(device, &heapDesc,
+                                                     A::IID_ID3D12DescriptorHeap, &heap) == ov::S_OK);
+  const auto cpu = method<A::D3D12CpuDescriptorHandle (*)(void *)>(heap, 9)(heap);
+  method<void (*)(void *, void *, const void *, A::D3D12CpuDescriptorHandle)>(device, 18)(
+      device, resource, nullptr, cpu);
+  const A::D3D12GpuDescriptorHandle gpu{static_cast<ov::u64>(cpu.ptr)};
+  ov::BackendState before{};
+  CHECK(ov::d3d12::listState(list, &before));
+  method<RootTableFn>(list, listSetComputeRootDescriptorTableSlot)(list, 0, gpu);
+  ov::BackendState after{};
+  CHECK(ov::d3d12::listState(list, &after));
+  CHECK(after.viewport.left == before.viewport.left);
+  using Stub3 = ov::HRESULT (*)(void *, void *, void *, void *);
+  CHECK(method<Stub3>(list, listSetComputeRoot32BitConstantSlot)(
+            list, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+
+  CHECK(method<Ref>(root, 2)(root) == 0);
+  CHECK(method<Ref>(resource, 2)(resource) == 0);
+  CHECK(method<Ref>(heap, 2)(heap) == 0);
+  CHECK(method<Ref>(list, 2)(list) == 0);
+  CHECK(method<Ref>(allocator, 2)(allocator) == 0);
+  CHECK(method<Ref>(device, 2)(device) == 0);
+}
+
 void testPresentSelection() {
   ov::Surface surface(4, 4, ov::PixelFormat::ARGB8888);
   surface.clear(ov::makeColor(0xff112233));
@@ -676,6 +796,7 @@ int main() {
   testResourceLifecycle();
   testCommandReplay();
   testStateRoundTrip();
+  testSdkRootSlots();
   testPresentSelection();
   testUnmangledExports();
   if (failures) {

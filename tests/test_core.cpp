@@ -1014,7 +1014,7 @@ void testD3d12Abi() {
   CHECK(ov::abi::IID_ID3D12Debug == debugLiteral);
   CHECK(ov::abi::IID_ID3D12Resource == resourceLiteral);
   CHECK(ov::abi::IID_ID3D12GraphicsCommandList == listLiteral);
-  CHECK(ov::abi::D3D12_SDK_VERSION == 602);
+  CHECK(ov::abi::D3D12_SDK_VERSION == 617);
   CHECK(ov::abi::DXGI_FORMAT_R8G8B8A8_UNORM == 0x1c);
   CHECK(ov::abi::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST == 4);
   CHECK(ov::abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV == 2);

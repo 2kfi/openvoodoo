@@ -31,7 +31,7 @@ constexpr Guid IID_ID3D12Device = {0x189819f1, 0x1db6, 0x4b57,
 constexpr Guid IID_ID3D12Debug = {0x344488b7, 0x6846, 0x474b,
                                   {0xb9, 0x89, 0xf0, 0x27, 0x44, 0x82, 0x45, 0xe0}};
 
-constexpr u32 D3D12_SDK_VERSION = 602;
+constexpr u32 D3D12_SDK_VERSION = 617;
 constexpr u32 D3D12_COMMAND_LIST_TYPE_DIRECT = 0;
 constexpr u32 D3D12_COMMAND_QUEUE_FLAG_NONE = 0;
 constexpr u32 D3D12_HEAP_TYPE_DEFAULT = 1;

@@ -1,12 +1,14 @@
 # D3D12 shim feature matrix
 
 Scope: `src/d3d12.cpp`. ABI source of truth: `include/ov/compat/d3d12_abi.h`
-plus the installed MinGW `d3d12.h` for slot order, arity and GUIDs. The shim is
-a compatibility layer over `ov::Backend`, not a D3D12 driver.
+plus Microsoft's `d3d12.h`/`d3d12.idl`, cross-checked with the installed MinGW
+`d3d12.h`, for slot order, arity and GUIDs. The shim is a compatibility layer
+over `ov::Backend`, not a D3D12 driver.
 
 ## ABI audit
 
-Slot counts and arities were checked against `/usr/x86_64-w64-mingw32/include/d3d12.h`:
+Slot counts and arities were checked against Microsoft's `d3d12.h` vtable
+declarations and `/usr/x86_64-w64-mingw32/include/d3d12.h`:
 
 | Interface | Slots | Arity source | Result |
 | --- | ---: | --- | --- |
@@ -18,10 +20,16 @@ Slot counts and arities were checked against `/usr/x86_64-w64-mingw32/include/d3
 | `ID3D12CommandQueue` | 19 | `ID3D12CommandQueueVtbl` | exact match |
 | `ID3D12Debug` | 4 | `ID3D12DebugVtbl` | exact match |
 
-Struct-returning methods (`GetDesc`) count the hidden result pointer; enum-returning
-methods (`GetType`, `GetCompletedValue`) do not. Every unimplemented slot is a
-non-null arity-correct stub returning `E_NOTIMPL`. GUIDs and the published struct
-layouts are asserted in `tests/test_d3d12.cpp`.
+Struct-returning methods (`GetDesc`, `GetResourceAllocationInfo`,
+`GetCustomHeapProperties`) count the hidden result pointer, so device slots 25
+and 26 have 4 and 3 total parameters. Enum-returning methods (`GetType`,
+`GetCompletedValue`) do not. Command-list slots 29-33 are
+`SetComputeRootSignature` (1), `SetGraphicsRootSignature` (1),
+`SetComputeRootDescriptorTable` (2), `SetGraphicsRootDescriptorTable` (2) and
+`SetComputeRoot32BitConstant` (3 explicit parameters); the compat header pins
+`D3D12_SDK_VERSION = 617`. Every unimplemented slot is a non-null arity-correct
+stub returning `E_NOTIMPL`. GUIDs and the published struct layouts are asserted
+in `tests/test_d3d12.cpp`.
 
 Additional interfaces created by this shim follow the same rule:
 `ID3D12PipelineState` (9), `ID3D12RootSignature` (8), `ID3D12Fence` (11),
@@ -40,8 +48,9 @@ Additional interfaces created by this shim follow the same rule:
   on final release.
 - Command recording: topology (point/line/triangle list and strip/fan), viewport,
   scissor, vertex/index buffers, render targets, blend/depth/cull state from
-  pipeline state, blend factor, stencil reference, root signature binding,
-  descriptor heaps/tables, resource barriers (no-op), bundles, clear RTV,
+  pipeline state, blend factor, stencil reference, graphics/compute root
+  signature binding, graphics/compute root tables through CPU descriptor tokens,
+  descriptor heaps, resource barriers (no-op), bundles, clear RTV,
   draw/draw-indexed, buffer/texture copies, resource copy and resolve.
 - Command replay: `ExecuteCommandLists` runs recorded commands synchronously.
   The CPU mirror is authoritative for `Map` reads. With a hardware backend,
@@ -69,7 +78,7 @@ Slots are zero-based. All of these keep their exact vtable arity and return
 | `ID3D12Resource` | 3-6, 12-14 | Private data/name, subresource read/write, heap properties. |
 | `ID3D12DescriptorHeap` | 3-6 | Private data/name. |
 | `ID3D12CommandAllocator` | 3-7 | Private data/name, `GetDevice`. |
-| `ID3D12CommandList` | 3-6, 14, 18, 29, 34-42, 45, 47, 49-50, 52-59 | Private data/name, dispatch, compute root signature/tables/constants, stream output, depth-stencil clear, UAV clears, queries, predication, markers, indirect execution. |
+| `ID3D12CommandList` | 3-6, 14, 18, 33-42, 45, 47, 49-50, 52-59 | Private data/name, dispatch, compute root constants, other root constants/views, stream output, depth-stencil clear, UAV clears, queries, predication, markers, indirect execution. |
 | `ID3D12CommandQueue` | 3-7, 8-9, 11-13, 16-17 | Private data/name, tile mappings, markers, timestamp/clock queries. |
 | `ID3D12PipelineState` | 3-8 | Private data/name, cached blob. |
 | `ID3D12RootSignature` | 3-7 | Private data/name. |
@@ -110,4 +119,6 @@ matrix).
 field offsets, resource lifecycle, command replay pixels, backend state
 round-trip through a directly constructed `FakeBackend`, real factory fallback,
 present path selection (software rejected, Vulkan accepted via direct
-injection) and unmangled export lookup.
+injection), unmangled export lookup, and SDK-derived root/wiring checks for
+device slots 25/26 and command-list slots 29-33 (including live calls to slots
+31 and 33).
