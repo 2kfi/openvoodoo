@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
@@ -396,11 +397,11 @@ static void test_vtable_arity_and_stubs() {
   const VTableSpec specs[] = {
     {"device",     *reinterpret_cast<Fn*const*>(device), device, 98, kDeviceSlotExpect,
      {0,1,2,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,69,70,71,73,75,76,77,83,84,85,86,94}},
-    {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,7,8,9,12}},
-    {"texture2d",  *reinterpret_cast<Fn*const*>(tex),    tex,    13, kTextureSlotExpect,  {0,1,2,3,10,11,12}},
-    {"buffer",     *reinterpret_cast<Fn*const*>(buf),    buf,    13, kBufferSlotExpect,   {0,1,2,3,10,11,12}},
-    {"rtv",        *reinterpret_cast<Fn*const*>(rtv),    rtv,     9, kViewSlotExpect,     {0,1,2,3,7,8}},
-    {"blendState", *reinterpret_cast<Fn*const*>(bs),     bs,      8, kStateSlotExpect,    {0,1,2,3,7}},
+    {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,3,4,5,7,8,9,12}},
+    {"texture2d",  *reinterpret_cast<Fn*const*>(tex),    tex,    13, kTextureSlotExpect,  {0,1,2,3,4,5,6,10,11,12}},
+    {"buffer",     *reinterpret_cast<Fn*const*>(buf),    buf,    13, kBufferSlotExpect,   {0,1,2,3,4,5,6,10,11,12}},
+    {"rtv",        *reinterpret_cast<Fn*const*>(rtv),    rtv,     9, kViewSlotExpect,     {0,1,2,3,4,5,6,7,8}},
+    {"blendState", *reinterpret_cast<Fn*const*>(bs),     bs,      8, kStateSlotExpect,    {0,1,2,3,4,5,6,7}},
   };
   std::map<std::pair<int,char>, Fn> shapeToFn;
   std::map<Fn, std::pair<int,char>> fnToShape;
@@ -847,14 +848,179 @@ static void test_injected_hardware_present() {
   std::printf("ok injected hardware present/draw/state\n");
 }
 
+static void test_private_data() {
+  using namespace ov;
+  using namespace ov::abi10;
+  if (std::getenv("VK_ICD_FILENAMES") || std::getenv("VK_DRIVER_FILES")) {
+    std::printf("skip private data: VK_ICD_FILENAMES/VK_DRIVER_FILES set in env\\n");
+    return;
+  }
+  DXGI_SWAP_CHAIN_DESC sd{};
+  sd.bufferDesc.width=8; sd.bufferDesc.height=8; sd.bufferDesc.format=28;
+  sd.bufferDesc.refreshRate={60,1}; sd.sampleDesc={1,0}; sd.bufferUsage=0x20;
+  sd.bufferCount=1; sd.windowed=1; sd.swapEffect=0;
+  void *sc=nullptr, *device=nullptr;
+  HRESULT hr = D3D10CreateDeviceAndSwapChain(nullptr,1,nullptr,0,D3D10_SDK_VERSION,&sd,&sc,&device);
+  if (hr != S_OK) { std::printf("skip private data: device creation failed hr=0x%08x\\n", (unsigned)hr); return; }
+
+  // SDK-literal GUID constants (field-by-field, not from source tables).
+  constexpr Guid kGuidA = {0x01020304u, 0x0506u, 0x0708u, {0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f,0x10}};
+  constexpr Guid kGuidB = {0x11121314u, 0x1516u, 0x1718u, {0x19,0x1a,0x1b,0x1c,0x1d,0x1e,0x1f,0x20}};
+  constexpr Guid kGuidAbsent = {0xdeadbeefu, 0x1234u, 0x5678u, {0x9a,0xbc,0xde,0xf0,0x00,0x11,0x22,0x33}};
+
+  using SetPD = HRESULT(OV_STDCALL*)(void*,const Guid&,UINT,const void*);
+  using GetPD = HRESULT(OV_STDCALL*)(void*,const Guid&,UINT*,void*);
+  using SetPDI = HRESULT(OV_STDCALL*)(void*,const Guid&,const void*);
+
+  // Minimal IUnknown for interface refcount tests.
+  struct FakeUnk {
+    void **vtbl; ULONG refs;
+    static HRESULT OV_STDCALL QI(void*,const Guid&,void** out){ if(out)*out=nullptr; return E_NOINTERFACE; }
+    static ULONG OV_STDCALL AddRef(void* p){ return ++static_cast<FakeUnk*>(p)->refs; }
+    static ULONG OV_STDCALL Release(void* p){ return --static_cast<FakeUnk*>(p)->refs; }
+  };
+  void *fakeVtbl[3] = {reinterpret_cast<void*>(&FakeUnk::QI), reinterpret_cast<void*>(&FakeUnk::AddRef), reinterpret_cast<void*>(&FakeUnk::Release)};
+  FakeUnk fake{fakeVtbl, 1};
+
+  auto checkObject = [&](void* obj, size_t setSlot, size_t getSlot, size_t setIfSlot, const char* name) {
+    // Absent GUID
+    UINT sz = 0;
+    HRESULT got = m<GetPD>(obj,getSlot)(obj,kGuidAbsent,&sz,nullptr);
+    assert(got == E_FAIL || got == E_NOINTERFACE);
+    // Null pDataSize
+    assert(m<GetPD>(obj,getSlot)(obj,kGuidA,nullptr,nullptr) == E_INVALIDARG);
+
+    // Round-trip binary data
+    const u8 payload[6] = {0,1,2,255,128,7};
+    assert(m<SetPD>(obj,setSlot)(obj,kGuidA,sizeof(payload),payload) == S_OK);
+    sz = 0;
+    assert(m<GetPD>(obj,getSlot)(obj,kGuidA,&sz,nullptr) == S_OK);
+    assert(sz == sizeof(payload));
+    u8 out[6] = {};
+    sz = sizeof(out);
+    assert(m<GetPD>(obj,getSlot)(obj,kGuidA,&sz,out) == S_OK);
+    assert(sz == sizeof(payload));
+    assert(std::memcmp(out, payload, sizeof(payload)) == 0);
+
+    // Out-size too small
+    sz = 2;
+    u8 small[2] = {};
+    HRESULT smallHr = m<GetPD>(obj,getSlot)(obj,kGuidA,&sz,small);
+    assert(smallHr == E_INVALIDARG);
+    assert(sz == sizeof(payload));
+
+    // Overwrite with different size
+    const u8 payload2[3] = {9,8,7};
+    assert(m<SetPD>(obj,setSlot)(obj,kGuidA,sizeof(payload2),payload2) == S_OK);
+    u8 out2[3] = {}; sz = sizeof(out2);
+    assert(m<GetPD>(obj,getSlot)(obj,kGuidA,&sz,out2) == S_OK && sz == 3);
+    assert(std::memcmp(out2, payload2, 3) == 0);
+
+    // SetPrivateData null clears (size must be 0)
+    assert(m<SetPD>(obj,setSlot)(obj,kGuidA,0,nullptr) == S_OK);
+    sz = 0;
+    HRESULT gotCleared = m<GetPD>(obj,getSlot)(obj,kGuidA,&sz,nullptr);
+    assert(gotCleared == E_FAIL || gotCleared == E_NOINTERFACE);
+
+    // Invalid null-data/size combos
+    assert(m<SetPD>(obj,setSlot)(obj,kGuidB,1,nullptr) == E_INVALIDARG);
+    assert(m<SetPD>(obj,setSlot)(obj,kGuidB,0,(const void*)payload) == E_INVALIDARG);
+
+    // Large data
+    std::vector<u8> big(4096);
+    for (size_t i=0;i<big.size();++i) big[i] = static_cast<u8>(i*31 + 7);
+    assert(m<SetPD>(obj,setSlot)(obj,kGuidB,(UINT)big.size(),big.data()) == S_OK);
+    sz = 0; assert(m<GetPD>(obj,getSlot)(obj,kGuidB,&sz,nullptr) == S_OK && sz == big.size());
+    std::vector<u8> bigOut(big.size());
+    sz = (UINT)bigOut.size();
+    assert(m<GetPD>(obj,getSlot)(obj,kGuidB,&sz,bigOut.data()) == S_OK && sz == big.size());
+    assert(bigOut == big);
+
+    // Interface refcount behavior
+    ULONG refsBefore = fake.refs;
+    assert(m<SetPDI>(obj,setIfSlot)(obj,kGuidA,&fake) == S_OK);
+    assert(fake.refs == refsBefore + 1);
+    // Replacing interface with same guid releases old
+    FakeUnk fake2{fakeVtbl, 1};
+    assert(m<SetPDI>(obj,setIfSlot)(obj,kGuidA,&fake2) == S_OK);
+    assert(fake.refs == refsBefore);
+    assert(fake2.refs == 2);
+    // Clearing interface with null releases
+    assert(m<SetPDI>(obj,setIfSlot)(obj,kGuidA,nullptr) == S_OK);
+    assert(fake2.refs == 1);
+    // Storing interface then overwriting with binary data releases interface
+    FakeUnk fake3{fakeVtbl, 1};
+    assert(m<SetPDI>(obj,setIfSlot)(obj,kGuidA,&fake3) == S_OK);
+    assert(fake3.refs == 2);
+    assert(m<SetPD>(obj,setSlot)(obj,kGuidA,sizeof(payload),payload) == S_OK);
+    assert(fake3.refs == 1);
+    // Storing binary data then overwriting with interface frees data and AddRefs
+    assert(m<SetPDI>(obj,setIfSlot)(obj,kGuidA,&fake3) == S_OK);
+    assert(fake3.refs == 2);
+    sz = 0; // interface-stored: GetPrivateData should not succeed as raw bytes
+    HRESULT ifGet = m<GetPD>(obj,getSlot)(obj,kGuidA,&sz,nullptr);
+    assert(ifGet == E_FAIL || ifGet == E_INVALIDARG || ifGet == E_NOINTERFACE);
+    // cleanup
+    assert(m<SetPDI>(obj,setIfSlot)(obj,kGuidA,nullptr) == S_OK);
+    assert(fake3.refs == 1);
+    assert(m<SetPD>(obj,setSlot)(obj,kGuidB,0,nullptr) == S_OK);
+    std::printf("ok private data %s\\n", name);
+  };
+
+  // SwapChain: IDXGIObject slots 3=SetPrivateData,4=SetPrivateDataInterface,5=GetPrivateData
+  checkObject(sc, 3, 5, 4, "swapchain");
+
+  // Texture2D + views + states
+  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc={1,0}; td.usage=0; td.bindFlags=0x28;
+  void *tex=nullptr;
+  assert(m<HRESULT(OV_STDCALL*)(void*,const D3D10_TEXTURE2D_DESC*,const void*,void**)>(device,73)(device,&td,nullptr,&tex)==S_OK && tex);
+  // Texture2D: DeviceChild slots 4=GetPrivateData,5=SetPrivateData,6=SetPrivateDataInterface
+  checkObject(tex, 5, 4, 6, "texture2d");
+
+  D3D10_BUFFER_DESC bd{}; bd.byteWidth=64; bd.usage=0; bd.bindFlags=1;
+  void *buf=nullptr;
+  assert(m<HRESULT(OV_STDCALL*)(void*,const D3D10_BUFFER_DESC*,const void*,void**)>(device,71)(device,&bd,nullptr,&buf)==S_OK && buf);
+  checkObject(buf, 5, 4, 6, "buffer");
+
+  void *rtv=nullptr,*dsv=nullptr,*srv=nullptr;
+  using CreateView = HRESULT(OV_STDCALL*)(void*,void*,void*,void**);
+  assert(m<CreateView>(device,76)(device,tex,nullptr,&rtv)==S_OK && rtv);
+  assert(m<CreateView>(device,77)(device,tex,nullptr,&dsv)==S_OK && dsv);
+  assert(m<CreateView>(device,75)(device,tex,nullptr,&srv)==S_OK && srv);
+  checkObject(rtv, 5, 4, 6, "rtv");
+  checkObject(dsv, 5, 4, 6, "dsv");
+  checkObject(srv, 5, 4, 6, "srv");
+
+  D3D10BlendDesc bdesc{}; void *bs=nullptr;
+  D3D10DepthStencilDesc dsdesc{}; void *dss=nullptr;
+  D3D10RasterizerDesc rsdesc{}; rsdesc.cullMode=1; void *rss=nullptr;
+  D3D10SamplerDesc ssdesc{}; void *sampler=nullptr;
+  assert(m<HRESULT(OV_STDCALL*)(void*,const void*,void**)>(device,83)(device,&bdesc,&bs)==S_OK && bs);
+  assert(m<HRESULT(OV_STDCALL*)(void*,const void*,void**)>(device,84)(device,&dsdesc,&dss)==S_OK && dss);
+  assert(m<HRESULT(OV_STDCALL*)(void*,const void*,void**)>(device,85)(device,&rsdesc,&rss)==S_OK && rss);
+  assert(m<HRESULT(OV_STDCALL*)(void*,const void*,void**)>(device,86)(device,&ssdesc,&sampler)==S_OK && sampler);
+  checkObject(bs, 5, 4, 6, "blendState");
+  checkObject(dss, 5, 4, 6, "depthStencilState");
+  checkObject(rss, 5, 4, 6, "rasterizerState");
+  checkObject(sampler, 5, 4, 6, "samplerState");
+
+  auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
+  rel(sampler); rel(rss); rel(dss); rel(bs);
+  rel(srv); rel(dsv); rel(rtv);
+  rel(buf); rel(tex);
+  rel(sc); rel(device);
+  std::printf("ok private data\\n");
+}
+
 int main() {
   test_guids_and_structs();
   test_vtable_and_exports();
   test_vtable_arity_and_stubs();
   test_resource_lifecycle_and_state();
+  test_private_data();
   test_draw_present_path();
   test_injected_present_mirror_pixels();
   test_injected_hardware_present();
-  std::printf("all d3d10 checks passed\n");
+  std::printf("all d3d10 checks passed\\n");
   return 0;
 }

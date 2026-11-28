@@ -29,6 +29,116 @@ struct Face {
   void *object;
 };
 
+struct PrivateDataEntry {
+  Guid guid{};
+  std::vector<u8> bytes;
+  void *iface = nullptr; // AddRef'd IUnknown*, mutually exclusive with bytes payload
+};
+
+struct PrivateDataStore {
+  std::vector<PrivateDataEntry> entries;
+
+  ~PrivateDataStore() { clear(); }
+
+  PrivateDataEntry *find(const Guid &guid) {
+    for (auto &e : entries) if (e.guid == guid) return &e;
+    return nullptr;
+  }
+  const PrivateDataEntry *find(const Guid &guid) const {
+    for (const auto &e : entries) if (e.guid == guid) return &e;
+    return nullptr;
+  }
+
+  void erase(const Guid &guid) {
+    for (auto it = entries.begin(); it != entries.end(); ++it) {
+      if (it->guid == guid) {
+        releaseEntry(*it);
+        entries.erase(it);
+        return;
+      }
+    }
+  }
+
+  void clear() {
+    for (auto &e : entries) releaseEntry(e);
+    entries.clear();
+  }
+
+  static void releaseEntry(PrivateDataEntry &e) {
+    if (e.iface) {
+      using ReleaseFn = ULONG(OV_STDCALL *)(void *);
+      auto *vt = *reinterpret_cast<void ***>(e.iface);
+      reinterpret_cast<ReleaseFn>(vt[2])(e.iface);
+      e.iface = nullptr;
+    }
+    e.bytes.clear();
+  }
+};
+
+inline HRESULT privateDataSet(PrivateDataStore &store, const Guid &guid, UINT dataSize, const void *data) {
+  if (!data) {
+    if (dataSize != 0) return E_INVALIDARG;
+    store.erase(guid);
+    return S_OK;
+  }
+  if (dataSize == 0) return E_INVALIDARG;
+  const auto *src = static_cast<const u8 *>(data);
+  PrivateDataEntry *e = store.find(guid);
+  if (!e) {
+    store.entries.push_back(PrivateDataEntry{});
+    e = &store.entries.back();
+    e->guid = guid;
+  } else {
+    PrivateDataStore::releaseEntry(*e);
+    e->guid = guid;
+  }
+  e->bytes.assign(src, src + dataSize);
+  e->iface = nullptr;
+  return S_OK;
+}
+
+inline HRESULT privateDataSetInterface(PrivateDataStore &store, const Guid &guid, const void *iface) {
+  if (!iface) {
+    store.erase(guid);
+    return S_OK;
+  }
+  using AddRefFn = ULONG(OV_STDCALL *)(void *);
+  auto *unk = const_cast<void *>(iface);
+  auto *vt = *reinterpret_cast<void ***>(unk);
+  reinterpret_cast<AddRefFn>(vt[1])(unk);
+  PrivateDataEntry *e = store.find(guid);
+  if (!e) {
+    store.entries.push_back(PrivateDataEntry{});
+    e = &store.entries.back();
+    e->guid = guid;
+  } else {
+    PrivateDataStore::releaseEntry(*e);
+    e->guid = guid;
+  }
+  e->iface = unk;
+  e->bytes.clear();
+  return S_OK;
+}
+
+inline HRESULT privateDataGet(const PrivateDataStore &store, const Guid &guid, UINT *dataSize, void *data) {
+  if (!dataSize) return E_INVALIDARG;
+  const PrivateDataEntry *e = store.find(guid);
+  if (!e) return E_FAIL;
+  if (e->iface) return E_FAIL; // interface-stored data not readable as raw bytes
+  const UINT size = static_cast<UINT>(e->bytes.size());
+  if (!data) {
+    *dataSize = size;
+    return S_OK;
+  }
+  if (*dataSize < size) {
+    *dataSize = size;
+    return E_INVALIDARG;
+  }
+  std::memcpy(data, e->bytes.data(), size);
+  *dataSize = size;
+  return S_OK;
+}
+
 struct DeviceObject;
 struct SwapChainObject;
 struct Texture2DObject;
@@ -392,6 +502,7 @@ struct DeviceObject {
   std::string presentPath;
   DeviceState state;
   std::shared_ptr<Texture2DObject> backBufferRef; // weak-ish tracking via shared_ptr ownership in swapchain
+  PrivateDataStore privateData;
 };
 
 struct SwapChainObject {
@@ -403,6 +514,7 @@ struct SwapChainObject {
   std::shared_ptr<Texture2DObject> backBuffer;
   Surface front; // used only for software fallback presentation mirror
   std::string lastPresentPath;
+  PrivateDataStore privateData;
 };
 
 struct Texture2DObject {
@@ -415,6 +527,7 @@ struct Texture2DObject {
   u64 backendHandle = 0;
   bool isBackBuffer = false;
   std::shared_ptr<Texture2DObject> keeper;
+  PrivateDataStore privateData;
 };
 
 struct BufferObject {
@@ -426,6 +539,7 @@ struct BufferObject {
   std::vector<u8> bytes;
   u64 backendHandle = 0;
   std::shared_ptr<BufferObject> keeper;
+  PrivateDataStore privateData;
 };
 
 struct ViewObject {
@@ -439,6 +553,7 @@ struct ViewObject {
   D3D10ViewDesc desc{};
   std::shared_ptr<Texture2DObject> resource;
   std::shared_ptr<ViewObject> keeper;
+  PrivateDataStore privateData;
 };
 
 struct StateObject {
@@ -455,6 +570,7 @@ struct StateObject {
   D3D10RasterizerDesc rasterizer{};
   D3D10SamplerDesc sampler{};
   std::shared_ptr<StateObject> keeper;
+  PrivateDataStore privateData;
 };
 
 namespace {
@@ -1016,6 +1132,66 @@ void OV_STDCALL stateGetDesc(void *face, void *desc) {
   }
 }
 
+HRESULT OV_STDCALL textureSetPrivateData(void *face, const Guid &guid, UINT dataSize, const void *data) {
+  return privateDataSet(asTexture(face)->privateData, guid, dataSize, data);
+}
+HRESULT OV_STDCALL textureSetPrivateDataInterface(void *face, const Guid &guid, const void *iface) {
+  return privateDataSetInterface(asTexture(face)->privateData, guid, iface);
+}
+HRESULT OV_STDCALL textureGetPrivateData(void *face, const Guid &guid, UINT *dataSize, void *data) {
+  return privateDataGet(asTexture(face)->privateData, guid, dataSize, data);
+}
+
+HRESULT OV_STDCALL bufferSetPrivateData(void *face, const Guid &guid, UINT dataSize, const void *data) {
+  return privateDataSet(asBuffer(face)->privateData, guid, dataSize, data);
+}
+HRESULT OV_STDCALL bufferSetPrivateDataInterface(void *face, const Guid &guid, const void *iface) {
+  return privateDataSetInterface(asBuffer(face)->privateData, guid, iface);
+}
+HRESULT OV_STDCALL bufferGetPrivateData(void *face, const Guid &guid, UINT *dataSize, void *data) {
+  return privateDataGet(asBuffer(face)->privateData, guid, dataSize, data);
+}
+
+HRESULT OV_STDCALL viewSetPrivateData(void *face, const Guid &guid, UINT dataSize, const void *data) {
+  return privateDataSet(asView(face)->privateData, guid, dataSize, data);
+}
+HRESULT OV_STDCALL viewSetPrivateDataInterface(void *face, const Guid &guid, const void *iface) {
+  return privateDataSetInterface(asView(face)->privateData, guid, iface);
+}
+HRESULT OV_STDCALL viewGetPrivateData(void *face, const Guid &guid, UINT *dataSize, void *data) {
+  return privateDataGet(asView(face)->privateData, guid, dataSize, data);
+}
+
+HRESULT OV_STDCALL stateSetPrivateData(void *face, const Guid &guid, UINT dataSize, const void *data) {
+  return privateDataSet(asState(face)->privateData, guid, dataSize, data);
+}
+HRESULT OV_STDCALL stateSetPrivateDataInterface(void *face, const Guid &guid, const void *iface) {
+  return privateDataSetInterface(asState(face)->privateData, guid, iface);
+}
+HRESULT OV_STDCALL stateGetPrivateData(void *face, const Guid &guid, UINT *dataSize, void *data) {
+  return privateDataGet(asState(face)->privateData, guid, dataSize, data);
+}
+
+HRESULT OV_STDCALL swapChainSetPrivateData(void *face, const Guid &guid, UINT dataSize, const void *data) {
+  return privateDataSet(asSwapChain(face)->privateData, guid, dataSize, data);
+}
+HRESULT OV_STDCALL swapChainSetPrivateDataInterface(void *face, const Guid &guid, const void *iface) {
+  return privateDataSetInterface(asSwapChain(face)->privateData, guid, iface);
+}
+HRESULT OV_STDCALL swapChainGetPrivateData(void *face, const Guid &guid, UINT *dataSize, void *data) {
+  return privateDataGet(asSwapChain(face)->privateData, guid, dataSize, data);
+}
+
+HRESULT OV_STDCALL deviceSetPrivateData(void *face, const Guid &guid, UINT dataSize, const void *data) {
+  return privateDataSet(asDevice(face)->privateData, guid, dataSize, data);
+}
+HRESULT OV_STDCALL deviceSetPrivateDataInterface(void *face, const Guid &guid, const void *iface) {
+  return privateDataSetInterface(asDevice(face)->privateData, guid, iface);
+}
+HRESULT OV_STDCALL deviceGetPrivateData(void *face, const Guid &guid, UINT *dataSize, void *data) {
+  return privateDataGet(asDevice(face)->privateData, guid, dataSize, data);
+}
+
 HRESULT OV_STDCALL textureMap(void *face, UINT subresource, UINT, UINT, void *mapped) {
   if (!mapped) return E_INVALIDARG;
   auto *out = static_cast<abi10::D3D10_MAPPED_TEXTURE2D *>(mapped);
@@ -1399,6 +1575,9 @@ void initVtables() {
   set<0>(SwapChainObject::vtbl, swapChainQuery);
   set<1>(SwapChainObject::vtbl, swapChainAddRef);
   set<2>(SwapChainObject::vtbl, swapChainRelease);
+  set<3>(SwapChainObject::vtbl, swapChainSetPrivateData);
+  set<4>(SwapChainObject::vtbl, swapChainSetPrivateDataInterface);
+  set<5>(SwapChainObject::vtbl, swapChainGetPrivateData);
   set<7>(SwapChainObject::vtbl, swapChainGetDevice);
   set<8>(SwapChainObject::vtbl, swapChainPresent);
   set<9>(SwapChainObject::vtbl, swapChainGetBuffer);
@@ -1409,6 +1588,9 @@ void initVtables() {
   set<1>(Texture2DObject::vtbl, textureAddRef);
   set<2>(Texture2DObject::vtbl, textureRelease);
   set<3>(Texture2DObject::vtbl, textureGetDevice);
+  set<4>(Texture2DObject::vtbl, textureGetPrivateData);
+  set<5>(Texture2DObject::vtbl, textureSetPrivateData);
+  set<6>(Texture2DObject::vtbl, textureSetPrivateDataInterface);
   set<10>(Texture2DObject::vtbl, textureMap);
   set<11>(Texture2DObject::vtbl, textureUnmap);
   set<12>(Texture2DObject::vtbl, textureGetDesc);
@@ -1418,6 +1600,9 @@ void initVtables() {
   set<1>(BufferObject::vtbl, bufferAddRef);
   set<2>(BufferObject::vtbl, bufferRelease);
   set<3>(BufferObject::vtbl, bufferGetDevice);
+  set<4>(BufferObject::vtbl, bufferGetPrivateData);
+  set<5>(BufferObject::vtbl, bufferSetPrivateData);
+  set<6>(BufferObject::vtbl, bufferSetPrivateDataInterface);
   set<10>(BufferObject::vtbl, bufferMap);
   set<11>(BufferObject::vtbl, bufferUnmap);
   set<12>(BufferObject::vtbl, bufferGetDesc);
@@ -1425,7 +1610,8 @@ void initVtables() {
   auto setupView = [](Vtbl &vt, const Slot *slots) {
     fillSlots(vt, slots, 9);
     set<0>(vt, viewQuery); set<1>(vt, viewAddRef); set<2>(vt, viewRelease);
-    set<3>(vt, viewGetDevice); set<7>(vt, viewGetResource); set<8>(vt, viewGetDesc);
+    set<3>(vt, viewGetDevice); set<4>(vt, viewGetPrivateData); set<5>(vt, viewSetPrivateData);
+    set<6>(vt, viewSetPrivateDataInterface); set<7>(vt, viewGetResource); set<8>(vt, viewGetDesc);
   };
   setupView(ViewObject::rtvVtbl, rtvSlots);
   setupView(ViewObject::dsvVtbl, dsvSlots);
@@ -1434,7 +1620,8 @@ void initVtables() {
   auto setupState = [](Vtbl &vt, const Slot *slots) {
     fillSlots(vt, slots, 8);
     set<0>(vt, stateQuery); set<1>(vt, stateAddRef); set<2>(vt, stateRelease);
-    set<3>(vt, stateGetDevice); set<7>(vt, stateGetDesc);
+    set<3>(vt, stateGetDevice); set<4>(vt, stateGetPrivateData); set<5>(vt, stateSetPrivateData);
+    set<6>(vt, stateSetPrivateDataInterface); set<7>(vt, stateGetDesc);
   };
   setupState(StateObject::blendVtbl, blendSlots);
   setupState(StateObject::depthStencilVtbl, depthStencilSlots);
