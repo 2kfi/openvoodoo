@@ -2,7 +2,7 @@
 set -eu
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-tmp=/tmp/opencode/ov-verify
+tmp=${OV_VERIFY_TMP:-/tmp/opencode/ov-verify}
 log=$tmp/last-check.log
 passes=0
 failures=0
