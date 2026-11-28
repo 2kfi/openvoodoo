@@ -30,7 +30,7 @@ failed. A clean run ends with `VERIFICATION PASSED`.
 The default, no-ICD configuration is the required green configuration: the Vulkan backend
 is unavailable and the Vulkan-specific paths in the `backend` target skip or check the
 no-device behavior. To exercise real Vulkan API and offscreen rendering tests with the
-bundled software ICD:
+host-provided SwiftShader software ICD (not repo-bundled):
 
 ```sh
 VK_ICD_FILENAMES=/opt/vscodium-bin/vk_swiftshader_icd.json \
