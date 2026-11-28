@@ -70,24 +70,24 @@ These slots are assigned in all five DirectDraw vtables (1, 2, 3, 4, 7). The
 | 0 | `QueryInterface` | Implemented | All supported DirectDraw IIDs share one refcount; `ov::IID_IDirectDraw` returns the v1 face. |
 | 1 | `AddRef` | Implemented | Shared software refcount. |
 | 2 | `Release` | Implemented | Frees the draw object at zero. |
-| 3 | `Compact` | Approximated | No-op success. |
+| 3 | `Compact` | Approximated | Prunes expired surface and DC bookkeeping; no VRAM compaction. |
 | 4 | `CreateClipper` | Implemented | Creates a clipper; flags and outer are ignored. |
 | 5 | `CreatePalette` | Implemented | Creates a palette with the requested entry count. |
 | 6 | `CreateSurface` | Implemented | Creates version-specific surfaces, primary/back buffers, and backend textures. |
-| 7 | `DuplicateSurface` | Implemented | Copies the surface description and pixels. |
-| 8 | `EnumDisplayModes` | Implemented | 640x480, 800x600, 1024x768 with width/height filtering and fixed 60 Hz refresh. |
+| 7 | `DuplicateSurface` | Implemented | Creates an independent offscreen surface and copies pixels, palette, color keys, private data, priority and LOD. |
+| 8 | `EnumDisplayModes` | Approximated | Fixed 640x480, 800x600, 1024x768 software list; validates SDK descriptor sizes, filters width/height/bit count and reports the stored refresh rate. No monitor enumeration. |
 | 9 | `EnumSurfaces` | Implemented | Enumerates live surfaces with caps filtering. |
-| 10 | `FlipToGDISurface` | Approximated | Flips the shim primary; no GDI surface exists. |
+| 10 | `FlipToGDISurface` | Approximated | Requires a primary surface, then flips in-memory primary/back contents and textures; no GDI surface exists. |
 | 11 | `GetCaps` | Approximated | Fixed caps and 256 MiB VRAM; overlay count comes from live overlays. |
-| 12 | `GetDisplayMode` | Implemented | Returns stored software display mode. |
+| 12 | `GetDisplayMode` | Implemented | Validates the SDK descriptor size and returns stored width, height, pitch, format and shim refresh rate. |
 | 13 | `GetFourCCCodes` | Approximated | Reports zero FourCC codes. |
-| 14 | `GetGDISurface` | Approximated | Returns the shim primary surface, not a GDI surface. |
-| 15 | `GetMonitorFrequency` | Approximated | Fixed 60 Hz. |
+| 14 | `GetGDISurface` | Approximated | Returns the shim primary surface with a COM reference when present, `E_FAIL` otherwise; not a GDI surface. |
+| 15 | `GetMonitorFrequency` | Approximated | Returns the stored shim refresh rate (default 60 Hz, set by DirectDraw 2+ `SetDisplayMode`); no monitor query. |
 | 16 | `GetScanLine` | Approximated | Always 0; no real scanout. |
 | 17 | `GetVerticalBlankStatus` | Approximated | Always false; no real scanout. |
 | 18 | `Initialize` | Approximated | Returns `DDERR_ALREADYINITIALIZED`. |
-| 19 | `RestoreDisplayMode` | Approximated | Restores software display state only. |
-| 20 | `SetCooperativeLevel` | Approximated | DirectDraw 1 validates mutually exclusive flags; later versions accept and ignore the call. HWND is stored nowhere. |
+| 19 | `RestoreDisplayMode` | Approximated | Resets stored width, height, BPP and refresh rate and reinitializes the backend; no monitor mode change. |
+| 20 | `SetCooperativeLevel` | Approximated | All versions validate `DDSCL_NORMAL`/`DDSCL_EXCLUSIVE` and require an HWND for exclusive/fullscreen; stores the opaque HWND and flags in shim state only. |
 | 21 | `SetDisplayMode` | Approximated | Updates software display state and reinitializes the backend; DirectDraw 1 also stores BPP. No monitor mode change. |
 | 22 | `WaitForVerticalBlank` | Approximated | Validates flags; succeeds immediately because there is no scanout. |
 | 23 | `GetAvailableVidMem` | Approximated | Fixed 256 MiB total and free. |

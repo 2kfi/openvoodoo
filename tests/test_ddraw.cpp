@@ -210,6 +210,20 @@ std::unique_ptr<Backend> createInjectedBackend(BackendKind *selected, const char
 namespace {
 
 using Fn = ov::compat::Fn;
+
+// SDK DDSURFACEDESC/DDSURFACEDESC2 sizes; the 32-bit variant has a 4-byte pointer.
+static_assert(sizeof(ov::abi::SurfaceDesc) == (sizeof(void *) == 8 ? 120u : 108u),
+              "DDSURFACEDESC size");
+static_assert(sizeof(ov::abi::SurfaceDesc2) == (sizeof(void *) == 8 ? 136u : 124u),
+              "DDSURFACEDESC2 size");
+static_assert(ov::abi::DDSCL_NORMAL == 0x00000008u, "DDSCL_NORMAL");
+static_assert(ov::abi::DDSCL_EXCLUSIVE == 0x00000010u, "DDSCL_EXCLUSIVE");
+static_assert(ov::abi::DDSCL_FULLSCREEN == 0x00000001u, "DDSCL_FULLSCREEN");
+static_assert(ov::abi::DDEDM_REFRESHRATES == 0x00000001u, "DDEDM_REFRESHRATES");
+static_assert(ov::abi::DDWAITVB_BLOCKBEGIN == 0x00000001u, "DDWAITVB_BLOCKBEGIN");
+static_assert(ov::abi::DDWAITVB_BLOCKBEGINEVENT == 0x00000002u, "DDWAITVB_BLOCKBEGINEVENT");
+static_assert(ov::abi::DDWAITVB_BLOCKEND == 0x00000004u, "DDWAITVB_BLOCKEND");
+
 using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
 using Release = ov::ULONG (*)(void *);
 using CreateSurface = ov::HRESULT (*)(void *, ov::abi::SurfaceDesc2 *, void **, void *);
@@ -254,6 +268,17 @@ using ClipperSetHWnd = ov::HRESULT (*)(void *, ov::u32, void *);
 using ClipperGetHWnd = ov::HRESULT (*)(void *, void **);
 using GetPriority = ov::HRESULT (*)(void *, ov::u32 *);
 using SetPriority = ov::HRESULT (*)(void *, ov::u32);
+using NoArgs = ov::HRESULT (*)(void *);
+using U32Out = ov::HRESULT (*)(void *, ov::u32 *);
+using GetObject = ov::HRESULT (*)(void *, void **);
+using BoolOut = ov::HRESULT (*)(void *, ov::BOOL *);
+using Initialize1 = ov::HRESULT (*)(void *, ov::Guid *);
+using SetCooperativeLevel = ov::HRESULT (*)(void *, void *, ov::u32);
+using SetDisplayMode5 = ov::HRESULT (*)(void *, ov::u32, ov::u32, ov::u32, ov::u32, ov::u32);
+using GetMode1 = ov::HRESULT (*)(void *, ov::abi::SurfaceDesc *);
+using EnumModes1 = ov::HRESULT (*)(void *, ov::u32, ov::abi::SurfaceDesc *, void *,
+                                   ov::HRESULT(OV_STDCALL *)(ov::abi::SurfaceDesc *, void *));
+using WaitForVerticalBlank = ov::HRESULT (*)(void *, ov::u32, void *);
 
 template <typename Signature> Signature method(void *face, size_t index) {
   return reinterpret_cast<Signature>((*reinterpret_cast<Fn **>(face))[index]);
@@ -355,6 +380,45 @@ ov::HRESULT OV_STDCALL countSurfaces(ov::abi::SurfaceDesc2 *desc, void *context)
 ov::HRESULT OV_STDCALL countModes(ov::abi::SurfaceDesc2 *, void *context) {
   ++*static_cast<int *>(context);
   return ov::S_OK;
+}
+
+struct ModeRecord {
+  ov::u32 size = 0;
+  ov::u32 width = 0;
+  ov::u32 height = 0;
+  ov::u32 pitch = 0;
+  ov::u32 refreshRate = 0;
+  ov::u32 bitCount = 0;
+  bool refresh = false;
+};
+
+struct ModeEnumContext {
+  std::vector<ModeRecord> modes;
+  int stopAfter = 0;
+};
+
+ov::HRESULT OV_STDCALL collectModes(ov::abi::SurfaceDesc2 *desc, void *context) {
+  auto *state = static_cast<ModeEnumContext *>(context);
+  state->modes.push_back({desc->size, desc->width, desc->height,
+                          static_cast<ov::u32>(desc->pitch), desc->refreshRate,
+                          desc->pixelFormat.bitCount,
+                          (desc->flags & ov::abi::DDSD_REFRESHRATE) != 0});
+  return state->stopAfter && static_cast<int>(state->modes.size()) >= state->stopAfter
+             ? ov::S_FALSE
+             : ov::S_OK;
+}
+
+struct ModeEnum1Context {
+  std::vector<ov::abi::SurfaceDesc> modes;
+  int stopAfter = 0;
+};
+
+ov::HRESULT OV_STDCALL collectModes1(ov::abi::SurfaceDesc *desc, void *context) {
+  auto *state = static_cast<ModeEnum1Context *>(context);
+  state->modes.push_back(*desc);
+  return state->stopAfter && static_cast<int>(state->modes.size()) >= state->stopAfter
+             ? ov::S_FALSE
+             : ov::S_OK;
 }
 
 void testDirectDraw1Iid() {
@@ -561,6 +625,7 @@ void testSurfaceBehavior() {
 
   int modes = 0;
   ov::abi::SurfaceDesc2 modeFilter{};
+  modeFilter.size = sizeof(modeFilter);
   modeFilter.flags = ov::abi::DDSD_WIDTH;
   modeFilter.width = 640;
   CHECK(method<EnumModes>(draw, 8)(draw, 0, &modeFilter, &modes, countModes) == ov::S_OK);
@@ -665,6 +730,258 @@ void testSurfaceBehavior() {
   CHECK(method<Release>(draw, 2)(draw) == 0);
 }
 
+void testDisplayModeStateAndCooperativeLevel() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+
+  ov::abi::SurfaceDesc2 mode{};
+  CHECK(method<GetDesc>(draw, 12)(draw, nullptr) == ov::E_INVALIDARG);
+  mode.size = sizeof(mode) - 1;
+  CHECK(method<GetDesc>(draw, 12)(draw, &mode) == ov::E_INVALIDARG);
+  mode = {};
+  mode.size = sizeof(mode);
+  CHECK(method<GetDesc>(draw, 12)(draw, &mode) == ov::S_OK);
+  CHECK(mode.width == 640 && mode.height == 480 && mode.pitch == 640 * 4);
+  CHECK(mode.pixelFormat.bitCount == 32 && (mode.caps.caps & ov::abi::DDSCAPS_PRIMARYSURFACE));
+  CHECK((mode.flags & ov::abi::DDSD_REFRESHRATE) && mode.refreshRate == 60);
+
+  CHECK(method<SetDisplayMode5>(draw, 21)(draw, 800, 600, 32, 75, 0) == ov::S_OK);
+  mode = {};
+  mode.size = sizeof(mode);
+  CHECK(method<GetDesc>(draw, 12)(draw, &mode) == ov::S_OK);
+  CHECK(mode.width == 800 && mode.height == 600 && mode.pitch == 800 * 4);
+  CHECK(mode.refreshRate == 75);
+  ov::u32 frequency = 0;
+  CHECK(method<U32Out>(draw, 15)(draw, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<U32Out>(draw, 15)(draw, &frequency) == ov::S_OK && frequency == 75);
+  CHECK(method<NoArgs>(draw, 19)(draw) == ov::S_OK);
+  frequency = 0;
+  CHECK(method<U32Out>(draw, 15)(draw, &frequency) == ov::S_OK && frequency == 60);
+  mode = {};
+  mode.size = sizeof(mode);
+  CHECK(method<GetDesc>(draw, 12)(draw, &mode) == ov::S_OK);
+  CHECK(mode.width == 640 && mode.height == 480 && mode.refreshRate == 60);
+
+  void *draw1 = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw1, &draw1) == ov::S_OK);
+  ov::abi::SurfaceDesc legacy{};
+  CHECK(method<GetMode1>(draw1, 12)(draw1, nullptr) == ov::E_INVALIDARG);
+  legacy.size = 16;
+  CHECK(method<GetMode1>(draw1, 12)(draw1, &legacy) == ov::E_INVALIDARG);
+  legacy.size = sizeof(legacy);
+  CHECK(method<GetMode1>(draw1, 12)(draw1, &legacy) == ov::S_OK);
+  CHECK(legacy.width == 640 && legacy.height == 480 && legacy.pitch == 640 * 4);
+
+  void *window = reinterpret_cast<void *>(0x1234);
+  CHECK(method<SetCooperativeLevel>(draw, 20)(draw, nullptr,
+                                             ov::abi::DDSCL_NORMAL | ov::abi::DDSCL_EXCLUSIVE) ==
+        ov::E_INVALIDARG);
+  CHECK(method<SetCooperativeLevel>(draw, 20)(draw, nullptr, ov::abi::DDSCL_EXCLUSIVE) ==
+        ov::E_INVALIDARG);
+  CHECK(method<SetCooperativeLevel>(draw, 20)(draw, nullptr, ov::abi::DDSCL_FULLSCREEN) ==
+        ov::E_INVALIDARG);
+  CHECK(method<SetCooperativeLevel>(draw, 20)(draw, nullptr, ov::abi::DDSCL_NORMAL) == ov::S_OK);
+  CHECK(method<SetCooperativeLevel>(draw, 20)(draw, window, ov::abi::DDSCL_EXCLUSIVE) == ov::S_OK);
+  CHECK(method<SetCooperativeLevel>(draw, 20)(draw, nullptr, 0) == ov::S_OK);
+  CHECK(method<SetCooperativeLevel>(draw1, 20)(draw1, nullptr, 0) == ov::E_INVALIDARG);
+  CHECK(method<SetCooperativeLevel>(draw1, 20)(draw1, window, ov::abi::DDSCL_EXCLUSIVE) ==
+        ov::S_OK);
+
+  ov::Guid guid{};
+  CHECK(method<Initialize1>(draw, 18)(draw, &guid) == ov::abi::DDERR_ALREADYINITIALIZED);
+  CHECK(method<Initialize1>(draw1, 18)(draw1, &guid) == ov::abi::DDERR_ALREADYINITIALIZED);
+  CHECK(method<NoArgs>(draw, 3)(draw) == ov::S_OK);
+
+  ov::u32 line = 42;
+  CHECK(method<U32Out>(draw, 16)(draw, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<U32Out>(draw, 16)(draw, &line) == ov::S_OK && line == 0);
+  ov::BOOL inVBlank = 1;
+  CHECK(method<BoolOut>(draw, 17)(draw, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<BoolOut>(draw, 17)(draw, &inVBlank) == ov::S_OK && inVBlank == 0);
+  CHECK(method<WaitForVerticalBlank>(draw, 22)(draw, 0, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<WaitForVerticalBlank>(draw, 22)(draw, 0x80, window) == ov::E_INVALIDARG);
+  CHECK(method<WaitForVerticalBlank>(draw, 22)(draw, ov::abi::DDWAITVB_BLOCKBEGINEVENT, nullptr) ==
+        ov::E_INVALIDARG);
+  CHECK(method<WaitForVerticalBlank>(draw, 22)(draw, ov::abi::DDWAITVB_BLOCKBEGIN, nullptr) ==
+        ov::S_OK);
+  CHECK(method<WaitForVerticalBlank>(draw, 22)(draw, ov::abi::DDWAITVB_BLOCKEND, nullptr) ==
+        ov::S_OK);
+
+  CHECK(method<Release>(draw1, 2)(draw1) == 1);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testDisplayModeEnumerationShim() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+
+  CHECK(method<EnumModes>(draw, 8)(draw, 0, nullptr, nullptr, nullptr) == ov::E_INVALIDARG);
+  ov::abi::SurfaceDesc2 bad{};
+  bad.size = sizeof(bad) - 1;
+  ModeEnumContext rejected;
+  CHECK(method<EnumModes>(draw, 8)(draw, 0, &bad, &rejected, collectModes) == ov::E_INVALIDARG);
+  CHECK(rejected.modes.empty());
+
+  ModeEnumContext all;
+  CHECK(method<EnumModes>(draw, 8)(draw, ov::abi::DDEDM_REFRESHRATES, nullptr, &all,
+                                   collectModes) == ov::S_OK);
+  CHECK(all.modes.size() == 3);
+  const ov::u32 expectedWidths[] = {640, 800, 1024};
+  const ov::u32 expectedHeights[] = {480, 600, 768};
+  for (size_t i = 0; i < all.modes.size(); ++i) {
+    CHECK(all.modes[i].size == sizeof(ov::abi::SurfaceDesc2));
+    CHECK(all.modes[i].width == expectedWidths[i]);
+    CHECK(all.modes[i].height == expectedHeights[i]);
+    CHECK(all.modes[i].pitch == expectedWidths[i] * 4);
+    CHECK(all.modes[i].bitCount == 32);
+    CHECK(all.modes[i].refresh && all.modes[i].refreshRate == 60);
+  }
+
+  ModeEnumContext stopped;
+  stopped.stopAfter = 1;
+  CHECK(method<EnumModes>(draw, 8)(draw, 0, nullptr, &stopped, collectModes) == ov::S_OK);
+  CHECK(stopped.modes.size() == 1 && stopped.modes[0].width == 640);
+
+  ov::abi::SurfaceDesc2 filter{};
+  filter.size = sizeof(filter);
+  filter.flags = ov::abi::DDSD_WIDTH;
+  filter.width = 800;
+  ModeEnumContext one;
+  CHECK(method<EnumModes>(draw, 8)(draw, 0, &filter, &one, collectModes) == ov::S_OK);
+  CHECK(one.modes.size() == 1 && one.modes[0].width == 800);
+
+  filter = {};
+  filter.size = sizeof(filter);
+  filter.flags = ov::abi::DDSD_PIXELFORMAT;
+  filter.pixelFormat.bitCount = 8;
+  ModeEnumContext none;
+  CHECK(method<EnumModes>(draw, 8)(draw, 0, &filter, &none, collectModes) == ov::S_OK);
+  CHECK(none.modes.empty());
+
+  CHECK(method<SetDisplayMode5>(draw, 21)(draw, 640, 480, 32, 75, 0) == ov::S_OK);
+  filter = {};
+  filter.size = sizeof(filter);
+  filter.flags = ov::abi::DDSD_WIDTH;
+  filter.width = 640;
+  ModeEnumContext faster;
+  CHECK(method<EnumModes>(draw, 8)(draw, ov::abi::DDEDM_REFRESHRATES, &filter, &faster,
+                                   collectModes) == ov::S_OK);
+  CHECK(faster.modes.size() == 1 && faster.modes[0].refreshRate == 75);
+
+  void *draw1 = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw1, &draw1) == ov::S_OK);
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, nullptr, nullptr, nullptr) == ov::E_INVALIDARG);
+  ov::abi::SurfaceDesc legacyBad{};
+  legacyBad.size = 16;
+  ModeEnum1Context legacyRejected;
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, &legacyBad, &legacyRejected, collectModes1) ==
+        ov::E_INVALIDARG);
+  CHECK(legacyRejected.modes.empty());
+  ModeEnum1Context legacyAll;
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, ov::abi::DDEDM_REFRESHRATES, nullptr, &legacyAll,
+                                     collectModes1) == ov::S_OK);
+  CHECK(legacyAll.modes.size() == 3);
+  for (const ov::abi::SurfaceDesc &desc : legacyAll.modes) {
+    CHECK(desc.size == sizeof(ov::abi::SurfaceDesc));
+    CHECK((desc.flags & ov::abi::DDSD_REFRESHRATE) && desc.refreshRate == 75);
+  }
+  ov::abi::SurfaceDesc legacyFilter{};
+  legacyFilter.size = sizeof(legacyFilter);
+  legacyFilter.flags = ov::abi::DDSD_HEIGHT;
+  legacyFilter.height = 480;
+  ModeEnum1Context legacyOne;
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, &legacyFilter, &legacyOne, collectModes1) ==
+        ov::S_OK);
+  CHECK(legacyOne.modes.size() == 1 && legacyOne.modes[0].width == 640);
+  legacyFilter.height = 600;
+  ModeEnum1Context otherHeight;
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, &legacyFilter, &otherHeight, collectModes1) ==
+        ov::S_OK);
+  CHECK(otherHeight.modes.size() == 1 && otherHeight.modes[0].width == 800);
+  ModeEnum1Context legacyStopped;
+  legacyStopped.stopAfter = 1;
+  CHECK(method<EnumModes1>(draw1, 8)(draw1, 0, nullptr, &legacyStopped, collectModes1) == ov::S_OK);
+  CHECK(legacyStopped.modes.size() == 1);
+
+  CHECK(method<Release>(draw1, 2)(draw1) == 1);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testDuplicateGdiAndCompact() {
+  ddrawtest::reset();
+  void *empty = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &empty, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  void *missing = reinterpret_cast<void *>(0x1234);
+  CHECK(method<GetObject>(empty, 14)(empty, &missing) == ov::E_FAIL);
+  CHECK(missing == nullptr);
+  CHECK(method<NoArgs>(empty, 10)(empty) == ov::E_FAIL);
+  CHECK(method<Release>(empty, 2)(empty) == 0);
+
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  void *primary = createSurface(draw, 16, 16, ov::abi::DDSCAPS_PRIMARYSURFACE, true);
+  void *back = nullptr;
+  ov::abi::Caps2 backCaps{};
+  backCaps.caps = ov::abi::DDSCAPS_BACKBUFFER;
+  CHECK(method<GetAttached>(primary, 12)(primary, &backCaps, &back) == ov::S_OK);
+  writePixel(primary, 0, 0, 0xff112233);
+  writePixel(back, 0, 0, 0xff445566);
+
+  void *duplicate = nullptr;
+  CHECK(method<Duplicate>(draw, 7)(draw, nullptr, &duplicate) == ov::E_INVALIDARG);
+  CHECK(method<Duplicate>(draw, 7)(draw, primary, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<Duplicate>(draw, 7)(draw, primary, &duplicate) == ov::S_OK);
+  CHECK(duplicate != nullptr && duplicate != primary);
+  ov::abi::SurfaceDesc2 described{};
+  described.size = sizeof(described);
+  CHECK(method<GetDesc>(duplicate, 22)(duplicate, &described) == ov::S_OK);
+  CHECK(described.width == 16 && described.height == 16);
+  CHECK((described.caps.caps & ov::abi::DDSCAPS_OFFSCREENPLAIN) != 0);
+  CHECK((described.caps.caps & ov::abi::DDSCAPS_PRIMARYSURFACE) == 0);
+  CHECK((described.flags & ov::abi::DDSD_BACKBUFFERCOUNT) == 0);
+  CHECK(readPixel(duplicate, 0, 0) == 0xff112233);
+  CHECK(readPixel(primary, 0, 0) == 0xff112233);
+  void *dupOther = nullptr;
+  CHECK(method<Query>(duplicate, 0)(duplicate, surface1Iid, &dupOther) == ov::S_OK);
+  CHECK(dupOther == duplicate);
+  CHECK(method<Release>(dupOther, 2)(dupOther) == 1);
+  void *srcOther = nullptr;
+  CHECK(method<Query>(primary, 0)(primary, surface7Iid, &srcOther) == ov::S_OK);
+  CHECK(srcOther == primary);
+  CHECK(method<Release>(srcOther, 2)(srcOther) == 1);
+  CHECK(method<Release>(duplicate, 2)(duplicate) == 0);
+  CHECK(readPixel(primary, 0, 0) == 0xff112233);
+
+  void *gdi = nullptr;
+  CHECK(method<GetObject>(draw, 14)(draw, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetObject>(draw, 14)(draw, &gdi) == ov::S_OK && gdi == primary);
+  CHECK(method<Release>(gdi, 2)(gdi) == 1);
+  CHECK(method<NoArgs>(draw, 10)(draw) == ov::S_OK);
+  CHECK(readPixel(primary, 0, 0) == 0xff445566);
+  CHECK(readPixel(back, 0, 0) == 0xff112233);
+  gdi = nullptr;
+  CHECK(method<GetObject>(draw, 14)(draw, &gdi) == ov::S_OK && gdi == primary);
+  CHECK(method<Release>(gdi, 2)(gdi) == 1);
+
+  EnumContext before{};
+  ov::abi::SurfaceDesc2 filter{};
+  CHECK(method<EnumSurfaces>(draw, 9)(draw, 0, &filter, &before, countSurfaces) == ov::S_OK);
+  CHECK(before.count >= 2 && before.primary);
+  void *temporary = createSurface(draw, 4, 4, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  CHECK(method<Release>(temporary, 2)(temporary) == 0);
+  CHECK(method<NoArgs>(draw, 3)(draw) == ov::S_OK);
+  EnumContext after{};
+  CHECK(method<EnumSurfaces>(draw, 9)(draw, 0, &filter, &after, countSurfaces) == ov::S_OK);
+  CHECK(after.count == before.count && after.primary);
+
+  CHECK(method<Release>(back, 2)(back) == 1);
+  CHECK(method<Release>(back, 2)(back) == 0);
+  CHECK(method<Release>(primary, 2)(primary) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
 } // namespace
 
 int main() {
@@ -672,6 +989,9 @@ int main() {
   testVtables();
   testBackendSelection();
   testSurfaceBehavior();
+  testDisplayModeStateAndCooperativeLevel();
+  testDisplayModeEnumerationShim();
+  testDuplicateGdiAndCompact();
   if (ddrawtest::failures != 0) {
     std::fprintf(stderr, "%d DirectDraw check(s) failed\n", ddrawtest::failures);
     return 1;
