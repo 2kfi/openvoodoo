@@ -1,3 +1,4 @@
+#include "ov/compat/d3d10_abi.h"
 #include "ov/compat/d3d_abi.h"
 #include "ov/compat/glide_abi.h"
 #include "ov/compat/win32_abi.h"
@@ -581,6 +582,105 @@ void testD3d7StateBlocks() {
   CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
 }
 
+void testD3d10Abi() {
+  using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+  using AddRef = ov::ULONG (*)(void *);
+  using Release = ov::ULONG (*)(void *);
+  using CreateTexture2D = ov::HRESULT (*)(void *, const ov::abi::D3D10_TEXTURE2D_DESC *,
+                                          const ov::abi::D3D10_SUBRESOURCE_DATA *, void **);
+  using CreateRTV = ov::HRESULT (*)(void *, void *, void *, void **);
+  using ClearRTV = void (*)(void *, void *, const float[4]);
+  using GetBuffer = ov::HRESULT (*)(void *, ov::UINT, const ov::Guid &, void **);
+  using Present = ov::HRESULT (*)(void *, ov::UINT, ov::UINT);
+  using MapTex = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, void *);
+  using UnmapTex = void (*)(void *, ov::UINT);
+
+  CHECK(ov::abi::IID_ID3D10Device.data1 == 0x9b7e4c0fu);
+  CHECK(ov::abi::IID_IDXGISwapChain.data1 == 0x310d36a0u);
+  CHECK(ov::abi::D3D10_SDK_VERSION == 29);
+
+  CHECK(ov::D3D10CreateDevice(nullptr, 0, nullptr, 0, ov::abi::D3D10_SDK_VERSION, nullptr) ==
+        ov::E_INVALIDARG);
+
+  void *device = nullptr;
+  CHECK(ov::D3D10CreateDevice(nullptr, 0, nullptr, 0, ov::abi::D3D10_SDK_VERSION, &device) ==
+        ov::S_OK);
+  CHECK(device != nullptr);
+
+  void *unknown = nullptr;
+  CHECK(method<Query>(device, 0)(device, ov::IID_IUnknown, &unknown) == ov::S_OK);
+  CHECK(unknown == device);
+  CHECK(method<Release>(unknown, 2)(unknown) == 1);
+  CHECK(method<AddRef>(device, 1)(device) == 2);
+  CHECK(method<Release>(device, 2)(device) == 1);
+
+  void *bad = nullptr;
+  CHECK(method<Query>(device, 0)(device, ov::abi::IID_ID3D10Texture2D, &bad) == ov::E_NOINTERFACE);
+  CHECK(bad == nullptr);
+
+  ov::abi::DXGI_SWAP_CHAIN_DESC scDesc{};
+  scDesc.bufferDesc.width = 4;
+  scDesc.bufferDesc.height = 4;
+  scDesc.bufferDesc.format = ov::abi::DXGI_FORMAT_R8G8B8A8_UNORM;
+  scDesc.sampleDesc.count = 1;
+  scDesc.bufferCount = 1;
+  scDesc.windowed = 1;
+
+  void *swapchain = nullptr;
+  void *device2 = nullptr;
+  CHECK(ov::D3D10CreateDeviceAndSwapChain(nullptr, 0, nullptr, 0, ov::abi::D3D10_SDK_VERSION,
+                                          &scDesc, &swapchain, &device2) == ov::S_OK);
+  CHECK(swapchain != nullptr);
+  CHECK(device2 != nullptr);
+
+  void *backBuffer = nullptr;
+  CHECK(method<GetBuffer>(swapchain, 9)(swapchain, 0, ov::abi::IID_ID3D10Texture2D, &backBuffer) ==
+        ov::S_OK);
+  CHECK(backBuffer != nullptr);
+
+  void *rtv = nullptr;
+  CHECK(method<CreateRTV>(device2, 76)(device2, backBuffer, nullptr, &rtv) == ov::S_OK);
+  CHECK(rtv != nullptr);
+
+  const float clearColor[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+  method<ClearRTV>(device2, 35)(device2, rtv, clearColor);
+
+  CHECK(method<Present>(swapchain, 8)(swapchain, 0, 0) == ov::S_OK);
+
+  ov::abi::D3D10_MAPPED_TEXTURE2D mapped{};
+  CHECK(method<MapTex>(backBuffer, 10)(backBuffer, 0, ov::abi::D3D10_MAP_READ, 0, &mapped) ==
+        ov::S_OK);
+  CHECK(mapped.data != nullptr);
+  const auto *pixel = static_cast<const ov::u8 *>(mapped.data);
+  CHECK(pixel[0] == 0);   // B
+  CHECK(pixel[1] == 255); // G
+  CHECK(pixel[2] == 0);   // R
+  CHECK(pixel[3] == 255); // A
+  method<UnmapTex>(backBuffer, 11)(backBuffer, 0);
+
+  ov::abi::D3D10_TEXTURE2D_DESC texDesc{};
+  texDesc.width = 2;
+  texDesc.height = 2;
+  texDesc.mipLevels = 1;
+  texDesc.arraySize = 1;
+  texDesc.format = ov::abi::DXGI_FORMAT_R8G8B8A8_UNORM;
+  texDesc.sampleDesc.count = 1;
+  void *tex = nullptr;
+  CHECK(method<CreateTexture2D>(device2, 73)(device2, &texDesc, nullptr, &tex) == ov::S_OK);
+  CHECK(tex != nullptr);
+  void *badTex = nullptr;
+  CHECK(method<CreateTexture2D>(device2, 73)(device2, nullptr, nullptr, &badTex) == ov::E_INVALIDARG);
+  CHECK(badTex == nullptr);
+  CHECK(method<CreateRTV>(device2, 76)(device2, nullptr, nullptr, &bad) == ov::E_INVALIDARG);
+
+  CHECK(method<Release>(rtv, 2)(rtv) == 0);
+  CHECK(method<Release>(backBuffer, 2)(backBuffer) == 1);
+  CHECK(method<Release>(tex, 2)(tex) == 0);
+  CHECK(method<Release>(swapchain, 2)(swapchain) == 0);
+  CHECK(method<Release>(device2, 2)(device2) == 0);
+  CHECK(method<Release>(device, 2)(device) == 0);
+}
+
 void testDrawCaps() {
   using GetCaps = ov::HRESULT (*)(void *, void *, void *);
   using Release = ov::ULONG (*)(void *);
@@ -749,6 +849,7 @@ int main() {
   testDrawV1Abi();
   testCapi();
   testD3dAbi();
+  testD3d10Abi();
   testD3d7VertexBuffer();
   testD3d7StateBlocks();
   testGlideAbi();
