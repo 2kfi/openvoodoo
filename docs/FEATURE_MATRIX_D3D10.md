@@ -1,0 +1,92 @@
+# D3D10 shim feature matrix
+
+Scope: `src/d3d10.cpp`. ABI source of truth: `include/ov/compat/d3d10_abi.h`
+and installed MinGW `d3d10.h`/`dxgi.h` for slot order, arity, GUIDs and struct
+layouts. The shim is a compatibility layer over `ov::Backend`, not a D3D10 driver.
+
+## ABI audit
+
+| Interface | Slots | Result |
+| --- | ---: | --- |
+| `ID3D10Device` | 98 | Slot table arities match MinGW `d3d10.h`; key slots wired, remaining slots are arity-correct E_NOTIMPL stubs. |
+| `IDXGISwapChain` | 18 | Exact slot count/arity; Present/GetBuffer/GetDesc/GetDevice/QueryInterface/AddRef/Release implemented. |
+| `ID3D10Texture2D` | 13 | QueryInterface/AddRef/Release/GetDevice/Map/Unmap/GetDesc implemented. |
+| `ID3D10Buffer` | 13 | QueryInterface/AddRef/Release/GetDevice/Map/Unmap/GetDesc implemented. |
+| `ID3D10RenderTargetView`/`DepthStencilView`/`ShaderResourceView` | 9 | QueryInterface/AddRef/Release/GetDevice/GetResource/GetDesc implemented. |
+| `ID3D10BlendState`/`DepthStencilState`/`RasterizerState`/`SamplerState` | 8 | QueryInterface/AddRef/Release/GetDevice/GetDesc implemented. |
+
+GUIDs and key struct sizes/offsets are asserted in `tests/test_d3d10.cpp`.
+Every unwired slot is a non-null arity-correct stub returning `E_NOTIMPL`.
+
+## Implemented
+
+- Device creation/exports: `D3D10CreateDevice`, `D3D10CreateDeviceAndSwapChain`
+  (unmangled). Device reports `D3D10_SDK_VERSION`; `GetCreationFlags` returns
+  stored flags; `GetDeviceRemovedReason` returns `S_OK`.
+- Resources: `CreateBuffer`, `CreateTexture2D` with CPU mirror storage;
+  `Map`/`Unmap` for textures/buffers; `GetDesc` for resources/views/states.
+  Backend buffer/texture handles are created when a backend is available and
+  destroyed on final release.
+- Views/state objects: RTV/DSV/SRV creation, blend/depth-stencil/rasterizer/sampler
+  state creation, `OMSetRenderTargets`, `OMSetBlendState`, `OMSetDepthStencilState`,
+  `RSSetState`, `RSSetViewports`, `RSSetScissorRects`, `IASetPrimitiveTopology`,
+  `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetInputLayout` (stored), `ClearState`, `Flush`.
+- Rendering: `ClearRenderTargetView` clears CPU mirror and, when backend path is
+  active, translates to `ov::Backend::clear` with `ov::BackendState`. `ClearDepthStencilView`
+  clears depth/stencil mirror for supported formats. `Draw`/`DrawIndexed` build
+  `ov::BackendVertex` data from bound vertex/index buffers and issue `Backend::draw`
+  after `Backend::restoreState`; state is captured with `Backend::saveState`.
+- State translation: blend enable/factors/op, depth enable/write/func, stencil
+  funcs/ops/ref/mask, fill mode, cull mode, viewport, scissor. Best-effort
+  mappings: `D3D10_CULL_FRONT/BACK` -> `CullMode::CounterClockwise/Clockwise`;
+  unknown filter -> `Nearest`/`Bilinear` heuristic; unsupported address modes ->
+  `Clamp`; unsupported topology falls back to triangle/line/point list as applicable.
+
+## Present path
+
+`SwapChain::Present` routes through `ov::Backend`:
+
+- **Hardware path**: when `ov::createBestBackend` selects `BackendKind::Vulkan`
+  and initialization succeeds through that real backend, `hardwarePresentPath` is
+  true and `presentPath="hardware"`. Present calls `Backend::present()` with no
+  `ov::Surface` copy on this path.
+- **Software fallback**: when the real factory selects software, or Vulkan is
+  unavailable/fails to initialize on this host, the shim uses the factory/software
+  backend when usable, otherwise the embedded local `SoftwareBackend` as a last
+  resort. `presentPath="software-fallback"` and reason is prefixed
+  `Vulkan backend:` (factory reason). Hardware is never reported when Vulkan is
+  unavailable on an ICD-less host.
+
+`OV_EXPORT const char *OV_STDCALL D3D10GetSwapChainPresentPath(void *swapChain)`
+reports the last present path string for the swapchain (`"hardware"`,
+`"software-fallback"`, `"error:..."`, or `"none"`).
+
+## Explicitly unsupported / limitations
+
+- Shaders, input layout semantic decoding, constant buffers, texture sampling,
+  UAVs, compute, geometry/tessellation stages, queries, predicates, and most DXGI
+  adapter/output/mode management are not implemented. Slots remain arity-correct
+  `E_NOTIMPL` stubs; no fake GPU results are returned.
+- `IASetInputLayout` stores the layout object but vertex attribute semantics are
+  not fully translated; draw path assumes `BackendVertex`-compatible input where possible.
+- D3D10 depth/stencil/blend equations and many enum values are approximated to
+  `ov::BackendState` capabilities; unsupported combinations are documented by behavior,
+  not silently fabricated as full D3D10 fidelity.
+- Real Vulkan hardware present is not exercisable on this ICD-less host; the
+  observed runtime path is truthful `software-fallback` with factory reason.
+  An injected Vulkan backend test proves the hardware present path uses the
+  selected backend without the software Surface mirror.
+- `ResolveSubresource`, `CopyResource`, `CopySubresourceRegion`, `GenerateMips`,
+  multisample resolve, and format conversion beyond basic RGBA8/BGRA8/RGBA16F/R32F
+  paths are limited or stubbed.
+
+## Tests
+
+`tests/test_d3d10.cpp` (assert-based) covers:
+- GUID/struct size/offset checks for D3D10/DXGI ABI.
+- Device/swapchain vtable presence for key slots and unmangled exports via `dlsym`.
+- Resource lifecycle: texture/buffer creation, map/unmap, RTV/DSV/SRV creation.
+- State capture/restore through `Backend::saveState`/`restoreState`.
+- Draw output pixels through backend-routed draw/clear.
+- Present path selection/reporting (`D3D10GetSwapChainPresentPath`) and truthful software fallback behavior.
+- Injected Vulkan backend (via `ov::d3d10::setBackendFactoryForTests`) proving `Present` uses the selected backend and reports `hardware`.
