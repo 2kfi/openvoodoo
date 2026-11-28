@@ -1,4 +1,5 @@
 #include "ov/backend.h"
+#include "ov/backend_vulkan.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,18 @@ void check(bool condition, const char *expression, int line) {
 }
 
 #define CHECK(expr) check(static_cast<bool>(expr), #expr, __LINE__)
+
+bool mentionsVulkanUnavailability(const char *reason) {
+  const std::string message = reason ? reason : "";
+  if (message.find("Vulkan") == std::string::npos)
+    return false;
+  return message.find("loader") != std::string::npos ||
+         message.find("instance") != std::string::npos ||
+         message.find("physical device") != std::string::npos ||
+         message.find("createInstance") != std::string::npos ||
+         message.find("VkResult") != std::string::npos ||
+         message.find("device") != std::string::npos;
+}
 
 bool sameMatrix(const ov::Mat4 &a, const ov::Mat4 &b) {
   for (int i = 0; i < 16; ++i)
@@ -159,18 +172,24 @@ void testFactory() {
   CHECK(software->initialize(desc) == ov::Status::Ok);
   CHECK(software->frontSurface() != nullptr);
 
-  auto unavailable = ov::createBackend(ov::BackendKind::Vulkan);
-  CHECK(unavailable != nullptr);
-  if (!unavailable)
+  auto vulkan = ov::createBackend(ov::BackendKind::Vulkan);
+  CHECK(vulkan != nullptr);
+  if (!vulkan)
     return;
-  CHECK(unavailable->kind() == ov::BackendKind::Vulkan);
-  CHECK(!unavailable->available());
-  const char *why = unavailable->unavailableReason();
-  CHECK(why != nullptr && std::string(why).find("Vulkan backend is not linked") != std::string::npos);
-  CHECK(unavailable->initialize(desc) == ov::Status::Unsupported);
-  CHECK(unavailable->clear(ov::makeColor(0xff000000), 1.0f) == ov::Status::Unsupported);
-  CHECK(unavailable->present() == ov::Status::Unsupported);
-  CHECK(unavailable->frontSurface() == nullptr);
+  CHECK(vulkan->kind() == ov::BackendKind::Vulkan);
+  CHECK(vulkan->frontSurface() == nullptr);
+  const char *why = vulkan->unavailableReason();
+  CHECK(why != nullptr);
+  if (!vulkan->available()) {
+    CHECK(mentionsVulkanUnavailability(why));
+    CHECK(vulkan->initialize(desc) == ov::Status::NoDevice);
+    CHECK(vulkan->clear(ov::makeColor(0xff000000), 1.0f) != ov::Status::Ok);
+    CHECK(vulkan->present() != ov::Status::Ok);
+    CHECK(std::string(vulkan->unavailableReason()).find("Vulkan") != std::string::npos);
+  } else {
+    CHECK(vulkan->initialize(desc) == ov::Status::Ok);
+    CHECK(vulkan->available());
+  }
 
   CHECK(ov::createBackend(static_cast<ov::BackendKind>(99)) == nullptr);
 
@@ -179,12 +198,20 @@ void testFactory() {
   auto best = ov::createBestBackend(&selected, &reason);
   CHECK(best != nullptr);
   if (best)
-    CHECK(best->kind() == ov::BackendKind::Software);
-  CHECK(selected == ov::BackendKind::Software);
-  CHECK(reason != nullptr &&
-        std::string(reason).find("Vulkan backend is not linked") != std::string::npos);
+    CHECK(best->kind() == (vulkan->available() ? ov::BackendKind::Vulkan
+                                               : ov::BackendKind::Software));
+  if (vulkan->available()) {
+    CHECK(selected == ov::BackendKind::Vulkan);
+    CHECK(reason == nullptr);
+  } else {
+    CHECK(selected == ov::BackendKind::Software);
+    CHECK(reason != nullptr);
+    CHECK(mentionsVulkanUnavailability(reason));
+  }
   auto bestWithoutOutParams = ov::createBestBackend(nullptr, nullptr);
-  CHECK(bestWithoutOutParams != nullptr && bestWithoutOutParams->kind() == ov::BackendKind::Software);
+  CHECK(bestWithoutOutParams != nullptr);
+  CHECK(bestWithoutOutParams->kind() ==
+        (vulkan->available() ? ov::BackendKind::Vulkan : ov::BackendKind::Software));
 }
 
 void testStateRoundTrip() {
@@ -430,10 +457,205 @@ void testCullStateReachesRasterizer() {
   CHECK(isRed(front->get(32, 32)));
 }
 
+std::vector<ov::u8> presentPixels(ov::VulkanBackend &backend) {
+  std::vector<ov::u8> pixels(64 * 64 * 4);
+  CHECK(backend.readPresentImage(pixels.data(), pixels.size()) == ov::Status::Ok);
+  return pixels;
+}
+
+bool containsColor(const std::vector<ov::u8> &pixels, const ov::Color &expected) {
+  for (size_t i = 0; i + 3 < pixels.size(); i += 4)
+    if (std::abs(static_cast<int>(pixels[i]) - expected.r) < 30 &&
+        std::abs(static_cast<int>(pixels[i + 1]) - expected.g) < 30 &&
+        std::abs(static_cast<int>(pixels[i + 2]) - expected.b) < 30)
+      return true;
+  return false;
+}
+
+void testVulkanBackend() {
+  auto backend = ov::createBackend(ov::BackendKind::Vulkan);
+  CHECK(backend != nullptr);
+  if (!backend)
+    return;
+  if (!backend->available()) {
+    ov::u64 handle = 0;
+    const ov::u32 texel = 0xff0000ff;
+    CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, &texel, &handle) ==
+          ov::Status::NoDevice);
+    CHECK(backend->createBuffer(&texel, sizeof(texel), &handle) == ov::Status::NoDevice);
+    return;
+  }
+
+  CHECK(backend->initialize({64, 64, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
+  auto *hardware = dynamic_cast<ov::VulkanBackend *>(backend.get());
+  CHECK(hardware != nullptr);
+  if (!hardware)
+    return;
+
+  const ov::u32 texels[4] = {0xff0000ff, 0xff0000ff, 0xff0000ff, 0xff0000ff};
+  ov::u64 texture = 0;
+  CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, texels, &texture) ==
+        ov::Status::Ok);
+  const ov::BackendState custom = distinctiveState(texture);
+  CHECK(backend->restoreState(custom) == ov::Status::Ok);
+  ov::BackendState copy{};
+  CHECK(backend->saveState(&copy) == ov::Status::Ok);
+  CHECK(sameState(copy, custom));
+  ov::BackendState bad = custom;
+  bad.texture = 9999;
+  CHECK(backend->restoreState(bad) == ov::Status::InvalidArgument);
+
+  const ov::u32 red = 0xffff0000;
+  CHECK(backend->updateTexture(texture, 1, 1, &red) == ov::Status::Ok);
+  const ov::u32 big[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+  CHECK(backend->updateTexture(texture, 3, 3, big) == ov::Status::InvalidArgument);
+
+  CHECK(backend->destroyResource(texture) == ov::Status::Ok);
+  CHECK(backend->saveState(&copy) == ov::Status::Ok);
+  CHECK(copy.texture == 0);
+
+  const ov::BackendVertex triangle[] = {makeVertex(-1, -1, 0, 0xffff0000),
+                                        makeVertex(1, -1, 0, 0xffff0000),
+                                        makeVertex(0, 1, 0, 0xffff0000)};
+  CHECK(backend->restoreState(drawState()) == ov::Status::Ok);
+  resetFrame(*backend);
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, triangle, 3) == ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+  CHECK(containsColor(presentPixels(*hardware), {255, 0, 0, 255}));
+
+  const ov::BackendVertex point[] = {makeVertex(0, 0, 0, 0xffff0000)};
+  const ov::BackendVertex line[] = {makeVertex(-1, 0, 0, 0xffff0000),
+                                    makeVertex(1, 0, 0, 0xffff0000)};
+  const ov::BackendVertex strip[] = {makeVertex(-1, -1, 0, 0xffff0000),
+                                     makeVertex(1, -1, 0, 0xffff0000),
+                                     makeVertex(-1, 1, 0, 0xffff0000),
+                                     makeVertex(1, 1, 0, 0xffff0000)};
+  const ov::BackendVertex fan[] = {makeVertex(0, 0, 0, 0xffff0000),
+                                   makeVertex(-1, -1, 0, 0xffff0000),
+                                   makeVertex(1, -1, 0, 0xffff0000),
+                                   makeVertex(1, 1, 0, 0xffff0000),
+                                   makeVertex(-1, 1, 0, 0xffff0000)};
+  const ov::BackendPrimitive primitives[] = {
+      ov::BackendPrimitive::PointList, ov::BackendPrimitive::LineList,
+      ov::BackendPrimitive::TriangleStrip, ov::BackendPrimitive::TriangleFan};
+  const ov::BackendVertex *vertexArrays[] = {point, line, strip, fan};
+  const size_t vertexCounts[] = {1, 2, 4, 5};
+  for (size_t i = 0; i < 4; ++i) {
+    resetFrame(*backend);
+    CHECK(backend->draw(primitives[i], vertexArrays[i], vertexCounts[i]) == ov::Status::Ok);
+    CHECK(backend->present() == ov::Status::Ok);
+    CHECK(containsColor(presentPixels(*hardware), {255, 0, 0, 255}));
+  }
+
+  CHECK(backend->draw(static_cast<ov::BackendPrimitive>(99), triangle, 3) ==
+        ov::Status::Unsupported);
+  const ov::u32 badIndices[3] = {0, 1, 9};
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, triangle, 3, 0, badIndices, 3) ==
+        ov::Status::InvalidArgument);
+
+  ov::u64 buffer = 0;
+  CHECK(backend->createBuffer(triangle, sizeof(triangle), &buffer) == ov::Status::Ok);
+  const ov::BackendVertex green[] = {makeVertex(-1, -1, 0, 0xff00ff00),
+                                     makeVertex(1, -1, 0, 0xff00ff00),
+                                     makeVertex(0, 1, 0, 0xff00ff00)};
+  resetFrame(*backend);
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, green, 3, buffer) == ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+  const std::vector<ov::u8> fromBuffer = presentPixels(*hardware);
+  CHECK(containsColor(fromBuffer, {255, 0, 0, 255}));
+  CHECK(!containsColor(fromBuffer, {0, 255, 0, 255}));
+
+  CHECK(backend->updateBuffer(buffer, triangle, sizeof(triangle) + 4) ==
+        ov::Status::InvalidArgument);
+  const ov::u32 indices[3] = {0, 1, 2};
+  CHECK(backend->updateBuffer(buffer, green, sizeof(green)) == ov::Status::Ok);
+  resetFrame(*backend);
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, nullptr, 3, buffer, indices, 3) ==
+        ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+  CHECK(containsColor(presentPixels(*hardware), {0, 255, 0, 255}));
+
+  ov::u64 blueTexture = 0;
+  CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, texels, &blueTexture) ==
+        ov::Status::Ok);
+  ov::BackendState textured = drawState();
+  textured.texture = blueTexture;
+  CHECK(backend->restoreState(textured) == ov::Status::Ok);
+  const ov::BackendVertex white[] = {makeVertex(-1, -1, 0, 0xffffffff, 0, 0),
+                                     makeVertex(1, -1, 0, 0xffffffff, 1, 0),
+                                     makeVertex(0, 1, 0, 0xffffffff, 0.5f, 1)};
+  resetFrame(*backend);
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, white, 3) == ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+  CHECK(containsColor(presentPixels(*hardware), {0, 0, 255, 255}));
+
+  ov::BackendState culled = drawState();
+  culled.cull = ov::CullMode::Clockwise;
+  CHECK(backend->restoreState(culled) == ov::Status::Ok);
+  const ov::BackendVertex clockwise[] = {makeVertex(-1, -1, 0, 0xffff0000),
+                                         makeVertex(0, 1, 0, 0xffff0000),
+                                         makeVertex(1, -1, 0, 0xffff0000)};
+  resetFrame(*backend);
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, clockwise, 3) == ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+  CHECK(!containsColor(presentPixels(*hardware), {255, 0, 0, 255}));
+}
+
+void testVulkanFrameReuse() {
+  auto backend = ov::createBackend(ov::BackendKind::Vulkan);
+  CHECK(backend != nullptr);
+  if (!backend || !backend->available()) {
+    std::puts("vulkan frame reuse test: skipped (no Vulkan device)");
+    return;
+  }
+  std::puts("vulkan frame reuse test: running with Vulkan device");
+  CHECK(backend->initialize({64, 64, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
+  auto *hardware = dynamic_cast<ov::VulkanBackend *>(backend.get());
+  CHECK(hardware != nullptr);
+  if (!hardware)
+    return;
+
+  CHECK(backend->restoreState(drawState()) == ov::Status::Ok);
+  CHECK(backend->clear(ov::makeColor(0xff000000), 1.0f) == ov::Status::Ok);
+
+  const ov::BackendVertex redTriangle[] = {makeVertex(-1, -1, 0, 0xffff0000),
+                                           makeVertex(0, -1, 0, 0xffff0000),
+                                           makeVertex(-0.5f, 1, 0, 0xffff0000)};
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, redTriangle, 3) == ov::Status::Ok);
+
+  const ov::u32 blueTexels[4] = {0xff0000ff, 0xff0000ff, 0xff0000ff, 0xff0000ff};
+  ov::u64 texture = 0;
+  CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, blueTexels, &texture) ==
+        ov::Status::Ok);
+  ov::BackendState textured = drawState();
+  textured.texture = texture;
+  CHECK(backend->restoreState(textured) == ov::Status::Ok);
+
+  const ov::BackendVertex whiteTriangle[] = {makeVertex(0, -1, 0, 0xffffffff, 0, 0),
+                                             makeVertex(1, -1, 0, 0xffffffff, 1, 0),
+                                             makeVertex(0.5f, 1, 0, 0xffffffff, 0.5f, 1)};
+  ov::u64 vertexBuffer = 0;
+  CHECK(backend->createBuffer(whiteTriangle, sizeof(whiteTriangle), &vertexBuffer) ==
+        ov::Status::Ok);
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, nullptr, 3, vertexBuffer) ==
+        ov::Status::Ok);
+
+  // Both resources are still referenced by the active frame when they are destroyed.
+  CHECK(backend->destroyResource(texture) == ov::Status::Ok);
+  CHECK(backend->destroyResource(vertexBuffer) == ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+
+  const std::vector<ov::u8> pixels = presentPixels(*hardware);
+  CHECK(containsColor(pixels, {255, 0, 0, 255}));
+  CHECK(containsColor(pixels, {0, 0, 255, 255}));
+}
+
 } // namespace
 
 int main() {
   testFactory();
+  testVulkanBackend();
+  testVulkanFrameReuse();
   testStateRoundTrip();
   testResources();
   testPrimitives();
