@@ -5,7 +5,7 @@ This file records what the current source implements. COM vtables keep the upstr
 | Area | Entry points | What works | What is not covered |
 | --- | --- | --- | --- |
 | Core rasterizer | `ov::Rasterizer`, `ov::Surface` | PAL8, L8, RGB555, RGB565, RGB888, ARGB8888 surfaces; blits with color keys and stretching; clipping; depth testing and writes; nearest/bilinear textures; fog; alpha, additive, and multiply blending; directional and point lights; points, lines, and triangles | Hardware acceleration, shaders, mipmap chains, multisampling |
-| DirectDraw | `DirectDrawCreate`, `DirectDrawCreateEx`, `DirectDrawCreateClipper` | DirectDraw7 object, primary and back surfaces, palettes, clippers, display modes, locks, blits, flips, private data, DDCAPS driver/HEL enumeration, overlay color keys, position and show/hide state | Full DDraw1/2/3/4/5 semantics, overlay compositing and z-order, hardware caps beyond the shared DDCAPS prefix |
+| DirectDraw | `DirectDrawCreate`, `DirectDrawCreateEx`, `DirectDrawCreateClipper` | DirectDraw 1/2/3/4/7 objects with version-correct vtables and arities (Wine ABI ref), QueryInterface across DDraw1-4/7 faces with shared refcount, DirectDrawCreateEx IID dispatch for v1-v4/v7, primary/back surfaces, palettes, clippers, display modes, locks, blits, flips, private data, DDCAPS driver/HEL enumeration, GetAvailableVidMem, RestoreAllSurfaces, TestCooperativeLevel, GetDeviceIdentifier, overlay color keys/position/show/hide state | DDraw5 has no distinct IID in the Wine reference (shares IDirectDraw4 interface/vtable); GetSurfaceFromDC, EnumSurfaces, overlay compositing/z-order, and most non-core DDraw methods remain stubs or unimplemented; no separate DDraw1-4 surface palette interfaces |
 | Direct3D 7 | `Direct3DCreate7` | D3D7 object, device creation, 49-slot device vtable, FVF vertex decoding, draw primitives, vertex-buffer and indexed vertex-buffer draws, transforms, render states, textures, render-state state blocks | Mesh interfaces; state blocks do not capture transforms, viewport, lights or textures |
 | Direct3D 8 | `Direct3DCreate8` | D3D8 object, 97-slot device vtable, 19-slot texture vtable, 14-slot vertex buffer vtable, device creation, display mode and caps, textures, vertex buffers, stream sources, draw primitives | Effects, state blocks, swap chains, volume and cube textures |
 | Direct3D 9 | `Direct3DCreate9` | D3D9 object, 119-slot device vtable, 22-slot texture vtable, the same resource and draw path as D3D8, five-argument `SetStreamSource` | Most D3D9-only device methods, pixel shaders, queries, occlusion state |
@@ -15,7 +15,7 @@ This file records what the current source implements. COM vtables keep the upstr
 
 ## Vtable sizes
 
-`IDirect3D7` has 8 methods, `IDirect3D8` has 16, and `IDirect3D9` has 17. Device vtables have 49, 97, and 119 slots respectively. Texture vtables have 19 slots for D3D8 and 22 for D3D9. Vertex buffer vtables have 9 slots for D3D7 and 14 for D3D8/9.
+`IDirectDraw` v1 has 23 methods, v2 has 24, v3 has 25, v4 has 28, and v7 has 30. `IDirect3D7` has 8 methods, `IDirect3D8` has 16, and `IDirect3D9` has 17. Device vtables have 49, 97, and 119 slots respectively. Texture vtables have 19 slots for D3D8 and 22 for D3D9. Vertex buffer vtables have 9 slots for D3D7 and 14 for D3D8/9.
 
 ## ABI notes
 

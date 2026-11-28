@@ -183,6 +183,37 @@ constexpr u32 DDBD_16 = 0x00000400;
 constexpr u32 DDBD_24 = 0x00000200;
 constexpr u32 DDBD_32 = 0x00000100;
 
+constexpr int MAX_DDDEVICEID_STRING = 512;
+
+struct DeviceIdentifier {
+  char driver[512];
+  char description[512];
+  int64_t driverVersion;
+  u32 vendorId;
+  u32 deviceId;
+  u32 subSysId;
+  u32 revision;
+  Guid deviceIdentifier;
+};
+
+struct DeviceIdentifier2 {
+  char driver[512];
+  char description[512];
+  int64_t driverVersion;
+  u32 vendorId;
+  u32 deviceId;
+  u32 subSysId;
+  u32 revision;
+  Guid deviceIdentifier;
+  u32 whqlLevel;
+};
+
+// Wine ABI reference IIDs for DirectDraw 1-4 (ddraw.h).
+constexpr Guid IID_IDirectDraw1 = {0x6c14db80, 0xa733, 0x11ce, {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
+constexpr Guid IID_IDirectDraw2 = {0xb3a6f3e0, 0x2b43, 0x11cf, {0xa2, 0xde, 0x00, 0xaa, 0x00, 0xb9, 0x33, 0x56}};
+constexpr Guid IID_IDirectDraw3 = {0x618f8ad4, 0x8b7a, 0x11d0, {0x8f, 0xcc, 0x00, 0xc0, 0x4f, 0xd9, 0x18, 0x9d}};
+constexpr Guid IID_IDirectDraw4 = {0x9c59509a, 0x39bd, 0x11d1, {0x8c, 0x4a, 0x00, 0xc0, 0x4f, 0xd9, 0x30, 0xc5}};
+
 } // namespace abi
 
 extern "C" {
