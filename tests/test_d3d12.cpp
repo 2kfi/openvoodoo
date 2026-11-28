@@ -62,10 +62,6 @@ using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
 using Ref = ov::ULONG (*)(void *);
 using NoArgs = ov::HRESULT (*)(void *);
 
-bool fakeEnabled = false;
-ov::BackendKind fakeKind = ov::BackendKind::Vulkan;
-int factoryCalls = 0;
-
 class FakeBackend final : public ov::Backend {
 public:
   explicit FakeBackend(ov::BackendKind kind) : kind_(kind) {}
@@ -419,7 +415,6 @@ void testResourceLifecycle() {
 }
 
 void testCommandReplay() {
-  fakeEnabled = false;
   void *device = nullptr;
   CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) == ov::S_OK);
 
@@ -556,13 +551,8 @@ void testCommandReplay() {
 }
 
 void testStateRoundTrip() {
-  fakeEnabled = true;
-  fakeKind = ov::BackendKind::Vulkan;
-  factoryCalls = 0;
-
   void *device = nullptr;
   CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) == ov::S_OK);
-  CHECK(factoryCalls > 0);
 
   void *allocator = nullptr;
   CHECK(method<ov::HRESULT (*)(void *, ov::u32, const ov::Guid &, void **)>(device, 9)(
@@ -605,58 +595,59 @@ void testStateRoundTrip() {
   CHECK(state.cull == ov::CullMode::CounterClockwise);
   CHECK(state.depthTest && state.depthWrite);
 
-  auto backend = ov::d3d12::selectBackend(nullptr, nullptr);
-  CHECK(backend != nullptr);
-  if (backend) {
-    CHECK(backend->restoreState(state) == ov::Status::Ok);
-    ov::BackendState roundTrip{};
-    CHECK(backend->saveState(&roundTrip) == ov::Status::Ok);
-    CHECK(roundTrip.viewport.left == state.viewport.left);
-    CHECK(roundTrip.scissor.right == state.scissor.right);
-    CHECK(roundTrip.blend == state.blend);
-    CHECK(roundTrip.cull == state.cull);
-    CHECK(roundTrip.depthTest == state.depthTest && roundTrip.depthWrite == state.depthWrite);
-  }
+  // State translation is verified against a directly injected backend. The
+  // real factory is intentionally not replaced: it falls back to Software here.
+  FakeBackend backend(ov::BackendKind::Vulkan);
+  CHECK(backend.restoreState(state) == ov::Status::Ok);
+  ov::BackendState roundTrip{};
+  CHECK(backend.saveState(&roundTrip) == ov::Status::Ok);
+  CHECK(roundTrip.viewport.left == state.viewport.left);
+  CHECK(roundTrip.scissor.right == state.scissor.right);
+  CHECK(roundTrip.blend == state.blend);
+  CHECK(roundTrip.cull == state.cull);
+  CHECK(roundTrip.depthTest == state.depthTest && roundTrip.depthWrite == state.depthWrite);
   CHECK(method<Ref>(pso, 2)(pso) == 0);
   CHECK(method<Ref>(list, 2)(list) == 0);
   CHECK(method<Ref>(allocator, 2)(allocator) == 0);
   CHECK(method<Ref>(device, 2)(device) == 0);
-  fakeEnabled = false;
 }
 
 void testPresentSelection() {
   ov::Surface surface(4, 4, ov::PixelFormat::ARGB8888);
   surface.clear(ov::makeColor(0xff112233));
 
-  fakeEnabled = true;
-  fakeKind = ov::BackendKind::Software;
+  // The real factory is linked from backend.cpp: in this headless build it
+  // rejects Vulkan and falls back to Software with a reason.
   ov::BackendKind selected = ov::BackendKind::Vulkan;
   const char *reason = nullptr;
+  auto best = ov::createBestBackend(&selected, &reason);
+  CHECK(best != nullptr);
+  if (best)
+    CHECK(best->kind() == ov::BackendKind::Software);
+  CHECK(selected == ov::BackendKind::Software);
+  CHECK(reason != nullptr && std::strstr(reason, "Vulkan backend") != nullptr);
+
+  selected = ov::BackendKind::Vulkan;
+  reason = nullptr;
   CHECK(ov::d3d12::selectBackend(&selected, &reason) == nullptr);
   CHECK(selected == ov::BackendKind::Software);
   CHECK(reason != nullptr);
+
   auto software = std::make_unique<FakeBackend>(ov::BackendKind::Software);
   CHECK(ov::d3d12::presentSurface(surface, software.get(), &selected) == ov::E_FAIL);
   CHECK(software->presentCalls == 0);
   CHECK(selected == ov::BackendKind::Software);
 
-  fakeKind = ov::BackendKind::Vulkan;
-  auto hardware = ov::d3d12::selectBackend(&selected, &reason);
-  CHECK(hardware != nullptr);
+  // presentSurface already accepts a Backend*, so the hardware path can be
+  // exercised without replacing the real factory or adding a source hook.
+  FakeBackend hardware(ov::BackendKind::Vulkan);
+  CHECK(ov::d3d12::presentSurface(surface, &hardware, &selected) == ov::S_OK);
   CHECK(selected == ov::BackendKind::Vulkan);
-  CHECK(ov::d3d12::presentSurface(surface, hardware.get(), &selected) == ov::S_OK);
-  CHECK(selected == ov::BackendKind::Vulkan);
-  auto *fake = static_cast<FakeBackend *>(hardware.get());
-  CHECK(fake->presentCalls == 1);
-  CHECK(fake->createTextureCalls >= 1);
-  CHECK(fake->lastDesc.width == 4 && fake->lastDesc.height == 4);
-  CHECK(fake->lastPixels.size() == 64);
+  CHECK(hardware.presentCalls == 1);
+  CHECK(hardware.createTextureCalls >= 1);
+  CHECK(hardware.lastDesc.width == 4 && hardware.lastDesc.height == 4);
+  CHECK(hardware.lastPixels.size() == 64);
   CHECK(ov::d3d12::presentSurface(surface, nullptr, &selected) == ov::E_FAIL);
-
-  fakeEnabled = false;
-  reason = nullptr;
-  CHECK(ov::d3d12::selectBackend(&selected, &reason) == nullptr);
-  CHECK(reason != nullptr);
 }
 
 void testUnmangledExports() {
@@ -675,22 +666,6 @@ void testUnmangledExports() {
 }
 
 } // namespace
-
-// Weak so a real backend factory from backend.cpp wins when linked alongside.
-namespace ov {
-std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason)
-    __attribute__((weak));
-std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason) {
-  ++factoryCalls;
-  if (selected)
-    *selected = fakeEnabled ? fakeKind : BackendKind::Software;
-  if (reason)
-    *reason = fakeEnabled ? "fake backend" : "no fake backend";
-  if (!fakeEnabled)
-    return {};
-  return std::unique_ptr<Backend>(new FakeBackend(fakeKind));
-}
-} // namespace ov
 
 int main() {
   testLayoutAndArity();
