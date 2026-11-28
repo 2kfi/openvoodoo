@@ -1,0 +1,104 @@
+# D3D12 shim feature matrix
+
+Scope: `src/d3d12.cpp`. ABI source of truth: `include/ov/compat/d3d12_abi.h`
+plus the installed MinGW `d3d12.h` for slot order, arity and GUIDs. The shim is
+a compatibility layer over `ov::Backend`, not a D3D12 driver.
+
+## ABI audit
+
+Slot counts and arities were checked against `/usr/x86_64-w64-mingw32/include/d3d12.h`:
+
+| Interface | Slots | Arity source | Result |
+| --- | ---: | --- | --- |
+| `ID3D12Device` | 44 | `ID3D12DeviceVtbl` | exact match |
+| `ID3D12Resource` | 15 | `ID3D12ResourceVtbl` | exact match |
+| `ID3D12DescriptorHeap` | 11 | `ID3D12DescriptorHeapVtbl` | exact match |
+| `ID3D12CommandAllocator` | 9 | `ID3D12CommandAllocatorVtbl` | exact match |
+| `ID3D12CommandList` / `ID3D12GraphicsCommandList` | 60 | `ID3D12GraphicsCommandListVtbl` | exact match |
+| `ID3D12CommandQueue` | 19 | `ID3D12CommandQueueVtbl` | exact match |
+| `ID3D12Debug` | 4 | `ID3D12DebugVtbl` | exact match |
+
+Struct-returning methods (`GetDesc`) count the hidden result pointer; enum-returning
+methods (`GetType`, `GetCompletedValue`) do not. Every unimplemented slot is a
+non-null arity-correct stub returning `E_NOTIMPL`. GUIDs and the published struct
+layouts are asserted in `tests/test_d3d12.cpp`.
+
+Additional interfaces created by this shim follow the same rule:
+`ID3D12PipelineState` (9), `ID3D12RootSignature` (8), `ID3D12Fence` (11),
+`ID3D12QueryHeap` (8) and `ID3D12Heap` (9).
+
+## Implemented
+
+- Device: queue, allocator, graphics/bundle command list, descriptor heap,
+  committed resource, RTV/SRV/UAV/CBV/DSV/sampler descriptor writes, descriptor
+  copies, pipeline state, root signature, heap, fence and query heap creation;
+  descriptor increment size; node count.
+- Resource lifecycle: `Map`, `Unmap`, `GetDesc`, `GetGPUVirtualAddress`.
+  Committed resources own both a CPU mirror surface and, when a hardware backend
+  is available, an `ov::Backend` buffer or texture handle. Handles are destroyed
+  on final release.
+- Command recording: topology (point/line/triangle list and strip/fan), viewport,
+  scissor, vertex/index buffers, render targets, blend/depth/cull state from
+  pipeline state, blend factor, stencil reference, root signature binding,
+  descriptor heaps/tables, resource barriers (no-op), bundles, clear RTV,
+  draw/draw-indexed, buffer/texture copies, resource copy and resolve.
+- Command replay: `ExecuteCommandLists` runs recorded commands synchronously.
+  The CPU mirror is authoritative for `Map` reads. With a hardware backend,
+  state is restored with `Backend::restoreState`, resource mirrors are uploaded
+  and `Backend::draw` is issued using an uploaded `BackendVertex` buffer.
+  After execution the backend state is captured with `Backend::saveState`.
+- Synchronization: fence value get/signal and queue signal/wait use a mutex and
+  condition variable. This is CPU-side synchronization only; it does not model a
+  GPU timeline.
+- Debug: `ID3D12Debug::EnableDebugLayer` is accepted (no layer is loaded).
+- Present: the internal `ov::d3d12::presentSurface` helper uploads the surface
+  and calls `Backend::present` only when a Vulkan backend is available and
+  initialized. A software backend or a missing backend returns `E_FAIL`; the
+  software front surface is never used in this path. D3D12 itself has no present
+  API, so no swap-chain interface is fabricated.
+
+## Explicitly unsupported
+
+Slots are zero-based. All of these keep their exact vtable arity and return
+`E_NOTIMPL`. Nothing returns fabricated GPU results.
+
+| Interface | Slots | Notes |
+| --- | --- | --- |
+| `ID3D12Device` | 3-6, 11, 13, 25-26, 29-35, 37-38, 40-43 | Private data/name, compute PSO, feature support, custom heaps, placed/reserved/shared resources, residency, event markers, tiling, adapter LUID, stable power, command signatures. |
+| `ID3D12Resource` | 3-6, 12-14 | Private data/name, subresource read/write, heap properties. |
+| `ID3D12DescriptorHeap` | 3-6 | Private data/name. |
+| `ID3D12CommandAllocator` | 3-7 | Private data/name, `GetDevice`. |
+| `ID3D12CommandList` | 3-6, 14, 18, 29, 34-42, 45, 47, 49-50, 52-59 | Private data/name, dispatch, compute root signature/tables/constants, stream output, depth-stencil clear, UAV clears, queries, predication, markers, indirect execution. |
+| `ID3D12CommandQueue` | 3-7, 8-9, 11-13, 16-17 | Private data/name, tile mappings, markers, timestamp/clock queries. |
+| `ID3D12PipelineState` | 3-8 | Private data/name, cached blob. |
+| `ID3D12RootSignature` | 3-7 | Private data/name. |
+| `ID3D12Fence` | 3-7, 9 | Private data/name, event signaling (`SetEventOnCompletion`). |
+| `ID3D12QueryHeap` | 3-7 | Private data/name. |
+| `ID3D12Heap` | 3-8 | Private data/name, `GetDesc`. |
+
+Explicit no-ops (documented, not silent): resource barriers and discard; debug
+layer enable; blend factor and stencil reference are recorded but the backend
+blend/stencil equation is fixed. Wireframe pipeline state is rendered as lines
+on the CPU mirror and mapped to line-list drawing on the backend.
+
+## Remaining limitations
+
+- No swap-chain, DXGI or window-system integration exists in this repository;
+  the present helper is the only output entry point this shim owns.
+- GPU descriptor handles are CPU-address tokens used to route root tables; real
+  GPU-visible descriptors are not produced.
+- Root signature blobs and shader bytecode are stored but not compiled; shaders,
+  UAV/SRV sampling and compute dispatch have no backend equivalent yet.
+- MSAA resolve is a whole-resource copy; sampled resources and depth buffers are
+  not represented in `ov::Backend`.
+- The backend factory (`ov::createBestBackend`) is referenced weakly because
+  `include/ov/backend.h` is currently contract-only. Once a backend is linked,
+  the real factory wins; until then hardware present fails with `E_FAIL` rather
+  than falling back to software.
+
+## Tests
+
+`tests/test_d3d12.cpp` checks vtable slot presence/arity, GUIDs, struct sizes and
+field offsets, resource lifecycle, command replay pixels, backend state
+round-trip, present path selection (software rejected, Vulkan accepted) and
+unmangled export lookup.
