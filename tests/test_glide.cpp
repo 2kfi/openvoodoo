@@ -248,6 +248,14 @@ void shutdown() {
 
 bool has(const char *haystack, const char *needle) { return strstr(haystack, needle) != nullptr; }
 
+void assertOnlyReadbackProbeError() {
+  if (g_lfbReadback)
+    assert(ov_glideLastError() == nullptr);
+  else
+    assert(ov_glideLastError() != nullptr &&
+           has(ov_glideLastError(), "hardware back buffer is not CPU readable"));
+}
+
 void testBackendFactoryIntegration() {
   ov::BackendKind selected = ov::BackendKind::Software;
   const char *reason = nullptr;
@@ -605,7 +613,7 @@ void testGlideVersionSurface() {
 
 void testGlideNullArguments() {
   boot();
-  assert(ov_glideLastError() == nullptr);
+  assertOnlyReadbackProbeError();
   grBufferClear(0x112233, 255, GR_ZDEPTHVALUE_FARTHEST);
   grDrawPoint(nullptr);
   grDrawLine(nullptr, nullptr);
@@ -613,7 +621,7 @@ void testGlideNullArguments() {
   grDrawVertexArray(GR_TRIANGLES, 1, nullptr);
   grDrawVertexArrayLinear(GR_TRIANGLES, 1, nullptr, sizeof(GrVertex));
   guDrawTriangleWithClip(nullptr, nullptr, nullptr);
-  assert(ov_glideLastError() == nullptr);
+  assertOnlyReadbackProbeError();
   if (g_lfbReadback) {
     assert(readPixel(20, 20) == 0xff112233u);
   } else {
@@ -626,7 +634,7 @@ void testGlideNullArguments() {
                     GR_ORIGIN_UPPER_LEFT, FXTRUE, nullptr) == FXFALSE);
   assert(grLfbUnlock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER) == FXFALSE);
   assert(grLfbWriteRegion(GR_BUFFER_BACKBUFFER, 0, 0, GR_LFB_SRC_FMT_8888, 1, 1, 4, nullptr) == FXFALSE);
-  assert(ov_glideLastError() == nullptr);
+  assertOnlyReadbackProbeError();
 
   grTexDownloadMipMap(GR_TMU0, 0x4000, 0, nullptr);
   assert(ov_glideLastError() != nullptr &&
