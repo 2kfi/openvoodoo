@@ -601,11 +601,61 @@ void testVulkanBackend() {
   CHECK(!containsColor(presentPixels(*hardware), {255, 0, 0, 255}));
 }
 
+void testVulkanFrameReuse() {
+  auto backend = ov::createBackend(ov::BackendKind::Vulkan);
+  CHECK(backend != nullptr);
+  if (!backend || !backend->available()) {
+    std::puts("vulkan frame reuse test: skipped (no Vulkan device)");
+    return;
+  }
+  std::puts("vulkan frame reuse test: running with Vulkan device");
+  CHECK(backend->initialize({64, 64, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
+  auto *hardware = dynamic_cast<ov::VulkanBackend *>(backend.get());
+  CHECK(hardware != nullptr);
+  if (!hardware)
+    return;
+
+  CHECK(backend->restoreState(drawState()) == ov::Status::Ok);
+  CHECK(backend->clear(ov::makeColor(0xff000000), 1.0f) == ov::Status::Ok);
+
+  const ov::BackendVertex redTriangle[] = {makeVertex(-1, -1, 0, 0xffff0000),
+                                           makeVertex(0, -1, 0, 0xffff0000),
+                                           makeVertex(-0.5f, 1, 0, 0xffff0000)};
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, redTriangle, 3) == ov::Status::Ok);
+
+  const ov::u32 blueTexels[4] = {0xff0000ff, 0xff0000ff, 0xff0000ff, 0xff0000ff};
+  ov::u64 texture = 0;
+  CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, blueTexels, &texture) ==
+        ov::Status::Ok);
+  ov::BackendState textured = drawState();
+  textured.texture = texture;
+  CHECK(backend->restoreState(textured) == ov::Status::Ok);
+
+  const ov::BackendVertex whiteTriangle[] = {makeVertex(0, -1, 0, 0xffffffff, 0, 0),
+                                             makeVertex(1, -1, 0, 0xffffffff, 1, 0),
+                                             makeVertex(0.5f, 1, 0, 0xffffffff, 0.5f, 1)};
+  ov::u64 vertexBuffer = 0;
+  CHECK(backend->createBuffer(whiteTriangle, sizeof(whiteTriangle), &vertexBuffer) ==
+        ov::Status::Ok);
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, nullptr, 3, vertexBuffer) ==
+        ov::Status::Ok);
+
+  // Both resources are still referenced by the active frame when they are destroyed.
+  CHECK(backend->destroyResource(texture) == ov::Status::Ok);
+  CHECK(backend->destroyResource(vertexBuffer) == ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+
+  const std::vector<ov::u8> pixels = presentPixels(*hardware);
+  CHECK(containsColor(pixels, {255, 0, 0, 255}));
+  CHECK(containsColor(pixels, {0, 0, 255, 255}));
+}
+
 } // namespace
 
 int main() {
   testFactory();
   testVulkanBackend();
+  testVulkanFrameReuse();
   testStateRoundTrip();
   testResources();
   testPrimitives();

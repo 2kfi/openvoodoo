@@ -144,7 +144,7 @@ struct DeviceFunctions {
 
   bool load(PFN_vkGetDeviceProcAddr getProcAddr, VkDevice device, std::string *missing) {
 #define OV_VK_LOAD(member, entry)                                                  \
-  member = reinterpret_cast<PFN_vk##entry>(getProcAddr(device, #entry));           \
+  member = reinterpret_cast<PFN_vk##entry>(getProcAddr(device, "vk" #entry));      \
   if (!member) {                                                                   \
     *missing = #entry;                                                             \
     return false;                                                                  \
@@ -1384,10 +1384,10 @@ struct VulkanBackend::Impl {
                     state.depthTest, state.depthWrite};
     if (state.cull == CullMode::Clockwise) {
       key.cull = VK_CULL_MODE_BACK_BIT;
-      key.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+      key.frontFace = VK_FRONT_FACE_CLOCKWISE;
     } else if (state.cull == CullMode::CounterClockwise) {
       key.cull = VK_CULL_MODE_BACK_BIT;
-      key.frontFace = VK_FRONT_FACE_CLOCKWISE;
+      key.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     }
     auto found = pipelines.find(key);
     if (found != pipelines.end())
@@ -1652,7 +1652,8 @@ Status VulkanBackend::createBuffer(const void *data, size_t bytes, u64 *handle) 
   if (status != Status::Ok)
     return status;
   resource.size = bytes;
-  status = impl_->uploadBuffer(resource.buffer, data, bytes);
+  const std::vector<u8> zeroData(data ? 0 : bytes, 0);
+  status = impl_->uploadBuffer(resource.buffer, data ? data : zeroData.data(), bytes);
   if (status != Status::Ok) {
     impl_->destroyResourceObject(resource);
     return status;
