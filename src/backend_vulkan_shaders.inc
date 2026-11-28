@@ -1,7 +1,7 @@
 #pragma once
 
-// SPIR-V generated locally with glslangValidator 11.16.6 from our own GLSL.
-// Source GLSL is kept beside this file in the commit message; do not hand-edit.
+// Self-contained SPIR-V blobs generated locally from project-authored GLSL.
+// No vendor or third-party shader source is embedded; do not hand-edit.
 
 const uint32_t kVertexSpirv[] = {
     0x07230203, 0x00010000, 0x0008000b, 0x00000118, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,
