@@ -8,7 +8,7 @@ Status meanings:
 | Unsupported | Arity-correct stub or explicit E_NOTIMPL; no useful behavior is provided. |
 | Hardware-only | Unimplemented behavior whose correct semantics require GPU/driver/WSI (adapter, residency, fence, shared handle, query timing, frame statistics, scanout). The source still uses a stub or zero placeholder; this is a gap, not an implementation. CPU-side objects that only mimic such behavior are `Approximated` or `Implemented` with an explicit CPU-only note. |
 
-Method names and slot order come from the installed MinGW-w64 headers (`ddraw.h`, `d3d.h`, `d3d8.h`, `d3d9.h`, `d3d10.h`, `d3d11.h`, `d3d12.h`, `dxgi.h`, `d3d12sdklayers.h`). Source vtable setters in `src/*.cpp` define which slots are assigned; all other slots use the arity-correct stubs in `include/ov/compat/com_stubs.h` or the D3D10 typed stubs in `src/d3d10.cpp`.
+Method names and slot order come from the installed MinGW-w64 headers (`ddraw.h`, `d3d.h`, `d3d8.h`, `d3d9.h`, `d3d10.h`, `d3d11.h`, `d3d12.h`, `dxgi.h`, `d3d12sdklayers.h`). D3D8 is UNVERIFIED: no authoritative Microsoft `d3d8.h` was found in the checked sources, so its rows are MinGW-w64-derived and exact-ABI parity is not claimed. Source vtable setters in `src/*.cpp` define which slots are assigned; all other slots use the arity-correct stubs in `include/ov/compat/com_stubs.h` or the D3D10 typed stubs in `src/d3d10.cpp`.
 No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were cross-checked against local headers; runtime behavior is a simplified software shim.
 ## Counts
 | API / area | Vtable slots | Export/wrapper rows | Total rows | Implemented | Approximated | Unsupported | Hardware-only |
