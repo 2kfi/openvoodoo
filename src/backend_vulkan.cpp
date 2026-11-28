@@ -77,7 +77,6 @@ VkClearValue colorClear(const Color &color) {
 }
 
 struct DeviceFunctions {
-  PFN_vkCreateDevice createDevice = nullptr;
   PFN_vkDestroyDevice destroyDevice = nullptr;
   PFN_vkCreateBuffer createBuffer = nullptr;
   PFN_vkDestroyBuffer destroyBuffer = nullptr;
@@ -150,7 +149,6 @@ struct DeviceFunctions {
     *missing = #entry;                                                             \
     return false;                                                                  \
   }
-    OV_VK_LOAD(createDevice, CreateDevice)
     OV_VK_LOAD(destroyDevice, DestroyDevice)
     OV_VK_LOAD(createBuffer, CreateBuffer)
     OV_VK_LOAD(destroyBuffer, DestroyBuffer)
@@ -596,14 +594,15 @@ struct VulkanBackend::Impl {
     if (bytes == 0)
       return Status::Ok;
     void *mapped = nullptr;
-    VkResult result = fn.mapMemory(device, host.memory, 0, bytes, 0, &mapped);
+    VkResult result = fn.mapMemory(device, host.memory, 0, VK_WHOLE_SIZE, 0, &mapped);
     if (result != VK_SUCCESS)
       return check(result, "vkMapMemory");
     std::memcpy(mapped, data, bytes);
     VkMappedMemoryRange range{};
     range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
     range.memory = host.memory;
-    range.size = bytes;
+    // Non-coherent flushes must cover whole atom multiples; the whole allocation is safe.
+    range.size = VK_WHOLE_SIZE;
     result = fn.flushMappedMemoryRanges(device, 1, &range);
     fn.unmapMemory(device, host.memory);
     return check(result, "vkFlushMappedMemoryRanges");
@@ -1156,7 +1155,8 @@ struct VulkanBackend::Impl {
         fn.destroyFence(device, presentFence, nullptr);
       if (commandPool)
         fn.destroyCommandPool(device, commandPool, nullptr);
-      fn.destroyDevice(device, nullptr);
+      if (fn.destroyDevice)
+        fn.destroyDevice(device, nullptr);
       device = nullptr;
     }
     if (instance && destroyInstance)
@@ -1319,6 +1319,19 @@ struct VulkanBackend::Impl {
     if (resource.memory)
       fn.freeMemory(device, resource.memory, nullptr);
     resource = Resource{};
+  }
+
+  Status flushActiveFrame() {
+    if (!frameRecording || !frameCommand)
+      return Status::Ok;
+    if (renderPassActive) {
+      fn.cmdEndRenderPass(frameCommand);
+      renderPassActive = false;
+    }
+    VkCommandBuffer command = frameCommand;
+    frameCommand = nullptr;
+    frameRecording = false;
+    return submitOneShot(command, presentFence);
   }
 
   Status ensureRecording() {
@@ -1620,6 +1633,9 @@ Status VulkanBackend::updateTexture(u64 handle, int width, int height, const voi
   if (!data || width <= 0 || height <= 0 || width > resource.width || height > resource.height)
     return impl_->failWith("Invalid texture update dimensions", Status::InvalidArgument);
 
+  Status status = impl_->flushActiveFrame();
+  if (status != Status::Ok)
+    return status;
   const std::vector<u8> rgba = impl_->convertTexture(width, height, resource.format, data);
   return impl_->uploadTextureRegion(resource, width, height, rgba.data());
 }
@@ -1658,6 +1674,9 @@ Status VulkanBackend::updateBuffer(u64 handle, const void *data, size_t bytes) {
     return impl_->failWith("Handle is a Vulkan texture, not a buffer", Status::Unsupported);
   if (!data || bytes == 0 || bytes > resource.size)
     return impl_->failWith("Invalid buffer update size", Status::InvalidArgument);
+  Status status = impl_->flushActiveFrame();
+  if (status != Status::Ok)
+    return status;
   return impl_->uploadBuffer(resource.buffer, data, bytes);
 }
 
@@ -1667,6 +1686,9 @@ Status VulkanBackend::destroyResource(u64 handle) {
   auto found = impl_->resources.find(handle);
   if (found == impl_->resources.end())
     return impl_->failWith("Unknown Vulkan resource handle", Status::InvalidArgument);
+  Status status = impl_->flushActiveFrame();
+  if (status != Status::Ok)
+    return status;
   impl_->fn.deviceWaitIdle(impl_->device);
   impl_->destroyResourceObject(found->second);
   impl_->resources.erase(found);
@@ -1761,6 +1783,11 @@ Status VulkanBackend::draw(BackendPrimitive primitive, const BackendVertex *vert
   if (!validPrimitive)
     return impl_->failWith("Unsupported Vulkan primitive", Status::Unsupported);
 
+  // Vertex, index and uniform staging cannot be reused until the prior frame's fence completes.
+  Status status = impl_->flushActiveFrame();
+  if (status != Status::Ok)
+    return status;
+
   VkBuffer vertexHandle = 0;
   if (vertexBuffer != 0) {
     auto found = impl_->resources.find(vertexBuffer);
@@ -1804,7 +1831,7 @@ Status VulkanBackend::draw(BackendPrimitive primitive, const BackendVertex *vert
     texture = &found->second;
   }
 
-  Status status = impl_->ensureRecording();
+  status = impl_->ensureRecording();
   if (status != Status::Ok)
     return status;
   status = impl_->ensureRenderPass();

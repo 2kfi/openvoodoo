@@ -16,6 +16,7 @@
 
 #define VK_FALSE 0U
 #define VK_TRUE 1U
+#define VK_WHOLE_SIZE (~0ULL)
 
 #define OV_VK_DEFINE_HANDLE(name) struct name##_T; typedef struct name##_T *name
 

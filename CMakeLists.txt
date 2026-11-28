@@ -52,7 +52,28 @@ target_link_libraries(ov_d3d12_tests PRIVATE openvoodoo ov_core)
 target_compile_options(ov_d3d12_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME d3d12 COMMAND ov_d3d12_tests)
 
+# Shim tests perform required setup inside assert(), so Release must keep asserts.
+add_executable(ov_d3d10_tests tests/test_d3d10.cpp)
+target_link_libraries(ov_d3d10_tests PRIVATE openvoodoo ov_core)
+target_compile_options(ov_d3d10_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME d3d10 COMMAND ov_d3d10_tests)
+
+add_executable(ov_d3d11_tests tests/test_d3d11.cpp)
+target_link_libraries(ov_d3d11_tests PRIVATE openvoodoo ov_core)
+target_compile_options(ov_d3d11_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME d3d11 COMMAND ov_d3d11_tests)
+
+add_executable(ov_ddraw_tests tests/test_ddraw.cpp)
+target_link_libraries(ov_ddraw_tests PRIVATE openvoodoo ov_core)
+target_compile_options(ov_ddraw_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME ddraw COMMAND ov_ddraw_tests)
+
 add_executable(ov_glide_tests tests/test_glide.cpp)
 target_link_libraries(ov_glide_tests PRIVATE openvoodoo ov_core)
-target_compile_options(ov_glide_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(ov_glide_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME glide COMMAND ov_glide_tests)
+
+add_executable(ov_app_corpus_tests tests/test_app_corpus.cpp)
+target_link_libraries(ov_app_corpus_tests PRIVATE openvoodoo ov_core)
+target_compile_options(ov_app_corpus_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME app_corpus COMMAND ov_app_corpus_tests)
