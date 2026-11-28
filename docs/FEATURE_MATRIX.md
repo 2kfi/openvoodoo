@@ -14,16 +14,16 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | API / area | Vtable slots | Export/wrapper rows | Total rows | Implemented | Approximated | Unsupported | Hardware-only |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | DirectDraw | 195 | 3 | 198 | 61 | 45 | 92 | 0 |
-| Direct3D 7 | 66 | 1 | 67 | 34 | 11 | 22 | 0 |
-| Direct3D 8 | 157 | 1 | 158 | 39 | 17 | 101 | 1 |
-| Direct3D 9 | 189 | 1 | 190 | 45 | 19 | 125 | 1 |
-| Direct3D 10 | 201 | 2 | 203 | 58 | 19 | 122 | 4 |
+| Direct3D 7 | 66 | 1 | 67 | 35 | 11 | 21 | 0 |
+| Direct3D 8 | 157 | 1 | 158 | 41 | 18 | 98 | 1 |
+| Direct3D 9 | 189 | 1 | 190 | 48 | 19 | 122 | 1 |
+| Direct3D 10 | 201 | 2 | 203 | 65 | 24 | 110 | 4 |
 | Direct3D 11 | 289 | 2 | 291 | 83 | 34 | 170 | 4 |
 | Direct3D 12 | 207 | 2 | 209 | 85 | 19 | 88 | 17 |
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **490** | **197** | **723** | **27** |
+| **Total** | **1304** | **133** | **1437** | **503** | **203** | **704** | **27** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the rows below remain the authoritative snapshot from `docs/FEATURE_MATRIX_DRAW.md` and were not re-scored in this docs-only pass.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
@@ -295,7 +295,7 @@ D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are sof
 | Direct3D 7 device | 23 | `EndStateBlock` | Approximated | `src/d3d.cpp:578` `deviceEndStateBlock` | Captures render states, texture-stage states and FVF only |
 | Direct3D 7 device | 24 | `PreLoad` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 7 device | 25 | `DrawPrimitive` | Implemented | `src/d3d.cpp:913` `deviceDrawPrimitive7` | FVF-decoded software draw path |
-| Direct3D 7 device | 26 | `DrawIndexedPrimitive` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 7 device | 26 | `DrawIndexedPrimitive` | Implemented | `src/d3d.cpp:3910` `deviceDrawIndexedPrimitive7` | Validates 16-bit indices and submits an FVF-decoded indexed software draw |
 | Direct3D 7 device | 27 | `SetClipStatus` | Implemented | `src/d3d.cpp:302` `deviceSetClipStatus` | Stores clip status |
 | Direct3D 7 device | 28 | `GetClipStatus` | Implemented | `src/d3d.cpp:309` `deviceGetClipStatus` | Returns stored clip status |
 | Direct3D 7 device | 29 | `DrawPrimitiveStrided` | Implemented | `src/d3d.cpp:1065` `deviceDrawPrimitiveStrided` | FVF-decoded software draw path |
@@ -383,7 +383,7 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 device | 21 | `CreateVolumeTexture` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 22 | `CreateCubeTexture` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 23 | `CreateVertexBuffer` | Implemented | `src/d3d.cpp:1238` `makeVertexBuffer8` | Creates a software vertex buffer object |
-| Direct3D 8 device | 24 | `CreateIndexBuffer` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 24 | `CreateIndexBuffer` | Implemented | `src/d3d.cpp:4959` `makeIndexBuffer8` | Validates 16/32-bit format and creates an attached software index buffer |
 | Direct3D 8 device | 25 | `CreateRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 26 | `CreateDepthStencilSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 27 | `CreateImageSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -430,9 +430,9 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 device | 68 | `SetCurrentTexturePalette` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 69 | `GetCurrentTexturePalette` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 70 | `DrawPrimitive` | Implemented | `src/d3d.cpp:976` `deviceDrawPrimitive` | FVF-decoded software draw path |
-| Direct3D 8 device | 71 | `DrawIndexedPrimitive` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 71 | `DrawIndexedPrimitive` | Approximated | `src/d3d.cpp:3784` `drawIndexed8` | Decodes and submits bound-index draws, but D3D8 `SetIndices` (slot 85) is a stub so no index buffer can be bound via D3D8 |
 | Direct3D 8 device | 72 | `DrawPrimitiveUP` | Implemented | `src/d3d.cpp:992` `deviceDrawPrimitiveUP` | FVF-decoded software draw path |
-| Direct3D 8 device | 73 | `DrawIndexedPrimitiveUP` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 73 | `DrawIndexedPrimitiveUP` | Implemented | `src/d3d.cpp:3821` `drawIndexedUP8` | Validates ranges and submits an FVF-decoded indexed software draw from user pointers |
 | Direct3D 8 device | 74 | `ProcessVertices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 75 | `CreateVertexShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 76 | `SetVertexShader` | Implemented | `src/d3d.cpp:525` `deviceSetFVF` | Stores/returns FVF |
@@ -566,7 +566,7 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 24 | `CreateVolumeTexture` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 25 | `CreateCubeTexture` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 26 | `CreateVertexBuffer` | Implemented | `src/d3d.cpp:1247` `makeVertexBuffer9` | Creates a software vertex buffer object |
-| Direct3D 9 device | 27 | `CreateIndexBuffer` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 27 | `CreateIndexBuffer` | Implemented | `src/d3d.cpp:4985` `makeIndexBuffer9` | Validates 16/32-bit format and creates/registers a software index buffer |
 | Direct3D 9 device | 28 | `CreateRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 29 | `CreateDepthStencilSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 30 | `UpdateSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -621,9 +621,9 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 79 | `SetNPatchMode` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 80 | `GetNPatchMode` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 81 | `DrawPrimitive` | Implemented | `src/d3d.cpp:976` `deviceDrawPrimitive` | FVF-decoded software draw path |
-| Direct3D 9 device | 82 | `DrawIndexedPrimitive` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 82 | `DrawIndexedPrimitive` | Implemented | `src/d3d.cpp:4347` `deviceDrawIndexedPrimitive9` | Decodes 16/32-bit bound indices, validates ranges and submits an indexed software draw |
 | Direct3D 9 device | 83 | `DrawPrimitiveUP` | Implemented | `src/d3d.cpp:992` `deviceDrawPrimitiveUP` | FVF-decoded software draw path |
-| Direct3D 9 device | 84 | `DrawIndexedPrimitiveUP` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 84 | `DrawIndexedPrimitiveUP` | Implemented | `src/d3d.cpp:4388` `deviceDrawIndexedPrimitiveUP9` | Decodes user-pointer indices, validates ranges and submits an indexed software draw |
 | Direct3D 9 device | 85 | `ProcessVertices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 86 | `CreateVertexDeclaration` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 87 | `SetVertexDeclaration` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -741,30 +741,30 @@ D3D10 device, DXGI swapchain, buffer, Texture2D, RTV/DSV/SRV and four state-obje
 | D3D10 device | 5 | `PSSetShader` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 6 | `PSSetSamplers` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 7 | `VSSetShader` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 8 | `DrawIndexed` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 9 | `Draw` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
+| D3D10 device | 8 | `DrawIndexed` | Implemented | `src/d3d10.cpp:1129` `deviceDrawIndexed` | Decodes 16/32-bit indices and draws through Backend; fixed vertex layout and back-buffer RTV only |
+| D3D10 device | 9 | `Draw` | Implemented | `src/d3d10.cpp:1119` `deviceDraw` | Builds vertices from bound slot 0 and draws through Backend; fixed BackendVertex layout only |
 | D3D10 device | 10 | `PSSetConstantBuffers` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 11 | `IASetInputLayout` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 12 | `IASetVertexBuffers` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 13 | `IASetIndexBuffer` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
+| D3D10 device | 11 | `IASetInputLayout` | Approximated | `src/d3d10.cpp:1101` `deviceIASetInputLayout` | Stores the layout object only; vertex decoding remains fixed |
+| D3D10 device | 12 | `IASetVertexBuffers` | Implemented | `src/d3d10.cpp:1085` `deviceIASetVertexBuffers` | Stores buffers, strides and offsets for up to 16 slots; draw path reads slot 0 only |
+| D3D10 device | 13 | `IASetIndexBuffer` | Implemented | `src/d3d10.cpp:1095` `deviceIASetIndexBuffer` | Stores buffer, format and offset for DrawIndexed |
 | D3D10 device | 14 | `DrawIndexedInstanced` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 15 | `DrawInstanced` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 16 | `GSSetConstantBuffers` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 17 | `GSSetShader` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 18 | `IASetPrimitiveTopology` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
+| D3D10 device | 18 | `IASetPrimitiveTopology` | Implemented | `src/d3d10.cpp:1082` `deviceIASetPrimitiveTopology` | Stores topology translated for Draw/DrawIndexed; unsupported values fall back on draw |
 | D3D10 device | 19 | `VSSetShaderResources` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 20 | `VSSetSamplers` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 21 | `SetPredication` | Hardware-only | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Correct behavior needs GPU/driver/WSI; no backend at this commit |
 | D3D10 device | 22 | `GSSetShaderResources` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 23 | `GSSetSamplers` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 24 | `OMSetRenderTargets` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 25 | `OMSetBlendState` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 26 | `OMSetDepthStencilState` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
+| D3D10 device | 24 | `OMSetRenderTargets` | Approximated | `src/d3d10.cpp:1044` `deviceOMSetRenderTargets` | Stores RTVs/DSV with retained handles; draws require a back-buffer RTV and ignore depth-stencil |
+| D3D10 device | 25 | `OMSetBlendState` | Approximated | `src/d3d10.cpp:1071` `deviceOMSetBlendState` | Stores state and maps supported blend ops; blend factor and sample mask are not applied |
+| D3D10 device | 26 | `OMSetDepthStencilState` | Approximated | `src/d3d10.cpp:1077` `deviceOMSetDepthStencilState` | Maps depth enable/write only; stencil ops and stencil ref are not applied |
 | D3D10 device | 27 | `SOSetTargets` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 28 | `DrawAuto` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 29 | `RSSetState` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 30 | `RSSetViewports` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 31 | `RSSetScissorRects` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
+| D3D10 device | 29 | `RSSetState` | Approximated | `src/d3d10.cpp:1054` `deviceRSSetState` | Maps cull mode and scissor enable only; fill mode and depth bias ignored |
+| D3D10 device | 30 | `RSSetViewports` | Implemented | `src/d3d10.cpp:1058` `deviceRSSetViewports` | Stores up to 16 viewports; first viewport is mapped to BackendState |
+| D3D10 device | 31 | `RSSetScissorRects` | Implemented | `src/d3d10.cpp:1063` `deviceRSSetScissorRects` | Stores up to 16 rects; first rect is mapped when scissor is enabled |
 | D3D10 device | 32 | `CopySubresourceRegion` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 33 | `CopyResource` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 34 | `UpdateSubresource` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
@@ -1729,13 +1729,13 @@ This documentation refresh did not run a build or ctest; no runtime result from 
 No dgVoodoo2 binaries, runtime traces or equivalence suite were used. This matrix claims source-level coverage only.
 ## Hardware and backend status
 - `include/ov/backend.h` defines the `Backend` contract; `src/backend_software.cpp` and `src/backend_vulkan.cpp` implement the software and runtime-loaded Vulkan backends. `createBackend(BackendKind::Vulkan)` now returns `createVulkanBackend()`, and `ov::createBestBackend` selects Vulkan when `available()` is true, falling back to Software with a `Vulkan backend: <reason>` string otherwise. The Vulkan backend requires `initialize()` before drawing. No row was promoted to `Implemented` solely because the backend merged; `Unsupported`, `Approximated` and `Hardware-only` rows keep their recorded status unless source and tests justify a change.
-- Host probe on this machine: `libvulkan.so.1` is present but no hardware GPU ICD is installed; without `VK_ICD_FILENAMES`, a minimal `vkCreateInstance` returns `-9` (`VK_ERROR_INCOMPATIBLE_DRIVER`) and `ov::createBackend(Vulkan)->available()` is false. A bundled SwiftShader software ICD is available at `/opt/vscodium-bin/vk_swiftshader_icd.json` (also under `/opt/brave-origin-bin` and `/usr/lib/electron42`); with `VK_ICD_FILENAMES` set to that file, `available()` is true and reports `Vulkan device detected; initialize() required before drawing`. This enables real Vulkan API and offscreen render tests under SwiftShader; GPU/driver-specific behavior and performance remain unverified.
+- Host probe on this machine: `libvulkan.so.1` is present but no hardware GPU ICD is installed; without `VK_ICD_FILENAMES`, a minimal `vkCreateInstance` returns `-9` (`VK_ERROR_INCOMPATIBLE_DRIVER`) and `ov::createBackend(Vulkan)->available()` is false. A host-provided SwiftShader ICD (not repo-bundled) is available at `/opt/vscodium-bin/vk_swiftshader_icd.json` (also under `/opt/brave-origin-bin` and `/usr/lib/electron42`); with `VK_ICD_FILENAMES` set to that file, `available()` is true and reports `Vulkan device detected; initialize() required before drawing`. This enables real Vulkan API and offscreen render tests under SwiftShader; GPU/driver-specific behavior and performance remain unverified.
 - `Backend::present`, D3D10/11 `IDXGISwapChain::Present`, D3D8/9 `Present` and Glide `grBufferSwap` are documented as offscreen present or CPU surface-swap paths. With the SwiftShader ICD, Vulkan present is still offscreen with explicit readback (`Backend::readback`), not WSI/window presentation; these paths are not reported as hardware output.
 - Explicit CPU/Vulkan readback (`Map`, `grLfbReadRegion`, D3D12 `Map`, `Backend::readback`) is an offscreen copy. Vulkan exposes no WSI front surface through `ov::Backend`; `frontSurface()` may be null and a mapped mirror may be stale, so this is not GPU/WSI presentation.
 - Tests using a fake or injected `Backend` validate routing and state translation only; SwiftShader tests exercise real Vulkan API/offscreen rendering but not hardware-GPU behavior. CPU-side fences, heaps, counters and query objects do not model a GPU timeline or produce GPU results.
 ## Gaps and risk flags
 - DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, D3D10/11/12, Glide and the app corpus are all merged; their rows were carried forward, and selected placeholder methods were re-scored here. DDraw5 still shares the IDirectDraw4 vtable; DDraw1-4 surface/palette interfaces are not separate from the shared 49-slot surface table.
-- D3D10 has no shaders, effects, input layouts, depth buffer, multisampling, index buffers, UAVs, queries or window output; Present copies to an internal front surface only.
+- D3D10 has no shaders, effects, input-layout semantics, depth buffer, multisampling, UAVs, queries or window output; Draw/DrawIndexed consume bound buffers with fixed layout only, and Present copies to an internal front surface only.
 - D3D11 has opaque shaders, no compute/deferred contexts, no real depth/stencil buffer, fixed vertex decoding and CPU-mirror `Map(READ)`. Slot 3/7 swapchain assignment mismatch is recorded in the rows and needs an ABI fix.
 - D3D12 has no GPU execution or GPU timeline. Fence signal/wait and heaps are CPU-side objects; descriptor handles are CPU address tokens; there is no swapchain/DXGI, shader compilation, real resolve or GPU query result.
 - Glide uses redirected but fixed `GrVertex`, one bound TMU, a shared RGB blend mode, a linearized fog table, no real retrace and no WSI buffer swap. `grBufferSwap` submits through `Backend::present` only.

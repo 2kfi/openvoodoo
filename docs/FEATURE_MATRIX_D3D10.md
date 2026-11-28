@@ -18,7 +18,7 @@ layouts. The shim is a compatibility layer over `ov::Backend`, not a D3D10 drive
 GUIDs and key struct sizes/offsets are asserted in `tests/test_d3d10.cpp`.
 Every unwired slot is a non-null arity-correct stub returning `E_NOTIMPL`.
 
-## Implemented
+## Implemented and approximated
 
 - Device creation/exports: `D3D10CreateDevice`, `D3D10CreateDeviceAndSwapChain`
   (unmangled). Device reports `D3D10_SDK_VERSION`; `GetCreationFlags` always
@@ -32,6 +32,10 @@ Every unwired slot is a non-null arity-correct stub returning `E_NOTIMPL`.
   state creation, `OMSetRenderTargets`, `OMSetBlendState`, `OMSetDepthStencilState`,
   `RSSetState`, `RSSetViewports`, `RSSetScissorRects`, `IASetPrimitiveTopology`,
   `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetInputLayout` (stored), `ClearState`, `Flush`.
+  In the feature matrix `IASetInputLayout`, `OMSetRenderTargets`, `OMSetBlendState`,
+  `OMSetDepthStencilState` and `RSSetState` are `Approximated`: state is stored and
+  only partially mapped (no layout semantics, no depth-stencil use in draws,
+  blend factor/mask and stencil ref ignored, fill mode and depth bias ignored).
 - Rendering: `ClearRenderTargetView` clears CPU mirror and, when backend path is
   active, translates to `ov::Backend::clear` with `ov::BackendState`. `ClearDepthStencilView`
   clears depth/stencil mirror for supported formats. `Draw`/`DrawIndexed` build
@@ -47,20 +51,24 @@ Every unwired slot is a non-null arity-correct stub returning `E_NOTIMPL`.
 
 `SwapChain::Present` routes through `ov::Backend`:
 
-- **Hardware path**: when `ov::createBestBackend` selects `BackendKind::Vulkan`
-  and initialization succeeds through that real backend, `hardwarePresentPath` is
-  true and `presentPath="hardware"`. Present calls `Backend::present()` with no
-  `ov::Surface` copy on this path.
+- **Vulkan path (may be SwiftShader software; not hardware-GPU validation)**: when
+  `ov::createBestBackend` selects `BackendKind::Vulkan`
+  and initialization succeeds through that real backend, the source sets
+  `hardwarePresentPath` to true and `presentPath="hardware"`. That string is a
+  source label for any initialized Vulkan backend, including a software ICD.
+  Present calls `Backend::present()` with no `ov::Surface` copy on this path.
 - **Software fallback**: when the real factory selects software, or Vulkan is
   unavailable/fails to initialize on this host, the shim uses the factory/software
   backend when usable, otherwise the embedded local `SoftwareBackend` as a last
   resort. `presentPath="software-fallback"` and reason is prefixed
-  `Vulkan backend:` (factory reason). Hardware is never reported when Vulkan is
-  unavailable on an ICD-less host.
+  `Vulkan backend:` (factory reason). The source emits the `"hardware"` label
+  only when a Vulkan backend initializes; on an ICD-less host it does not.
 
 `OV_EXPORT const char *OV_STDCALL D3D10GetSwapChainPresentPath(void *swapChain)`
 reports the last present path string for the swapchain (`"hardware"`,
-`"software-fallback"`, `"error:..."`, or `"none"`).
+`"software-fallback"`, `"error:..."`, or `"none"`). The `"hardware"` value is
+the source label for the Vulkan path, not evidence of a hardware GPU or WSI
+presentation.
 
 ## Explicitly unsupported / limitations
 
@@ -75,8 +83,9 @@ reports the last present path string for the swapchain (`"hardware"`,
   not silently fabricated as full D3D10 fidelity.
 - Real Vulkan hardware present is not exercisable on this ICD-less host; the
   observed runtime path is truthful `software-fallback` with factory reason.
-  An injected Vulkan backend test proves the hardware present path uses the
-  selected backend without the software Surface mirror.
+  An injected Vulkan backend test proves the Vulkan present path uses the
+  selected backend without the software Surface mirror; it does not validate
+  hardware-GPU execution or WSI presentation.
 - `ResolveSubresource`, `CopyResource`, `CopySubresourceRegion`, `GenerateMips`,
   multisample resolve, and format conversion beyond basic RGBA8/BGRA8/RGBA16F/R32F
   paths are limited or stubbed.
