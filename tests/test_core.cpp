@@ -1417,6 +1417,91 @@ void testD3d7DeviceMethods() {
   CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
 }
 
+void testDraw2345Abi() {
+  using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+  using Release = ov::ULONG (*)(void *);
+  using AddRef = ov::ULONG (*)(void *);
+  using SetDisplayMode5 = ov::HRESULT (*)(void *, ov::u32, ov::u32, ov::u32, ov::u32, ov::u32);
+  using GetAvailableVidMem = ov::HRESULT (*)(void *, void *, ov::u32 *, ov::u32 *);
+  using GetSurfaceFromDC = ov::HRESULT (*)(void *, void *, void **);
+  using NoArgs = ov::HRESULT (*)(void *);
+  using GetDeviceIdentifier4 = ov::HRESULT (*)(void *, ov::abi::DeviceIdentifier *, ov::u32);
+  using GetCaps = ov::HRESULT (*)(void *, void *, void *);
+
+  // DirectDrawCreateEx can return v2/v3/v4 faces.
+  void *dd2 = nullptr;
+  CHECK(ov::DirectDrawCreateEx(nullptr, &dd2, ov::abi::IID_IDirectDraw2, nullptr) == ov::S_OK);
+  CHECK(dd2 != nullptr);
+
+  void *dd3 = nullptr;
+  CHECK(method<Query>(dd2, 0)(dd2, ov::abi::IID_IDirectDraw3, &dd3) == ov::S_OK);
+  CHECK(dd3 != nullptr);
+  void *dd4 = nullptr;
+  CHECK(method<Query>(dd3, 0)(dd3, ov::abi::IID_IDirectDraw4, &dd4) == ov::S_OK);
+  CHECK(dd4 != nullptr);
+  void *dd7 = nullptr;
+  CHECK(method<Query>(dd4, 0)(dd4, ov::IID_IDirectDraw7, &dd7) == ov::S_OK);
+  CHECK(dd7 != nullptr);
+  void *dd1 = nullptr;
+  CHECK(method<Query>(dd7, 0)(dd7, ov::IID_IDirectDraw, &dd1) == ov::S_OK);
+  CHECK(dd1 != nullptr);
+
+  // All faces share one object refcount; QI added refs for dd3,dd4,dd7,dd1.
+  CHECK(method<AddRef>(dd2, 1)(dd2) == 6);
+  CHECK(method<Release>(dd2, 2)(dd2) == 5);
+
+  // v2: SetDisplayMode has 5 args, GetAvailableVidMem exists at slot 23.
+  CHECK(method<SetDisplayMode5>(dd2, 21)(dd2, 320, 240, 16, 60, 0) == ov::S_OK);
+  ov::u32 total = 0, freeMem = 0;
+  CHECK(method<GetAvailableVidMem>(dd2, 23)(dd2, nullptr, &total, &freeMem) == ov::S_OK);
+  CHECK(total == 256u * 1024u * 1024u && freeMem == total);
+
+  // v3: GetSurfaceFromDC at slot 24 (unsupported -> E_NOTIMPL, but version-specific slot).
+  void *surfaceFromDc = reinterpret_cast<void *>(0x1);
+  CHECK(method<GetSurfaceFromDC>(dd3, 24)(dd3, nullptr, &surfaceFromDc) == ov::E_NOTIMPL);
+  CHECK(surfaceFromDc == nullptr);
+  CHECK(method<GetSurfaceFromDC>(dd3, 24)(dd3, nullptr, nullptr) == ov::E_INVALIDARG);
+
+  // v4: RestoreAllSurfaces/TestCooperativeLevel/GetDeviceIdentifier.
+  CHECK(method<NoArgs>(dd4, 25)(dd4) == ov::S_OK);
+  CHECK(method<NoArgs>(dd4, 26)(dd4) == ov::S_OK);
+  ov::abi::DeviceIdentifier did{};
+  CHECK(method<GetDeviceIdentifier4>(dd4, 27)(dd4, &did, 0) == ov::S_OK);
+  CHECK(std::strcmp(did.driver, "opencode-ddraw") == 0);
+  CHECK(method<GetDeviceIdentifier4>(dd4, 27)(dd4, nullptr, 0) == ov::E_INVALIDARG);
+
+  // QI unknown IID returns E_NOINTERFACE and does not add ref.
+  void *bogus = reinterpret_cast<void *>(0x1);
+  ov::Guid unknownIid{0x12345678u, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}};
+  CHECK(method<Query>(dd2, 0)(dd2, unknownIid, &bogus) == ov::E_NOINTERFACE);
+  CHECK(bogus == nullptr);
+
+  // Release refs acquired by QIs (dd3,dd4,dd7,dd1) + original dd2.
+  CHECK(method<Release>(dd1, 2)(dd1) == 4);
+  CHECK(method<Release>(dd7, 2)(dd7) == 3);
+  CHECK(method<Release>(dd4, 2)(dd4) == 2);
+  CHECK(method<Release>(dd3, 2)(dd3) == 1);
+  CHECK(method<Release>(dd2, 2)(dd2) == 0);
+
+  // DirectDrawCreateEx error path: unknown IID.
+  void *bad = reinterpret_cast<void *>(0x1);
+  CHECK(ov::DirectDrawCreateEx(nullptr, &bad, unknownIid, nullptr) == ov::E_NOINTERFACE);
+  CHECK(bad == nullptr);
+
+  // DirectDrawCreateEx null out.
+  CHECK(ov::DirectDrawCreateEx(nullptr, nullptr, ov::abi::IID_IDirectDraw4, nullptr) ==
+        ov::E_INVALIDARG);
+
+  // CreateEx for v4 returns a face that can answer v4 caps query.
+  void *dd4c = nullptr;
+  CHECK(ov::DirectDrawCreateEx(nullptr, &dd4c, ov::abi::IID_IDirectDraw4, nullptr) == ov::S_OK);
+  ov::abi::Caps caps{};
+  caps.size = sizeof(caps);
+  CHECK(method<GetCaps>(dd4c, 11)(dd4c, &caps, nullptr) == ov::S_OK);
+  CHECK(caps.caps != 0);
+  CHECK(method<Release>(dd4c, 2)(dd4c) == 0);
+}
+
 void testDrawCaps() {
   using GetCaps = ov::HRESULT (*)(void *, void *, void *);
   using Release = ov::ULONG (*)(void *);
@@ -2015,6 +2100,7 @@ int main() {
   testDrawOverlay();
   testDrawV1Abi();
   testDrawV1Semantics();
+  testDraw2345Abi();
   testCapi();
   testD3dAbi();
   testD3d7VertexBuffer();

@@ -26,9 +26,15 @@ struct DrawFace {
 };
 
 struct DrawObject {
-  static Vtbl vtbl7;
   static Vtbl vtbl1;
+  static Vtbl vtbl2;
+  static Vtbl vtbl3;
+  static Vtbl vtbl4;
+  static Vtbl vtbl7;
   DrawFace face1;
+  DrawFace face2;
+  DrawFace face3;
+  DrawFace face4;
   DrawFace face7;
   ULONG refs = 1;
   int width = 640;
@@ -205,8 +211,14 @@ HRESULT OV_STDCALL drawQuery(void *object, const Guid &iid, void **result) {
     return E_INVALIDARG;
   *result = nullptr;
   DrawObject *draw = drawFace(object)->object;
-  if (iid == IID_IUnknown || iid == IID_IDirectDraw)
+  if (iid == IID_IUnknown || iid == IID_IDirectDraw || iid == abi::IID_IDirectDraw1)
     *result = &draw->face1;
+  else if (iid == abi::IID_IDirectDraw2)
+    *result = &draw->face2;
+  else if (iid == abi::IID_IDirectDraw3)
+    *result = &draw->face3;
+  else if (iid == abi::IID_IDirectDraw4)
+    *result = &draw->face4;
   else if (iid == IID_IDirectDraw7)
     *result = &draw->face7;
   if (*result)
@@ -370,11 +382,38 @@ HRESULT OV_STDCALL drawEnumDisplayModes(void *, u32, abi::SurfaceDesc2 *, void *
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawGetAvailableVidMem(void *, abi::Caps2 *, u32 *total, u32 *free) {
+HRESULT OV_STDCALL drawGetAvailableVidMem(void *, void *, u32 *total, u32 *free) {
   if (total)
     *total = 256u * 1024u * 1024u;
   if (free)
     *free = 256u * 1024u * 1024u;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetSurfaceFromDC(void *, void *, void **surface) {
+  if (!surface)
+    return E_INVALIDARG;
+  *surface = nullptr;
+  return E_NOTIMPL;
+}
+
+HRESULT OV_STDCALL drawRestoreAllSurfaces(void *) { return S_OK; }
+
+HRESULT OV_STDCALL drawGetDeviceIdentifier4(void *, abi::DeviceIdentifier *id, u32) {
+  if (!id)
+    return E_INVALIDARG;
+  std::memset(id, 0, sizeof(*id));
+  std::strncpy(id->driver, "opencode-ddraw", sizeof(id->driver) - 1);
+  std::strncpy(id->description, "OpenVoodoo DirectDraw", sizeof(id->description) - 1);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetDeviceIdentifier7(void *, abi::DeviceIdentifier2 *id, u32) {
+  if (!id)
+    return E_INVALIDARG;
+  std::memset(id, 0, sizeof(*id));
+  std::strncpy(id->driver, "opencode-ddraw", sizeof(id->driver) - 1);
+  std::strncpy(id->description, "OpenVoodoo DirectDraw", sizeof(id->description) - 1);
   return S_OK;
 }
 
@@ -911,11 +950,21 @@ HRESULT OV_STDCALL drawFlipToGDISurface1(void *object) {
 void initVtables() {
   const int draw1Arity[23] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2,
                               1, 2, 1, 1, 1, 1, 1, 0, 2, 3, 2};
+  const int draw2Arity[24] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2,
+                              1, 2, 1, 1, 1, 1, 1, 0, 2, 5, 2, 3};
+  const int draw3Arity[25] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2,
+                              1, 2, 1, 1, 1, 1, 1, 0, 2, 5, 2, 3, 2};
+  const int draw4Arity[28] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2, 1, 2,
+                              1, 1, 1, 1, 1, 0, 2, 5, 2, 3, 2, 0, 0, 2};
   const int draw7Arity[30] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2, 1, 2, 1,
                               1, 1, 1, 1, 0, 2, 5, 2, 3, 2, 0, 0, 2, 3, 2};
   fillStubs(DrawObject::vtbl1, draw1Arity, 23);
+  fillStubs(DrawObject::vtbl2, draw2Arity, 24);
+  fillStubs(DrawObject::vtbl3, draw3Arity, 25);
+  fillStubs(DrawObject::vtbl4, draw4Arity, 28);
   fillStubs(DrawObject::vtbl7, draw7Arity, 30);
-  for (Vtbl *table : {&DrawObject::vtbl1, &DrawObject::vtbl7}) {
+  for (Vtbl *table : {&DrawObject::vtbl1, &DrawObject::vtbl2, &DrawObject::vtbl3,
+                      &DrawObject::vtbl4, &DrawObject::vtbl7}) {
     set<0>(*table, drawQuery);
     set<1>(*table, drawAddRef);
     set<2>(*table, drawRelease);
@@ -928,7 +977,9 @@ void initVtables() {
   set<8>(DrawObject::vtbl7, drawEnumDisplayModes);
   set<10>(DrawObject::vtbl1, drawFlipToGDISurface1);
   set<11>(DrawObject::vtbl1, drawGetCaps1);
-  set<11>(DrawObject::vtbl7, drawGetCaps);
+  for (Vtbl *table : {&DrawObject::vtbl2, &DrawObject::vtbl3, &DrawObject::vtbl4,
+                      &DrawObject::vtbl7})
+    set<11>(*table, drawGetCaps);
   set<12>(DrawObject::vtbl1, drawGetDisplayMode1);
   set<12>(DrawObject::vtbl7, drawGetDisplayMode);
   set<13>(DrawObject::vtbl1, drawGetFourCCCodes1);
@@ -941,10 +992,21 @@ void initVtables() {
   set<20>(DrawObject::vtbl1, drawSetCooperativeLevel1);
   set<20>(DrawObject::vtbl7, drawSetCooperativeLevel);
   set<21>(DrawObject::vtbl1, drawSetDisplayMode1);
-  set<21>(DrawObject::vtbl7, drawSetDisplayMode);
+  for (Vtbl *table : {&DrawObject::vtbl2, &DrawObject::vtbl3, &DrawObject::vtbl4,
+                      &DrawObject::vtbl7})
+    set<21>(*table, drawSetDisplayMode);
   set<22>(DrawObject::vtbl1, drawWaitForVerticalBlank1);
-  set<23>(DrawObject::vtbl7, drawGetAvailableVidMem);
-  set<26>(DrawObject::vtbl7, drawTestCooperativeLevel);
+  for (Vtbl *table : {&DrawObject::vtbl2, &DrawObject::vtbl3, &DrawObject::vtbl4,
+                      &DrawObject::vtbl7})
+    set<23>(*table, drawGetAvailableVidMem);
+  for (Vtbl *table : {&DrawObject::vtbl3, &DrawObject::vtbl4, &DrawObject::vtbl7})
+    set<24>(*table, drawGetSurfaceFromDC);
+  for (Vtbl *table : {&DrawObject::vtbl4, &DrawObject::vtbl7}) {
+    set<25>(*table, drawRestoreAllSurfaces);
+    set<26>(*table, drawTestCooperativeLevel);
+  }
+  set<27>(DrawObject::vtbl4, drawGetDeviceIdentifier4);
+  set<27>(DrawObject::vtbl7, drawGetDeviceIdentifier7);
 
   const int surfaceArity[49] = {
       2, 0, 0, 1, 1, 5, 3, 5, 2, 2, 3, 2, 2, 1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 2, 0, 4,
@@ -995,14 +1057,32 @@ void initVtables() {
   set<8>(ClipperObject::vtbl, clipperSetHWnd);
 }
 
-Vtbl DrawObject::vtbl7{};
 Vtbl DrawObject::vtbl1{};
+Vtbl DrawObject::vtbl2{};
+Vtbl DrawObject::vtbl3{};
+Vtbl DrawObject::vtbl4{};
+Vtbl DrawObject::vtbl7{};
 Vtbl SurfaceObject::vtbl{};
 Vtbl PaletteObject::vtbl{};
 Vtbl ClipperObject::vtbl{};
 
 } // namespace ddraw
 } // namespace ov
+
+namespace {
+
+ov::ddraw::DrawObject *createDrawObject() {
+  ov::ddraw::initVtables();
+  auto *draw = new ov::ddraw::DrawObject();
+  draw->face1 = {&ov::ddraw::DrawObject::vtbl1, draw};
+  draw->face2 = {&ov::ddraw::DrawObject::vtbl2, draw};
+  draw->face3 = {&ov::ddraw::DrawObject::vtbl3, draw};
+  draw->face4 = {&ov::ddraw::DrawObject::vtbl4, draw};
+  draw->face7 = {&ov::ddraw::DrawObject::vtbl7, draw};
+  return draw;
+}
+
+} // namespace
 
 extern "C" OV_EXPORT ov::HRESULT OV_STDCALL DirectDrawCreate(ov::Guid *guid, void **result,
                                                          void *outer) {
@@ -1011,27 +1091,33 @@ extern "C" OV_EXPORT ov::HRESULT OV_STDCALL DirectDrawCreate(ov::Guid *guid, voi
   if (!result)
     return ov::E_INVALIDARG;
   *result = nullptr;
-  ov::ddraw::initVtables();
-  auto *draw = new ov::ddraw::DrawObject();
-  draw->face1 = {&draw->vtbl1, draw};
-  draw->face7 = {&draw->vtbl7, draw};
+  auto *draw = createDrawObject();
   *result = &draw->face1;
   return ov::S_OK;
 }
 
 extern "C" OV_EXPORT ov::HRESULT OV_STDCALL DirectDrawCreateEx(ov::Guid *guid, void **result,
                                                            const ov::Guid &iid, void *outer) {
-  (void)iid;
   (void)guid;
   (void)outer;
   if (!result)
     return ov::E_INVALIDARG;
   *result = nullptr;
-  ov::ddraw::initVtables();
-  auto *draw = new ov::ddraw::DrawObject();
-  draw->face1 = {&draw->vtbl1, draw};
-  draw->face7 = {&draw->vtbl7, draw};
-  *result = &draw->face7;
+  auto *draw = createDrawObject();
+  if (iid == ov::IID_IDirectDraw7)
+    *result = &draw->face7;
+  else if (iid == ov::abi::IID_IDirectDraw4)
+    *result = &draw->face4;
+  else if (iid == ov::abi::IID_IDirectDraw3)
+    *result = &draw->face3;
+  else if (iid == ov::abi::IID_IDirectDraw2)
+    *result = &draw->face2;
+  else if (iid == ov::abi::IID_IDirectDraw1 || iid == ov::IID_IDirectDraw)
+    *result = &draw->face1;
+  else {
+    delete draw;
+    return ov::E_NOINTERFACE;
+  }
   return ov::S_OK;
 }
 
