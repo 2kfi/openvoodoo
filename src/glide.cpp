@@ -35,32 +35,21 @@ constexpr FxU32 kTexFmtRgb565 = 4;
 constexpr FxU32 kTexFmtArgb8888 = 5;
 constexpr FxU32 kTexFmtAlIntensity88 = 6;
 
-constexpr FxU32 kLfbWriteRgb565 = 0;
-constexpr FxU32 kLfbWriteArgb1555 = 1;
-constexpr FxU32 kLfbWriteRgb888 = 2;
-constexpr FxU32 kLfbWriteArgb8888 = 3;
+// SDK 2.x GrLfbWriteMode_t / GrLfbSrcFmt_t numeric values.
+constexpr FxU32 kLfbFmt565 = 0;    // GR_LFBWRITEMODE_565 / GR_LFB_SRC_FMT_565
+constexpr FxU32 kLfbFmt555 = 1;    // GR_LFBWRITEMODE_555 / GR_LFB_SRC_FMT_555
+constexpr FxU32 kLfbFmt1555 = 2;   // GR_LFBWRITEMODE_1555 / GR_LFB_SRC_FMT_1555
+constexpr FxU32 kLfbFmt888 = 4;    // GR_LFBWRITEMODE_888 / GR_LFB_SRC_FMT_888
+constexpr FxU32 kLfbFmt8888 = 5;   // GR_LFBWRITEMODE_8888 / GR_LFB_SRC_FMT_8888
 
 constexpr int kMaxLayoutOffset = 255;
 constexpr size_t kFogEntries = 64;
 
-// Glide 3.x GrTexInfo layout: four bytes of LOD/aspect/format then a data pointer.
-struct GrTexInfoLocal {
-  FxU8 smallLod;
-  FxU8 largeLod;
-  FxU8 aspectRatio;
-  FxU8 format;
-  void *data;
-};
-
-// Glide GrLfbInfo_t layout used by grLfbLock/grLfbUnlock.
-struct GrLfbInfoLocal {
-  FxU32 strategy;
-  FxBool writable;
-  FxU32 width;
-  FxU32 height;
-  FxU32 stride;
-  void *lfbPtr;
-};
+// Glide 2.x SDK layouts (grGlideInit/guDrawTriangleWithClip return void in 2.x/3.x;
+// grSstWinOpen/FxBool, grSstWinClose/void, grGet/FxBool, grBufferClear/FxU16 depth,
+// grBufferSwap/int, grVertexLayout void(FxU32,FxI32,FxU32) follow 2.x where 2.x/3.x conflict).
+using GrTexInfoLocal = GrTexInfo;
+using GrLfbInfoLocal = GrLfbInfo_t;
 
 struct Resource {
   enum class Type { Texture, Buffer };
@@ -127,24 +116,26 @@ size_t bytesPerTexel(FxU32 format) {
 
 void writeLfbPixel(unsigned char *dst, FxU32 format, const ov::Color &c) {
   switch (format) {
-  case kLfbWriteRgb565: {
+  case kLfbFmt565: {
     const FxU16 v = static_cast<FxU16>(((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3));
     dst[0] = static_cast<unsigned char>(v);
     dst[1] = static_cast<unsigned char>(v >> 8);
     break;
   }
-  case kLfbWriteArgb1555: {
+  case kLfbFmt555:
+  case kLfbFmt1555: {
     const FxU16 v = static_cast<FxU16>((c.a >= 128 ? 0x8000 : 0) | ((c.r >> 3) << 10) |
                                        ((c.g >> 3) << 5) | (c.b >> 3));
     dst[0] = static_cast<unsigned char>(v);
     dst[1] = static_cast<unsigned char>(v >> 8);
     break;
   }
-  case kLfbWriteRgb888:
+  case kLfbFmt888:
     dst[0] = c.r;
     dst[1] = c.g;
     dst[2] = c.b;
     break;
+  case kLfbFmt8888:
   default:
     dst[0] = c.b;
     dst[1] = c.g;
@@ -156,30 +147,40 @@ void writeLfbPixel(unsigned char *dst, FxU32 format, const ov::Color &c) {
 
 ov::Color readLfbPixel(const unsigned char *src, FxU32 format) {
   switch (format) {
-  case kLfbWriteRgb565: {
+  case kLfbFmt565: {
     const FxU16 v = static_cast<FxU16>(src[0] | (src[1] << 8));
     return {static_cast<ov::u8>((v >> 11) * 255 / 31),
             static_cast<ov::u8>(((v >> 5) & 0x3f) * 255 / 63),
             static_cast<ov::u8>((v & 0x1f) * 255 / 31), 255};
   }
-  case kLfbWriteArgb1555: {
+  case kLfbFmt555:
+  case kLfbFmt1555: {
     const FxU16 v = static_cast<FxU16>(src[0] | (src[1] << 8));
     return {static_cast<ov::u8>(((v >> 10) & 0x1f) * 255 / 31),
             static_cast<ov::u8>(((v >> 5) & 0x1f) * 255 / 31),
             static_cast<ov::u8>((v & 0x1f) * 255 / 31),
             static_cast<ov::u8>(v & 0x8000 ? 255 : 0)};
   }
-  case kLfbWriteRgb888:
+  case kLfbFmt888:
     return {src[0], src[1], src[2], 255};
+  case kLfbFmt8888:
   default:
     return {src[2], src[1], src[0], src[3]};
   }
 }
 
 size_t bytesPerLfbPixel(FxU32 format) {
-  return format == kLfbWriteRgb565 || format == kLfbWriteArgb1555
-             ? 2
-             : (format == kLfbWriteRgb888 ? 3 : 4);
+  switch (format) {
+  case kLfbFmt565:
+  case kLfbFmt555:
+  case kLfbFmt1555:
+    return 2;
+  case kLfbFmt888:
+    return 3;
+  case kLfbFmt8888:
+  default:
+    return 4;
+  }
 }
 
 class SoftwareBackend final : public ov::Backend {
@@ -515,8 +516,10 @@ struct GlideState {
   FxU16 lfbDepth = GR_ZDEPTHVALUE_FARTHEST;
   bool locked = false;
   GrBuffer_t lockedBuffer = GR_BUFFER_FRONTBUFFER;
-  FxU32 lockedFormat = kLfbWriteArgb8888;
-  GrLfbInfoLocal *lockedInfo = nullptr;
+  FxU32 lockedFormat = kLfbFmt8888;
+  GrLfbInfo_t *lockedInfo = nullptr;
+  FxU32 lockedWidth = 0;
+  FxU32 lockedHeight = 0;
   std::vector<unsigned char> lockedCopy;
 };
 
@@ -766,7 +769,7 @@ FxU32 textureBytes(FxU8 smallLod, FxU8 largeLod, FxU8 aspect, FxU8 format) {
 
 extern "C" {
 
-FxBool grGlideInit(void) {
+void grGlideInit(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   s.backend.reset();
@@ -795,12 +798,11 @@ FxBool grGlideInit(void) {
     s.backend.reset(new SoftwareBackend(s.target));
     s.backendKind = ov::BackendKind::Software;
     if (s.backend->initialize(initialDesc) != ov::Status::Ok)
-      return FXFALSE;
+      return;
   }
   s.initialized = true;
   s.lastError.clear();
   resetEffectsLocked(s);
-  return FXTRUE;
 }
 
 void grGlideShutdown(void) {
@@ -852,15 +854,14 @@ FxU32 grColorPackRGBA(FxU32 r, FxU32 g, FxU32 b, FxU32 a) {
   return ((a & 0xffu) << 24) | ((r & 0xffu) << 16) | ((g & 0xffu) << 8) | (b & 0xffu);
 }
 
-FxBool grVertexLayout(FxU32 param, FxI32 offset, FxI32 mode) {
+void grVertexLayout(FxU32 param, FxI32 offset, FxU32 mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   if (param > GR_VERTEX_OOW_TMU1_OFFSET || offset < 0 || offset > kMaxLayoutOffset ||
       (mode != GR_PARAM_DISABLE && mode != GR_PARAM_ENABLE))
-    return FXFALSE;
+    return;
   // Classic GrVertex offsets remain the base layout; an enabled override redirects one field.
   state().layout[param].overrideEnabled = mode == GR_PARAM_ENABLE;
   state().layout[param].offset = offset;
-  return FXTRUE;
 }
 
 void grDrawPoint(const void *a) {
@@ -922,9 +923,8 @@ void grDrawVertexArrayLinear(FxU32 mode, FxU32 count, void *data, FxU32 stride) 
   drawVertexListLocked(s, mode, vertices);
 }
 
-FxBool guDrawTriangleWithClip(const void *a, const void *b, const void *c) {
+void guDrawTriangleWithClip(const void *a, const void *b, const void *c) {
   grDrawTriangle(a, b, c);
-  return FXTRUE;
 }
 
 void grBufferClear(GrColor_t color, GrAlpha_t alpha, FxU16 depth) {
@@ -1157,7 +1157,7 @@ const char *grGetString(FxU32 pname) {
   static const char *vendor = "OpenVoodoo";
   static const char *software = "OpenVoodoo software rasterizer";
   static const char *hardware = "OpenVoodoo Vulkan backend";
-  static const char *version = "Glide 2.4/3.x compatibility";
+  static const char *version = "Glide 2.x compatibility";
   switch (pname) {
   case GR_VENDOR: return vendor;
   case GR_RENDERER:
@@ -1215,74 +1215,78 @@ FxU32 guEndianSwapWords(FxU32 value) {
          ((value >> 24) & 0xffu);
 }
 
-// Additional Glide 2.x/3.x entry points not present in the published minimal
-// header. Their C signatures match the original calling convention; the struct
-// layouts are documented in docs/FEATURE_MATRIX_GLIDE.md.
+// Glide 2.x LFB ABI. GrLfbInfo_t layout matches 2.x SDK: {int size, void* lfbPtr,
+// FxU32 strideInBytes, GrLfbWriteMode_t writeMode, GrOriginLocation_t origin}.
 
-void *grLfbLock(FxU32 writeMode, GrBuffer_t buffer, FxU32 origin, FxU32 streaming, FxBool pipeline,
-                void *info) {
-  (void)origin;
-  (void)streaming;
-  (void)pipeline;
+FxBool grLfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode,
+                 GrOriginLocation_t origin, FxBool pixelPipeline, GrLfbInfo_t *info) {
+  (void)type;
+  (void)pixelPipeline;
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !info || (buffer != GR_BUFFER_FRONTBUFFER && buffer != GR_BUFFER_BACKBUFFER))
-    return nullptr;
+    return FXFALSE;
   ov::Surface *surface = cpuSurface(s, buffer);
   if (!surface) {
     setErrorLocked("grLfbLock needs a CPU-visible surface");
-    return nullptr;
+    return FXFALSE;
   }
-  auto *lfb = static_cast<GrLfbInfoLocal *>(info);
-  const size_t bpp = bytesPerLfbPixel(writeMode);
-  lfb->width = static_cast<FxU32>(surface->width());
-  lfb->height = static_cast<FxU32>(surface->height());
-  lfb->stride = lfb->width * static_cast<FxU32>(bpp);
-  lfb->writable = FXTRUE;
-  lfb->strategy = 0;
-  s.lockedCopy.assign(static_cast<size_t>(lfb->stride) * lfb->height, 0);
-  for (FxU32 y = 0; y < lfb->height; ++y)
-    for (FxU32 x = 0; x < lfb->width; ++x)
-      writeLfbPixel(s.lockedCopy.data() + static_cast<size_t>(y) * lfb->stride +
+  const FxU32 width = static_cast<FxU32>(surface->width());
+  const FxU32 height = static_cast<FxU32>(surface->height());
+  const size_t bpp = bytesPerLfbPixel(static_cast<FxU32>(writeMode));
+  const FxU32 stride = width * static_cast<FxU32>(bpp);
+  s.lockedCopy.assign(static_cast<size_t>(stride) * height, 0);
+  for (FxU32 y = 0; y < height; ++y)
+    for (FxU32 x = 0; x < width; ++x)
+      writeLfbPixel(s.lockedCopy.data() + static_cast<size_t>(y) * stride +
                         static_cast<size_t>(x) * bpp,
-                    writeMode, surface->get(static_cast<int>(x), static_cast<int>(y)));
-  lfb->lfbPtr = s.lockedCopy.data();
+                    static_cast<FxU32>(writeMode), surface->get(static_cast<int>(x), static_cast<int>(y)));
+  info->size = static_cast<int>(sizeof(GrLfbInfo_t));
+  info->lfbPtr = s.lockedCopy.data();
+  info->strideInBytes = stride;
+  info->writeMode = writeMode;
+  info->origin = origin;
   s.locked = true;
   s.lockedBuffer = buffer;
-  s.lockedFormat = writeMode;
-  s.lockedInfo = lfb;
-  return lfb->lfbPtr;
+  s.lockedFormat = static_cast<FxU32>(writeMode);
+  s.lockedInfo = info;
+  s.lockedWidth = width;
+  s.lockedHeight = height;
+  return FXTRUE;
 }
 
-FxBool grLfbUnlock(GrBuffer_t buffer, void *info) {
+FxBool grLfbUnlock(GrLock_t type, GrBuffer_t buffer) {
+  (void)type;
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
-  if (!s.locked || info != s.lockedInfo || buffer != s.lockedBuffer)
+  if (!s.locked || buffer != s.lockedBuffer || !s.lockedInfo)
     return FXFALSE;
   ov::Surface *surface = cpuSurface(s, buffer);
   if (!surface) {
     setErrorLocked("grLfbUnlock needs a CPU-visible surface");
     return FXFALSE;
   }
-  auto *lfb = static_cast<GrLfbInfoLocal *>(info);
+  auto *lfb = s.lockedInfo;
   const size_t bpp = bytesPerLfbPixel(s.lockedFormat);
-  if (lfb->lfbPtr == s.lockedCopy.data() && lfb->writable) {
-    for (FxU32 y = 0; y < lfb->height; ++y)
-      for (FxU32 x = 0; x < lfb->width; ++x)
+  if (lfb->lfbPtr == s.lockedCopy.data()) {
+    for (FxU32 y = 0; y < s.lockedHeight; ++y)
+      for (FxU32 x = 0; x < s.lockedWidth; ++x)
         surface->set(static_cast<int>(x), static_cast<int>(y),
                      readLfbPixel(static_cast<const unsigned char *>(lfb->lfbPtr) +
-                                      static_cast<size_t>(y) * lfb->stride +
+                                      static_cast<size_t>(y) * lfb->strideInBytes +
                                       static_cast<size_t>(x) * bpp,
                                   s.lockedFormat));
   }
   s.locked = false;
   s.lockedInfo = nullptr;
   s.lockedCopy.clear();
+  s.lockedWidth = 0;
+  s.lockedHeight = 0;
   return FXTRUE;
 }
 
-FxBool grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y, FxU32 src_format,
-                        FxU32 src_width, FxU32 src_height, FxU32 src_stride, const void *src_data) {
+FxBool grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y, GrLfbSrcFmt_t src_format,
+                        FxU32 src_width, FxU32 src_height, FxI32 src_stride, void *src_data) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !src_data || src_width == 0 || src_height == 0 ||
@@ -1296,16 +1300,16 @@ FxBool grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y, FxU32 s
       src_width > static_cast<FxU32>(surface->width()) - dst_x ||
       src_height > static_cast<FxU32>(surface->height()) - dst_y)
     return FXFALSE;
-  const size_t bpp = bytesPerLfbPixel(src_format);
-  if (src_stride < src_width * static_cast<FxU32>(bpp))
+  const size_t bpp = bytesPerLfbPixel(static_cast<FxU32>(src_format));
+  if (src_stride < 0 || static_cast<FxU32>(src_stride) < src_width * static_cast<FxU32>(bpp))
     return FXFALSE;
   const auto *bytes = static_cast<const unsigned char *>(src_data);
   for (FxU32 y = 0; y < src_height; ++y)
     for (FxU32 x = 0; x < src_width; ++x)
       surface->set(static_cast<int>(dst_x + x), static_cast<int>(dst_y + y),
-                   readLfbPixel(bytes + static_cast<size_t>(y) * src_stride +
+                   readLfbPixel(bytes + static_cast<size_t>(y) * static_cast<FxU32>(src_stride) +
                                     static_cast<size_t>(x) * bpp,
-                                src_format));
+                                static_cast<FxU32>(src_format)));
   return FXTRUE;
 }
 
@@ -1330,9 +1334,9 @@ void grFogTable(const FxU8 *table) {
   syncBackendState(s);
 }
 
-FxU32 grTexCalcMemRequired(FxU32 smallLod, FxU32 largeLod, FxU32 aspect, FxU32 format) {
-  return textureBytes(static_cast<FxU8>(smallLod), static_cast<FxU8>(largeLod),
-                      static_cast<FxU8>(aspect), static_cast<FxU8>(format));
+FxU32 grTexCalcMemRequired(GrLOD_t lodmin, GrLOD_t lodmax, GrAspectRatio_t aspect, GrTextureFormat_t fmt) {
+  return textureBytes(static_cast<FxU8>(lodmin), static_cast<FxU8>(lodmax),
+                      static_cast<FxU8>(aspect), static_cast<FxU8>(fmt));
 }
 
 FxU32 grTexMinAddress(GrChipID_t tmu) {
@@ -1346,7 +1350,7 @@ FxU32 grTexMaxAddress(GrChipID_t tmu) {
   return 256u * 256u * 4u;
 }
 
-void grTexDownloadTable(GrChipID_t tmu, FxU32 type, void *data) {
+void grTexDownloadTable(GrChipID_t tmu, GrTexTable_t type, void *data) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if ((tmu != GR_TMU0 && tmu != GR_TMU1) || type != 0 || !data) {
@@ -1357,7 +1361,7 @@ void grTexDownloadTable(GrChipID_t tmu, FxU32 type, void *data) {
   std::copy(entries, entries + 256, s.palette.begin());
 }
 
-void grTexDownloadMipMap(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, const void *info) {
+void grTexDownloadMipMap(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTexInfo *info) {
   (void)evenOdd;
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
@@ -1401,7 +1405,7 @@ void grTexDownloadMipMap(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, cons
   s.textureHandle[tmu] = handle;
 }
 
-void grTexSource(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, const void *info) {
+void grTexSource(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTexInfo *info) {
   (void)evenOdd;
   (void)info;
   std::lock_guard<std::mutex> lock(stateMutex());
@@ -1448,7 +1452,7 @@ void grLoadGammaTable(FxU32 nentries, FxU32 *red, FxU32 *green, FxU32 *blue) {
   setErrorLocked("grLoadGammaTable is unsupported by the backend");
 }
 
-void grChromakeyMode(FxBool mode) {
+void grChromakeyMode(GrChromakeyMode_t mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   (void)mode;
   setErrorLocked("grChromakeyMode is unsupported by the backend");

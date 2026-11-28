@@ -13,10 +13,6 @@
 extern "C" {
 const char *ov_glideLastError(void);
 const char *ov_glideDiagnostics(void);
-FxU32 grTexCalcMemRequired(FxU32 smallLod, FxU32 largeLod, FxU32 aspect, FxU32 format);
-void grTexDownloadMipMap(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, const void *info);
-void grTexSource(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, const void *info);
-void grTexMultibase(GrChipID_t tmu, FxBool enable);
 }
 
 namespace ov {
@@ -145,13 +141,7 @@ void testDirectDrawFrame() {
   assert(method<Release>(draw, 2)(draw) == 0);
 }
 
-struct GrTexInfoLocal {
-  FxU8 smallLod;
-  FxU8 largeLod;
-  FxU8 aspectRatio;
-  FxU8 format;
-  void *data;
-};
+using GrTexInfoLocal = GrTexInfo;
 
 GrVertex glideVertex(FxU32 x, FxU32 y, FxU32 rgb) {
   GrVertex v{};
@@ -172,7 +162,7 @@ FxU32 glidePixel(FxU32 x, FxU32 y) {
 }
 
 void bootGlide() {
-  assert(grGlideInit() == FXTRUE);
+  grGlideInit();
   assert(grSstWinOpen(0, 0x4000300u, 0, 0, 0, 1, 0) == FXTRUE);
   assert(grSstScreenWidth() == 1024 && grSstScreenHeight() == 768);
   assert(grSstWinOpen(0, 0x7u, 0, 0, 0, 1, 0) == FXTRUE);
@@ -197,7 +187,8 @@ void testGlideFrame() {
 
   const unsigned char texels[16] = {0,   0,   255, 255, 0, 255, 0,   255,
                                     255, 0,   0,   255, 255, 255, 0,   255};
-  GrTexInfoLocal info{0, 1, 0, 5, const_cast<unsigned char *>(texels)};
+  GrTexInfo info{};
+  info.smallLod = 0; info.largeLod = 1; info.aspectRatio = 0; info.format = 5; info.data = const_cast<unsigned char *>(texels);
   assert(grTexCalcMemRequired(0, 1, 0, 5) == 16);
   grTexFilterMode(GR_TMU0, GR_TEXTUREFILTER_POINT_SAMPLED, GR_TEXTUREFILTER_POINT_SAMPLED);
   grTexDownloadMipMap(GR_TMU0, 0x1000, 0, &info);

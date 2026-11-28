@@ -2031,13 +2031,13 @@ void testDrawV1Semantics() {
 }
 
 void testGlideAbi() {
-  CHECK(grGlideInit() == FXTRUE);
+  grGlideInit();
   for (FxU32 res = 0; res <= 0xf; ++res)
     CHECK(grSstWinOpen(0, res, 0, 0, 0, 1, 0) == FXTRUE);
   CHECK(grSstWinOpen(0, 0x4000300u, 0, 0, 0, 1, 0) == FXTRUE);
   CHECK(grSstWinOpen(0, 0x7, 0, 0, 0, 1, 0) == FXTRUE);
   CHECK(grColorPackRGBA(0xff, 0x11, 0x22, 0x33) == 0x33ff1122u);
-  CHECK(grVertexLayout(0, 0, 0) == FXTRUE);
+  grVertexLayout(0, 0, 0);
   GrVertex a{};
   GrVertex b{};
   GrVertex c{};
@@ -2047,7 +2047,7 @@ void testGlideAbi() {
   grDrawPoint(&a);
   grDrawLine(&a, &b);
   grDrawTriangle(&a, &b, &c);
-  CHECK(guDrawTriangleWithClip(&a, &b, &c) == FXTRUE);
+  guDrawTriangleWithClip(&a, &b, &c);
 
   const GrVertex *pointers[3] = {&a, &b, &c};
   grDrawVertexArray(GR_POINTS, 3, pointers);
@@ -2082,7 +2082,7 @@ void testGlideState() {
   grViewport(0, 0, 10, 10);
   CHECK(grLfbReadRegion(GR_BUFFER_FRONTBUFFER, 0, 0, 1, 1, 4, params) == FXFALSE);
 
-  CHECK(grGlideInit() == FXTRUE);
+  grGlideInit();
   CHECK(grSstWinOpen(0, 0x7, 0, 0, 0, 1, 0) == FXTRUE);
   CHECK(grSstScreenWidth() == 640);
   CHECK(grSstScreenHeight() == 480);
@@ -2123,11 +2123,11 @@ void testGlideState() {
   CHECK(grGetString(GR_VERSION) != nullptr);
   CHECK(grGetString(0xffffu) == nullptr);
 
-  CHECK(grVertexLayout(GR_VERTEX_X_OFFSET, 0, GR_PARAM_ENABLE) == FXTRUE);
-  CHECK(grVertexLayout(GR_VERTEX_X_OFFSET, 0, GR_PARAM_DISABLE) == FXTRUE);
-  CHECK(grVertexLayout(GR_VERTEX_OOW_TMU1_OFFSET + 1, 0, GR_PARAM_ENABLE) == FXFALSE);
-  CHECK(grVertexLayout(GR_VERTEX_X_OFFSET, -1, GR_PARAM_ENABLE) == FXFALSE);
-  CHECK(grVertexLayout(GR_VERTEX_X_OFFSET, 0, 99) == FXFALSE);
+  grVertexLayout(GR_VERTEX_X_OFFSET, 0, GR_PARAM_ENABLE);
+  grVertexLayout(GR_VERTEX_X_OFFSET, 0, GR_PARAM_DISABLE);
+  grVertexLayout(GR_VERTEX_OOW_TMU1_OFFSET + 1, 0, GR_PARAM_ENABLE);
+  grVertexLayout(GR_VERTEX_X_OFFSET, -1, GR_PARAM_ENABLE);
+  grVertexLayout(GR_VERTEX_X_OFFSET, 0, 99);
 
   CHECK(guEndianSwapBytes(0x1234) == 0x3412);
   CHECK(guEndianSwapWords(0x11223344u) == 0x44332211u);
