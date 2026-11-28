@@ -581,6 +581,112 @@ void testD3d7StateBlocks() {
   CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
 }
 
+void testD3d8StateBlocks() {
+  using Create89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWORD,
+                                   ov::abi::D3DPresentParameters *, void **);
+  using SetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD);
+  using GetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD *);
+  using StageSet = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD);
+  using StageGet = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD *);
+  using SetVertexShader = ov::HRESULT (*)(void *, ov::DWORD);
+  using DrawUp = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, const void *, ov::DWORD);
+  using BeginStateBlock = ov::HRESULT (*)(void *);
+  using EndStateBlock = ov::HRESULT (*)(void *, ov::DWORD *);
+  using ApplyStateBlock = ov::HRESULT (*)(void *, ov::DWORD);
+  using CaptureStateBlock = ov::HRESULT (*)(void *, ov::DWORD);
+  using DeleteStateBlock = ov::HRESULT (*)(void *, ov::DWORD);
+  using CreateStateBlock = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD *);
+  using Release = ov::ULONG (*)(void *);
+
+  void *d3d8 = ov::Direct3DCreate8(ov::abi::D3D_SDK_VERSION_8);
+  CHECK(d3d8 != nullptr);
+  ov::abi::D3DPresentParameters pp{};
+  pp.backBufferWidth = 64;
+  pp.backBufferHeight = 64;
+  void *device8 = nullptr;
+  CHECK(method<Create89>(d3d8, 15)(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                   ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &device8) ==
+        ov::S_OK);
+
+  const ov::DWORD state = ov::abi::D3DRS_ZENABLE;
+  const ov::DWORD stage = 1;
+  CHECK(method<SetRenderState>(device8, 50)(device8, state, 7) == ov::S_OK);
+  CHECK(method<StageSet>(device8, 63)(device8, 0, stage, 11) == ov::S_OK);
+  CHECK(method<SetVertexShader>(device8, 76)(device8, ov::abi::D3DFVF_XYZ) == ov::S_OK);
+
+  CHECK(method<BeginStateBlock>(device8, 52)(device8) == ov::S_OK);
+  CHECK(method<BeginStateBlock>(device8, 52)(device8) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<SetRenderState>(device8, 50)(device8, state, 9) == ov::S_OK);
+  CHECK(method<StageSet>(device8, 63)(device8, 0, stage, 22) == ov::S_OK);
+  ov::DWORD handle = 0;
+  CHECK(method<EndStateBlock>(device8, 53)(device8, &handle) == ov::S_OK);
+  CHECK(handle != 0);
+  CHECK(method<EndStateBlock>(device8, 53)(device8, nullptr) == ov::abi::D3DERR_INVALIDCALL);
+  ov::DWORD invalidHandle = 123;
+  CHECK(method<EndStateBlock>(device8, 53)(device8, &invalidHandle) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(invalidHandle == 0);
+
+  CHECK(method<SetRenderState>(device8, 50)(device8, state, 3) == ov::S_OK);
+  CHECK(method<StageSet>(device8, 63)(device8, 0, stage, 33) == ov::S_OK);
+  CHECK(method<SetVertexShader>(device8, 76)(device8,
+                                             ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE) ==
+        ov::S_OK);
+  CHECK(method<ApplyStateBlock>(device8, 54)(device8, handle) == ov::S_OK);
+  CHECK(method<ApplyStateBlock>(device8, 54)(device8, 0) == ov::S_OK);
+  ov::DWORD value = 0;
+  CHECK(method<GetRenderState>(device8, 51)(device8, state, &value) == ov::S_OK);
+  CHECK(value == 9);
+  CHECK(method<StageGet>(device8, 62)(device8, 0, stage, &value) == ov::S_OK);
+  CHECK(value == 22);
+  static const float xyzTriangle[9] = {-1, -1, 0, 1, -1, 0, 0, 1, 0};
+  CHECK(method<DrawUp>(device8, 72)(device8, ov::abi::D3DPT_TRIANGLELIST, 1, xyzTriangle, 12) ==
+        ov::S_OK);
+
+  CHECK(method<SetRenderState>(device8, 50)(device8, state, 5) == ov::S_OK);
+  CHECK(method<StageSet>(device8, 63)(device8, 0, stage, 44) == ov::S_OK);
+  CHECK(method<SetVertexShader>(device8, 76)(device8,
+                                             ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE) ==
+        ov::S_OK);
+  CHECK(method<CaptureStateBlock>(device8, 55)(device8, handle) == ov::S_OK);
+  CHECK(method<SetRenderState>(device8, 50)(device8, state, 1) == ov::S_OK);
+  CHECK(method<StageSet>(device8, 63)(device8, 0, stage, 55) == ov::S_OK);
+  CHECK(method<SetVertexShader>(device8, 76)(device8, ov::abi::D3DFVF_XYZ) == ov::S_OK);
+  CHECK(method<ApplyStateBlock>(device8, 54)(device8, handle) == ov::S_OK);
+  CHECK(method<GetRenderState>(device8, 51)(device8, state, &value) == ov::S_OK);
+  CHECK(value == 5);
+  CHECK(method<StageGet>(device8, 62)(device8, 0, stage, &value) == ov::S_OK);
+  CHECK(value == 44);
+  CHECK(method<DrawUp>(device8, 72)(device8, ov::abi::D3DPT_TRIANGLELIST, 1, xyzTriangle, 12) ==
+        ov::abi::D3DERR_INVALIDCALL);
+
+  ov::DWORD other = 0;
+  CHECK(method<CreateStateBlock>(device8, 57)(device8, 0, &other) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(other == 0);
+  CHECK(method<CreateStateBlock>(device8, 57)(device8, ov::abi::D3DSBT_ALL, nullptr) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<CreateStateBlock>(device8, 57)(device8, ov::abi::D3DSBT_PIXELSTATE, &other) ==
+        ov::S_OK);
+  CHECK(other != handle && other != 0);
+  CHECK(method<BeginStateBlock>(device8, 52)(device8) == ov::S_OK);
+  CHECK(method<ApplyStateBlock>(device8, 54)(device8, handle) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<CaptureStateBlock>(device8, 55)(device8, handle) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<CreateStateBlock>(device8, 57)(device8, ov::abi::D3DSBT_VERTEXSTATE, &other) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  ov::DWORD third = 0;
+  CHECK(method<EndStateBlock>(device8, 53)(device8, &third) == ov::S_OK);
+  CHECK(third != other);
+
+  CHECK(method<ApplyStateBlock>(device8, 54)(device8, 9999) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<CaptureStateBlock>(device8, 55)(device8, 9999) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<DeleteStateBlock>(device8, 56)(device8, 9999) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<DeleteStateBlock>(device8, 56)(device8, handle) == ov::S_OK);
+  CHECK(method<DeleteStateBlock>(device8, 56)(device8, handle) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<ApplyStateBlock>(device8, 54)(device8, handle) == ov::abi::D3DERR_INVALIDCALL);
+
+  CHECK(method<Release>(device8, 2)(device8) == 0);
+  CHECK(method<Release>(d3d8, 2)(d3d8) == 0);
+}
+
 void testDrawCaps() {
   using GetCaps = ov::HRESULT (*)(void *, void *, void *);
   using Release = ov::ULONG (*)(void *);
@@ -751,6 +857,7 @@ int main() {
   testD3dAbi();
   testD3d7VertexBuffer();
   testD3d7StateBlocks();
+  testD3d8StateBlocks();
   testGlideAbi();
   if (failures != 0) {
     std::fprintf(stderr, "%d checks failed\n", failures);

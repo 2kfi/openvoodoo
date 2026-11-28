@@ -437,18 +437,25 @@ void applyState(DeviceObject *device, const SavedState &in) {
   device->fvf = in.fvf;
 }
 
+HRESULT stateBlockArgError(const DeviceObject *device, HRESULT d3d7Error) {
+  return device->version == 8 ? abi::D3DERR_INVALIDCALL : d3d7Error;
+}
+
 HRESULT OV_STDCALL deviceBeginStateBlock(void *face) {
-  asDevice(face)->recording = true;
+  DeviceObject *device = asDevice(face);
+  if (device->version == 8 && device->recording)
+    return abi::D3DERR_INVALIDCALL;
+  device->recording = true;
   return S_OK;
 }
 
 HRESULT OV_STDCALL deviceEndStateBlock(void *face, DWORD *handle) {
-  if (!handle)
-    return E_INVALIDARG;
-  *handle = 0;
   DeviceObject *device = asDevice(face);
+  if (!handle)
+    return stateBlockArgError(device, E_INVALIDARG);
+  *handle = 0;
   if (!device->recording)
-    return E_FAIL;
+    return stateBlockArgError(device, E_FAIL);
   const DWORD id = device->nextStateBlock++;
   captureState(device, device->stateBlocks[id]);
   device->recording = false;
@@ -456,10 +463,16 @@ HRESULT OV_STDCALL deviceEndStateBlock(void *face, DWORD *handle) {
   return S_OK;
 }
 
-HRESULT OV_STDCALL deviceCreateStateBlock(void *face, DWORD, DWORD *handle) {
-  if (!handle)
-    return E_INVALIDARG;
+HRESULT OV_STDCALL deviceCreateStateBlock(void *face, DWORD type, DWORD *handle) {
   DeviceObject *device = asDevice(face);
+  if (!handle)
+    return stateBlockArgError(device, E_INVALIDARG);
+  if (device->version == 8 &&
+      (type != abi::D3DSBT_ALL && type != abi::D3DSBT_PIXELSTATE &&
+       type != abi::D3DSBT_VERTEXSTATE))
+    return abi::D3DERR_INVALIDCALL;
+  if (device->version == 8 && device->recording)
+    return abi::D3DERR_INVALIDCALL;
   const DWORD id = device->nextStateBlock++;
   captureState(device, device->stateBlocks[id]);
   *handle = id;
@@ -468,24 +481,31 @@ HRESULT OV_STDCALL deviceCreateStateBlock(void *face, DWORD, DWORD *handle) {
 
 HRESULT OV_STDCALL deviceApplyStateBlock(void *face, DWORD handle) {
   DeviceObject *device = asDevice(face);
+  if (device->version == 8 && handle == 0)
+    return S_OK;
+  if (device->version == 8 && device->recording)
+    return abi::D3DERR_INVALIDCALL;
   const auto it = device->stateBlocks.find(handle);
   if (it == device->stateBlocks.end())
-    return E_INVALIDARG;
+    return stateBlockArgError(device, E_INVALIDARG);
   applyState(device, it->second);
   return S_OK;
 }
 
 HRESULT OV_STDCALL deviceCaptureStateBlock(void *face, DWORD handle) {
   DeviceObject *device = asDevice(face);
+  if (device->version == 8 && device->recording)
+    return abi::D3DERR_INVALIDCALL;
   const auto it = device->stateBlocks.find(handle);
   if (it == device->stateBlocks.end())
-    return E_INVALIDARG;
+    return stateBlockArgError(device, E_INVALIDARG);
   captureState(device, it->second);
   return S_OK;
 }
 
 HRESULT OV_STDCALL deviceDeleteStateBlock(void *face, DWORD handle) {
-  return asDevice(face)->stateBlocks.erase(handle) ? S_OK : E_INVALIDARG;
+  DeviceObject *device = asDevice(face);
+  return device->stateBlocks.erase(handle) ? S_OK : stateBlockArgError(device, E_INVALIDARG);
 }
 
 HRESULT setStreamSource(void *face, void *stream, UINT stride) {
@@ -1045,6 +1065,12 @@ void initVtables() {
   set<41>(DeviceObject::vtbl8, deviceGetViewport);
   set<50>(DeviceObject::vtbl8, deviceSetRenderState);
   set<51>(DeviceObject::vtbl8, deviceGetRenderState);
+  set<52>(DeviceObject::vtbl8, deviceBeginStateBlock);
+  set<53>(DeviceObject::vtbl8, deviceEndStateBlock);
+  set<54>(DeviceObject::vtbl8, deviceApplyStateBlock);
+  set<55>(DeviceObject::vtbl8, deviceCaptureStateBlock);
+  set<56>(DeviceObject::vtbl8, deviceDeleteStateBlock);
+  set<57>(DeviceObject::vtbl8, deviceCreateStateBlock);
   set<60>(DeviceObject::vtbl8, deviceGetTexture);
   set<61>(DeviceObject::vtbl8, deviceSetTexture);
   set<62>(DeviceObject::vtbl8, deviceGetTextureStageState);
