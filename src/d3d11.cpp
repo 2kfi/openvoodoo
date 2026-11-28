@@ -21,9 +21,13 @@ using BackendSelector = std::unique_ptr<Backend> (*)(u32 driverType, bool *local
 
 namespace {
 BackendSelector g_testSelector = nullptr;
+BackendKind g_lastSelectedKind = BackendKind::Software;
+const char *g_lastReason = nullptr;
 }
 
 void setBackendSelectorForTests(BackendSelector selector) { g_testSelector = selector; }
+BackendKind lastSelectedKindForTests() { return g_lastSelectedKind; }
+const char *lastBackendReasonForTests() { return g_lastReason; }
 
 struct BackendSelection {
   std::unique_ptr<Backend> backend;
@@ -329,6 +333,117 @@ private:
   u64 nextHandle_ = 1;
 };
 
+// The Backend contract has no pixel readback. A selected software backend owns
+// its render target, so replay its commands into a local mirror for Map(READ).
+class MirroringBackend final : public Backend {
+public:
+  explicit MirroringBackend(std::unique_ptr<Backend> real)
+      : real_(std::move(real)), mirror_(new SoftwareBackend()) {}
+
+  BackendKind kind() const override { return real_->kind(); }
+
+  Status initialize(const BackendDesc &desc) override {
+    Status status = real_->initialize(desc);
+    if (status != Status::Ok)
+      return status;
+    status = mirror_->initialize(desc);
+    if (status != Status::Ok)
+      return status;
+    mirrorHandles_.clear();
+    return Status::Ok;
+  }
+
+  bool available() const override { return real_->available(); }
+  const char *unavailableReason() const override { return real_->unavailableReason(); }
+
+  Status createTexture(int width, int height, PixelFormat format, const void *data,
+                       u64 *handle) override {
+    u64 primary = 0;
+    Status status = real_->createTexture(width, height, format, data, &primary);
+    if (status != Status::Ok)
+      return status;
+    u64 copy = 0;
+    status = mirror_->createTexture(width, height, format, data, &copy);
+    if (status != Status::Ok) {
+      real_->destroyResource(primary);
+      return status;
+    }
+    mirrorHandles_[primary] = copy;
+    *handle = primary;
+    return Status::Ok;
+  }
+
+  Status updateTexture(u64 handle, int width, int height, const void *data) override {
+    Status status = real_->updateTexture(handle, width, height, data);
+    if (status != Status::Ok)
+      return status;
+    const u64 copy = mirrorHandle(handle);
+    return copy ? mirror_->updateTexture(copy, width, height, data) : Status::InvalidArgument;
+  }
+
+  Status createBuffer(const void *data, size_t bytes, u64 *handle) override {
+    return real_->createBuffer(data, bytes, handle);
+  }
+
+  Status updateBuffer(u64 handle, const void *data, size_t bytes) override {
+    return real_->updateBuffer(handle, data, bytes);
+  }
+
+  Status destroyResource(u64 handle) override {
+    Status status = real_->destroyResource(handle);
+    if (status != Status::Ok)
+      return status;
+    const u64 copy = mirrorHandle(handle);
+    mirrorHandles_.erase(handle);
+    return copy ? mirror_->destroyResource(copy) : Status::Ok;
+  }
+
+  Status saveState(BackendState *state) const override { return real_->saveState(state); }
+
+  Status restoreState(const BackendState &state) override {
+    Status status = real_->restoreState(state);
+    if (status != Status::Ok)
+      return status;
+    BackendState mirrored = state;
+    if (mirrored.texture) {
+      const u64 copy = mirrorHandle(mirrored.texture);
+      if (!copy)
+        return Status::InvalidArgument;
+      mirrored.texture = copy;
+    }
+    return mirror_->restoreState(mirrored);
+  }
+
+  Status clear(const Color &color, float depth) override {
+    Status status = real_->clear(color, depth);
+    if (status != Status::Ok)
+      return status;
+    return mirror_->clear(color, depth);
+  }
+
+  Status draw(BackendPrimitive primitive, const BackendVertex *vertices, size_t count,
+              u64 vertexBuffer, const u32 *indices, size_t indexCount) override {
+    Status status = real_->draw(primitive, vertices, count, vertexBuffer, indices, indexCount);
+    if (status != Status::Ok)
+      return status;
+    // The in-shim software backend consumes the decoded vertex array directly.
+    return mirror_->draw(primitive, vertices, count, 0, indices, indexCount);
+  }
+
+  Status present() override { return real_->present(); }
+  Surface *frontSurface() override { return mirror_->frontSurface(); }
+
+private:
+  u64 mirrorHandle(u64 handle) const {
+    auto it = mirrorHandles_.find(handle);
+    return it == mirrorHandles_.end() ? 0 : it->second;
+  }
+
+  std::unique_ptr<Backend> real_;
+  std::unique_ptr<Backend> mirror_;
+  std::unordered_map<u64, u64> mirrorHandles_;
+};
+
 struct DeviceObject;
 struct ContextObject;
 struct SwapChainObject;
@@ -410,10 +525,7 @@ struct DeviceObject {
   BackendState initialState{};
 
   explicit DeviceObject(BackendSelection selection)
-      : backend(std::move(selection.backend)), localBackend(selection.localPath) {
-    backend->initialize({width, height, PixelFormat::ARGB8888});
-    backend->saveState(&initialState);
-  }
+      : backend(std::move(selection.backend)), localBackend(selection.localPath) {}
 };
 
 struct ContextObject {
@@ -1445,8 +1557,13 @@ HRESULT OV_STDCALL swapPresent(void *face, u32, u32) {
     std::swap(*target, *swap->front);
     return S_OK;
   }
-  // Hardware path: never copy through ov::Surface; the backend owns presentation.
-  return asHresult(swap->device->backend->present());
+  // The selected backend always presents. A software backend also advances the
+  // local CPU mirror so legacy Map(READ) sees the previous front buffer.
+  const HRESULT status = asHresult(swap->device->backend->present());
+  if (status == S_OK && swap->device->backend->kind() == BackendKind::Software &&
+      swap->back->surface && swap->front)
+    std::swap(*swap->back->surface, *swap->front);
+  return status;
 }
 
 HRESULT OV_STDCALL swapGetBuffer(void *face, u32 index, const Guid &iid, void **result) {
@@ -1481,23 +1598,59 @@ u32 selectLevel(const u32 *levels, u32 count) {
   return best;
 }
 
+BackendSelection wrapForMirror(std::unique_ptr<Backend> backend, bool localPath) {
+  if (backend && !localPath && backend->kind() == BackendKind::Software)
+    backend.reset(new MirroringBackend(std::move(backend)));
+  return {std::move(backend), localPath};
+}
+
 BackendSelection selectBackend(u32 driverType) {
   if (g_testSelector) {
     bool localPath = false;
     std::unique_ptr<Backend> backend = g_testSelector(driverType, &localPath);
-    if (backend)
-      return {std::move(backend), localPath};
+    if (!backend) {
+      g_lastSelectedKind = BackendKind::Software;
+      g_lastReason = nullptr;
+      return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
+    }
+    g_lastSelectedKind = backend->kind();
+    g_lastReason = nullptr;
+    return wrapForMirror(std::move(backend), localPath);
+  }
+  if (driverType == abi11::D3D_DRIVER_TYPE_SOFTWARE) {
+    g_lastSelectedKind = BackendKind::Software;
+    g_lastReason = nullptr;
     return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
   }
-  if (driverType == abi11::D3D_DRIVER_TYPE_SOFTWARE)
-    return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
   BackendKind selected = BackendKind::Software;
-  std::unique_ptr<Backend> backend = ov::createBestBackend(&selected, nullptr);
-  // D3D11's legacy Map path needs the local CPU mirror; keep it when the real
-  // factory has no hardware backend, even though its software fallback is usable.
-  if (backend && backend->available() && selected == BackendKind::Vulkan)
-    return {std::move(backend), false};
-  return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
+  const char *reason = nullptr;
+  std::unique_ptr<Backend> backend = ov::createBestBackend(&selected, &reason);
+  g_lastSelectedKind = selected;
+  g_lastReason = reason;
+  if (!backend)
+    return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
+  return wrapForMirror(std::move(backend), false);
+}
+
+Status initOneBackend(DeviceObject *device, int width, int height) {
+  const BackendDesc desc{width, height, PixelFormat::ARGB8888};
+  Status status = device->backend->initialize(desc);
+  if (status != Status::Ok)
+    return status;
+  status = device->backend->saveState(&device->initialState);
+  if (status != Status::Ok)
+    return status;
+  return Status::Ok;
+}
+
+Status initializeDevice(DeviceObject *device, int width, int height) {
+  const Status status = initOneBackend(device, width, height);
+  if (status == Status::Ok || device->localBackend)
+    return status;
+  // A selected backend that cannot initialize is the only production fallback.
+  device->backend.reset(new SoftwareBackend());
+  device->localBackend = true;
+  return initOneBackend(device, width, height);
 }
 
 // Slot counts and arities transcribed from Wine's d3d11.idl/dxgi.idl and checked
@@ -1696,6 +1849,10 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDevice(
   auto *object = new d3d11::DeviceObject(d3d11::selectBackend(driverType));
   object->flags = flags;
   object->level = level;
+  if (d3d11::initializeDevice(object, object->width, object->height) != Status::Ok) {
+    delete object;
+    return E_OUTOFMEMORY;
+  }
   auto *context = new d3d11::ContextObject(object);
   object->context = context;
   object->refs = 2; // caller plus context
@@ -1730,8 +1887,7 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   const int height = static_cast<int>(swapChainDesc->bufferDesc.height);
   owner->width = width;
   owner->height = height;
-  if (owner->backend->initialize({width, height, PixelFormat::ARGB8888}) != Status::Ok ||
-      owner->backend->saveState(&owner->initialState) != Status::Ok) {
+  if (d3d11::initializeDevice(owner, width, height) != Status::Ok) {
     d3d11::destroyFresh(owner,
                         static_cast<d3d11::ContextObject *>(
                             static_cast<d3d11::Face *>(*immediateContext)->object));
@@ -1762,7 +1918,9 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   back->textureDesc.usage = abi11::D3D11_USAGE_DEFAULT;
   back->textureDesc.bindFlags = abi11::D3D11_BIND_RENDER_TARGET;
   back->backendHandle = handle;
-  back->surface = owner->localBackend ? owner->backend->frontSurface() : nullptr;
+  back->surface = (owner->localBackend || owner->backend->kind() == BackendKind::Software)
+                      ? owner->backend->frontSurface()
+                      : nullptr;
   auto *swap = new d3d11::SwapChainObject(owner, *swapChainDesc, std::move(front), back->keeper);
   swap->face = {&d3d11::SwapChainObject::vtbl, swap};
   owner->refs++; // swapchain holds a device reference
