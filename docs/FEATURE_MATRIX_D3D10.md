@@ -36,6 +36,13 @@ creation input, not backend state.
   `Map`/`Unmap` for textures/buffers; `GetDesc` for resources/views/states.
   Backend buffer/texture handles are created when a backend is available and
   destroyed on final release.
+- Private data: `SetPrivateData`/`GetPrivateData`/`SetPrivateDataInterface`
+  are real GUID-keyed CPU-side shim storage on resources, views, states, and
+  swapchain. Binary data is copied; interface data is AddRef'd and released on
+  replacement/clear/destruction. Absent GUID, null pointer, size, and
+  interface-as-bytes queries return error codes (no fake data). `ID3D10Device`
+  has no D3D10 private-data vtable slots; device object storage exists but is
+  not exposed through vtable slots. Not backend/driver private data.
 - Views/state objects: RTV/DSV/SRV creation, blend/depth-stencil/rasterizer/sampler
   state creation, `OMSetRenderTargets`, `OMSetBlendState`, `OMSetDepthStencilState`,
   `RSSetState`, `RSSetViewports`, `RSSetScissorRects`, `IASetPrimitiveTopology`,
@@ -112,6 +119,9 @@ presentation.
 - Resource lifecycle: texture/buffer creation, map/unmap, RTV/DSV/SRV creation.
 - View/state `GetDesc` round-trips with SDK-derived literal fields, struct
   size/offset checks, and null-desc SDK default assertions.
+- Private data round-trip on swapchain/texture/buffer/views/states with
+  SDK-literal GUIDs, binary copy, interface AddRef/Release replacement and
+  clear, absent-GUID errors, null/out-size edge cases, and large payload.
 - State capture/restore through `Backend::saveState`/`restoreState`.
 - Draw output pixels through backend-routed draw/clear.
 - Present path selection/reporting (`D3D10GetSwapChainPresentPath`) and truthful software fallback behavior.
