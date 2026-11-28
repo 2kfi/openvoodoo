@@ -1279,6 +1279,144 @@ void testD3d11Abi() {
   CHECK(method<Ref>(dev, 2)(dev) == 0);
 }
 
+void testD3d7DeviceMethods() {
+  using Create7 = ov::HRESULT (*)(void *, void *, void *, void **);
+  using Release = ov::ULONG (*)(void *);
+  using SetTransform = ov::HRESULT (*)(void *, ov::DWORD, const ov::abi::D3DMatrix *);
+  using GetTransform = ov::HRESULT (*)(void *, ov::DWORD, ov::abi::D3DMatrix *);
+  using SetMaterial = ov::HRESULT (*)(void *, const ov::abi::D3DMaterial7 *);
+  using GetMaterial = ov::HRESULT (*)(void *, ov::abi::D3DMaterial7 *);
+  using SetLight = ov::HRESULT (*)(void *, ov::DWORD, const ov::abi::D3DLight7 *);
+  using GetLight = ov::HRESULT (*)(void *, ov::DWORD, ov::abi::D3DLight7 *);
+  using SetClipStatus = ov::HRESULT (*)(void *, const ov::abi::D3DClipStatus *);
+  using GetClipStatus = ov::HRESULT (*)(void *, ov::abi::D3DClipStatus *);
+  using DrawStrided = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD,
+                                      const ov::abi::D3DDrawPrimitiveStridedData *, ov::DWORD,
+                                      ov::DWORD);
+  using DrawIndexedStrided =
+      ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD,
+                      const ov::abi::D3DDrawPrimitiveStridedData *, ov::DWORD, ov::u16 *, ov::DWORD,
+                      ov::DWORD);
+  using PreLoad = ov::HRESULT (*)(void *, void *);
+  using ComputeSphereVisibility = ov::HRESULT (*)(void *, void *, void *, ov::DWORD, ov::DWORD,
+                                                  ov::DWORD *);
+
+  void *d3d7 = ov::Direct3DCreate7(0);
+  CHECK(d3d7 != nullptr);
+  void *device7 = nullptr;
+  CHECK(method<Create7>(d3d7, 4)(d3d7, nullptr, nullptr, &device7) == ov::S_OK);
+
+  ov::abi::D3DMatrix transform{};
+  for (int i = 0; i < 4; ++i)
+    transform.m[i][i] = 1;
+  transform.m[3][0] = 5;
+  CHECK(method<SetTransform>(device7, 11)(device7, ov::abi::D3DTS_WORLD, &transform) == ov::S_OK);
+  transform.m[3][0] = 2;
+  CHECK(method<SetTransform>(device7, 14)(device7, ov::abi::D3DTS_WORLD, &transform) == ov::S_OK);
+  ov::abi::D3DMatrix combined{};
+  CHECK(method<GetTransform>(device7, 12)(device7, ov::abi::D3DTS_WORLD, &combined) == ov::S_OK);
+  CHECK(combined.m[3][0] == 7 && combined.m[0][0] == 1);
+  CHECK(method<SetTransform>(device7, 14)(device7, ov::abi::D3DTS_WORLD, nullptr) ==
+        ov::E_INVALIDARG);
+
+  ov::abi::D3DMaterial7 material{};
+  material.diffuse = {1, 0.5f, 0, 1};
+  material.ambient = {0.25f, 0, 0, 1};
+  material.specular = {0, 0, 1, 1};
+  material.emissive = {0, 1, 0, 1};
+  material.power = 3.5f;
+  CHECK(method<SetMaterial>(device7, 16)(device7, &material) == ov::S_OK);
+  ov::abi::D3DMaterial7 storedMaterial{};
+  CHECK(method<GetMaterial>(device7, 17)(device7, &storedMaterial) == ov::S_OK);
+  CHECK(storedMaterial.diffuse.r == 1);
+  CHECK(storedMaterial.diffuse.g > 0.49f && storedMaterial.diffuse.g < 0.51f);
+  CHECK(storedMaterial.ambient.r > 0.24f && storedMaterial.ambient.r < 0.26f);
+  CHECK(storedMaterial.specular.b == 1 && storedMaterial.emissive.g == 1);
+  CHECK(storedMaterial.power == 3.5f);
+  CHECK(method<SetMaterial>(device7, 16)(device7, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetMaterial>(device7, 17)(device7, nullptr) == ov::E_INVALIDARG);
+
+  ov::abi::D3DLight7 light{};
+  light.type = ov::abi::D3DLIGHT_DIRECTIONAL;
+  light.diffuse = {1, 1, 1, 1};
+  light.direction = {0, 0, -1};
+  CHECK(method<SetLight>(device7, 18)(device7, 0, &light) == ov::S_OK);
+  ov::abi::D3DLight7 storedLight{};
+  CHECK(method<GetLight>(device7, 19)(device7, 0, &storedLight) == ov::S_OK);
+  CHECK(storedLight.type == ov::abi::D3DLIGHT_DIRECTIONAL);
+  CHECK(storedLight.diffuse.r == 1 && storedLight.direction.z == -1);
+  CHECK(method<SetLight>(device7, 18)(device7, 0, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<SetLight>(device7, 18)(device7, 8, &light) == ov::abi::D3DERR_INVALIDCALL);
+  light.type = ov::abi::D3DLIGHT_SPOT;
+  CHECK(method<SetLight>(device7, 18)(device7, 0, &light) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<GetLight>(device7, 19)(device7, 0, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetLight>(device7, 19)(device7, 8, &storedLight) == ov::abi::D3DERR_INVALIDCALL);
+
+  ov::abi::D3DClipStatus clip{};
+  clip.flags = ov::abi::D3DCLIPSTATUS_STATUS | ov::abi::D3DCLIPSTATUS_EXTENTS2 |
+               ov::abi::D3DCLIPSTATUS_EXTENTS3;
+  clip.status = 0x1234;
+  clip.minx = 1.5f;
+  clip.maxx = 2.5f;
+  clip.miny = 3.5f;
+  clip.maxy = 4.5f;
+  clip.minz = 5.5f;
+  clip.maxz = 6.5f;
+  CHECK(method<SetClipStatus>(device7, 27)(device7, &clip) == ov::S_OK);
+  ov::abi::D3DClipStatus storedClip{};
+  CHECK(method<GetClipStatus>(device7, 28)(device7, &storedClip) == ov::S_OK);
+  CHECK(storedClip.flags == clip.flags && storedClip.status == 0x1234);
+  CHECK(storedClip.minx == 1.5f && storedClip.maxx == 2.5f);
+  CHECK(storedClip.miny == 3.5f && storedClip.maxy == 4.5f);
+  CHECK(storedClip.minz == 5.5f && storedClip.maxz == 6.5f);
+  CHECK(method<SetClipStatus>(device7, 27)(device7, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetClipStatus>(device7, 28)(device7, nullptr) == ov::E_INVALIDARG);
+
+  float positions[9] = {-1, -1, 0, 1, -1, 0, 0, 1, 0};
+  float positionsRhw[12] = {-1, -1, 0, 1, 1, -1, 0, 1, 0, 1, 0, 1};
+  float normals[9] = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+  ov::u32 colors[3] = {0xffff0000, 0xffff0000, 0xffff0000};
+  float uvs[6] = {0, 0, 1, 0, 0.5f, 1};
+  ov::u16 indices[3] = {0, 1, 2};
+  ov::u16 badIndices[3] = {0, 1, 3};
+  ov::abi::D3DDrawPrimitiveStridedData data{};
+  data.position = {positions, 12};
+  data.normal = {normals, 12};
+  data.diffuse = {colors, 4};
+  data.specular = {colors, 4};
+  data.textureCoords[0] = {uvs, 8};
+  const ov::DWORD fvf = ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_NORMAL |
+                        ov::abi::D3DFVF_DIFFUSE | ov::abi::D3DFVF_SPECULAR | ov::abi::D3DFVF_TEX1;
+  CHECK(method<DrawStrided>(device7, 29)(device7, ov::abi::D3DPT_TRIANGLELIST, fvf, &data, 3, 0) ==
+        ov::S_OK);
+  CHECK(method<DrawIndexedStrided>(device7, 30)(device7, ov::abi::D3DPT_TRIANGLELIST, fvf, &data, 3,
+                                               indices, 3, 0) == ov::S_OK);
+  data.position = {positionsRhw, 16};
+  CHECK(method<DrawStrided>(device7, 29)(device7, ov::abi::D3DPT_TRIANGLELIST,
+                                        ov::abi::D3DFVF_XYZRHW, &data, 3, 0) == ov::S_OK);
+  CHECK(method<DrawStrided>(device7, 29)(device7, ov::abi::D3DPT_TRIANGLELIST, fvf, nullptr, 3, 0) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  data.position = {positions, 8};
+  CHECK(method<DrawStrided>(device7, 29)(device7, ov::abi::D3DPT_TRIANGLELIST, fvf, &data, 3, 0) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  data.position = {positions, 12};
+  data.diffuse = {nullptr, 4};
+  CHECK(method<DrawStrided>(device7, 29)(device7, ov::abi::D3DPT_TRIANGLELIST, fvf, &data, 3, 0) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  data.diffuse = {colors, 4};
+  CHECK(method<DrawIndexedStrided>(device7, 30)(device7, ov::abi::D3DPT_TRIANGLELIST, fvf, &data, 3,
+                                               badIndices, 3, 0) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<DrawIndexedStrided>(device7, 30)(device7, ov::abi::D3DPT_TRIANGLELIST, fvf, &data, 3,
+                                               nullptr, 3, 0) == ov::abi::D3DERR_INVALIDCALL);
+
+  CHECK(method<PreLoad>(device7, 24)(device7, nullptr) == ov::E_NOTIMPL);
+  CHECK(method<ComputeSphereVisibility>(device7, 33)(device7, nullptr, nullptr, 0, 0, nullptr) ==
+        ov::E_NOTIMPL);
+
+  CHECK(method<Release>(device7, 2)(device7) == 0);
+  CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
+}
+
 void testDrawCaps() {
   using GetCaps = ov::HRESULT (*)(void *, void *, void *);
   using Release = ov::ULONG (*)(void *);
@@ -1881,6 +2019,7 @@ int main() {
   testD3dAbi();
   testD3d7VertexBuffer();
   testD3d7StateBlocks();
+  testD3d7DeviceMethods();
   testD3d9StateBlocksAndQueries();
   testD3d8StateBlocks();
   testD3d12Abi();

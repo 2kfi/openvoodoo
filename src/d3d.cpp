@@ -2,6 +2,7 @@
 #include "ov/compat/d3d_abi.h"
 #include "ov/rasterizer.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -75,6 +76,9 @@ struct DeviceObject {
   DWORD stageStates[16][33] = {};
   DWORD fvf = 0;
   UINT stride = 0;
+  Material material;
+  abi::D3DLight7 lights[8]{};
+  abi::D3DClipStatus clipStatus{};
   std::unordered_map<DWORD, SavedState> stateBlocks;
   DWORD nextStateBlock = 1;
   bool recording = false;
@@ -295,12 +299,38 @@ HRESULT OV_STDCALL deviceClear(void *face, DWORD, Rect *, DWORD, DWORD color, fl
   return S_OK;
 }
 
+HRESULT OV_STDCALL deviceSetClipStatus(void *face, const abi::D3DClipStatus *status) {
+  if (!status)
+    return E_INVALIDARG;
+  asDevice(face)->clipStatus = *status;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetClipStatus(void *face, abi::D3DClipStatus *status) {
+  if (!status)
+    return E_INVALIDARG;
+  *status = asDevice(face)->clipStatus;
+  return S_OK;
+}
+
 TransformState transformState(DWORD state) {
   if (state == abi::D3DTS_VIEW)
     return TransformState::View;
   if (state == abi::D3DTS_PROJECTION)
     return TransformState::Projection;
   return TransformState::World;
+}
+
+Color fromColorValue(const abi::D3DColorValue &value) {
+  auto channel = [](float component) {
+    const float clamped = std::min(1.0f, std::max(0.0f, component));
+    return static_cast<u8>(std::lround(clamped * 255.0f));
+  };
+  return {channel(value.r), channel(value.g), channel(value.b), channel(value.a)};
+}
+
+abi::D3DColorValue toColorValue(const Color &color) {
+  return {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, color.a / 255.0f};
 }
 
 HRESULT OV_STDCALL deviceSetTransform(void *face, DWORD state, const abi::D3DMatrix *matrix) {
@@ -317,6 +347,69 @@ HRESULT OV_STDCALL deviceGetTransform(void *face, DWORD state, abi::D3DMatrix *m
     return E_INVALIDARG;
   const Mat4 &value = asDevice(face)->raster.transform(transformState(state));
   std::memcpy(matrix->m, value.m, sizeof(value.m));
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceMultiplyTransform(void *face, DWORD state, const abi::D3DMatrix *matrix) {
+  if (!matrix)
+    return E_INVALIDARG;
+  Mat4 value{};
+  std::memcpy(value.m, matrix->m, sizeof(value.m));
+  DeviceObject *device = asDevice(face);
+  const TransformState target = transformState(state);
+  // D3D7 multiplies the argument by the current state matrix.
+  device->raster.setTransform(target, Mat4::multiply(value, device->raster.transform(target)));
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetMaterial(void *face, const abi::D3DMaterial7 *material) {
+  if (!material)
+    return E_INVALIDARG;
+  DeviceObject *device = asDevice(face);
+  device->material = {fromColorValue(material->ambient), fromColorValue(material->diffuse),
+                      fromColorValue(material->specular), fromColorValue(material->emissive),
+                      material->power};
+  device->raster.setMaterial(device->material);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetMaterial(void *face, abi::D3DMaterial7 *material) {
+  if (!material)
+    return E_INVALIDARG;
+  const Material &value = asDevice(face)->material;
+  *material = {toColorValue(value.diffuse), toColorValue(value.ambient),
+               toColorValue(value.specular), toColorValue(value.emissive), value.power};
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetLight(void *face, DWORD index, const abi::D3DLight7 *light) {
+  if (!light)
+    return E_INVALIDARG;
+  if (index >= 8 || (light->type != abi::D3DLIGHT_POINT &&
+                     light->type != abi::D3DLIGHT_DIRECTIONAL))
+    return abi::D3DERR_INVALIDCALL;
+  DeviceObject *device = asDevice(face);
+  device->lights[index] = *light;
+  Light value;
+  value.type = light->type == abi::D3DLIGHT_POINT ? LightType::Point : LightType::Directional;
+  value.position = {light->position.x, light->position.y, light->position.z, 1};
+  value.direction = {light->direction.x, light->direction.y, light->direction.z, 0};
+  value.diffuse = fromColorValue(light->diffuse);
+  value.specular = fromColorValue(light->specular);
+  value.range = light->range;
+  value.attenuation0 = light->attenuation0;
+  value.attenuation1 = light->attenuation1;
+  value.attenuation2 = light->attenuation2;
+  device->raster.setLight(static_cast<int>(index), value);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetLight(void *face, DWORD index, abi::D3DLight7 *light) {
+  if (!light)
+    return E_INVALIDARG;
+  if (index >= 8)
+    return abi::D3DERR_INVALIDCALL;
+  *light = asDevice(face)->lights[index];
   return S_OK;
 }
 
@@ -904,6 +997,106 @@ HRESULT OV_STDCALL deviceDrawPrimitiveUP(void *face, DWORD primitiveType, DWORD 
              : abi::D3DERR_INVALIDCALL;
 }
 
+bool stridedPointerValid(const abi::D3DDPPtrStride &ptr, size_t minimum, DWORD count) {
+  if (!ptr.data || ptr.stride < minimum)
+    return false;
+  return static_cast<size_t>(count) <= std::numeric_limits<size_t>::max() / ptr.stride;
+}
+
+bool stridedDataValid(DWORD fvf, const abi::D3DDrawPrimitiveStridedData &data, DWORD count) {
+  if (!count || count > 65535 || fvfStride(fvf) == 0)
+    return false;
+  if (!(fvf & (abi::D3DFVF_XYZ | abi::D3DFVF_XYZRHW)))
+    return false;
+  const size_t positionBytes = (fvf & abi::D3DFVF_XYZRHW) ? 16 : 12;
+  if (!stridedPointerValid(data.position, positionBytes, count))
+    return false;
+  if ((fvf & abi::D3DFVF_NORMAL) && !stridedPointerValid(data.normal, 12, count))
+    return false;
+  if ((fvf & abi::D3DFVF_DIFFUSE) && !stridedPointerValid(data.diffuse, 4, count))
+    return false;
+  if ((fvf & abi::D3DFVF_SPECULAR) && !stridedPointerValid(data.specular, 4, count))
+    return false;
+  if (((fvf >> 8) & 7) && !stridedPointerValid(data.textureCoords[0], 8, count))
+    return false;
+  return true;
+}
+
+const u8 *stridedRow(const abi::D3DDPPtrStride &ptr, size_t index) {
+  return static_cast<const u8 *>(ptr.data) + index * ptr.stride;
+}
+
+Vertex decodeStridedVertex(const abi::D3DDrawPrimitiveStridedData &data, DWORD fvf, size_t index) {
+  Vertex v;
+  float position[4] = {0, 0, 0, 1};
+  std::memcpy(position, stridedRow(data.position, index), 12);
+  if (fvf & abi::D3DFVF_XYZRHW)
+    std::memcpy(&position[3], stridedRow(data.position, index) + 12, 4);
+  v.position = {position[0], position[1], position[2], position[3]};
+  if (fvf & abi::D3DFVF_NORMAL) {
+    float normal[3];
+    std::memcpy(normal, stridedRow(data.normal, index), sizeof(normal));
+    v.normal = {normal[0], normal[1], normal[2], 0};
+  }
+  if (fvf & abi::D3DFVF_DIFFUSE) {
+    u32 color = 0;
+    std::memcpy(&color, stridedRow(data.diffuse, index), sizeof(color));
+    v.diffuse = makeColor(color);
+  }
+  if ((fvf >> 8) & 7) {
+    float uv[2];
+    std::memcpy(uv, stridedRow(data.textureCoords[0], index), sizeof(uv));
+    v.u = uv[0];
+    v.v = uv[1];
+  }
+  return v;
+}
+
+void submitVertices(DeviceObject *device, DWORD primitiveType, const std::vector<Vertex> &vertices) {
+  if (vertices.empty())
+    return;
+  if (primitiveType == abi::D3DPT_POINTLIST || primitiveType == abi::D3DPT_LINELIST ||
+      primitiveType == abi::D3DPT_LINESTRIP)
+    device->raster.drawLines(vertices.data(), vertices.size());
+  else
+    device->raster.drawTriangles(vertices.data(), vertices.size());
+}
+
+HRESULT OV_STDCALL deviceDrawPrimitiveStrided(void *face, DWORD primitiveType, DWORD fvf,
+                                               const abi::D3DDrawPrimitiveStridedData *data,
+                                               DWORD count, DWORD) {
+  if (!data || !stridedDataValid(fvf, *data, count))
+    return abi::D3DERR_INVALIDCALL;
+  std::vector<Vertex> vertices;
+  vertices.reserve(count);
+  for (DWORD i = 0; i < count; ++i)
+    vertices.push_back(decodeStridedVertex(*data, fvf, i));
+  submitVertices(asDevice(face), primitiveType, vertices);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceDrawIndexedPrimitiveStrided(void *face, DWORD primitiveType, DWORD fvf,
+                                                      const abi::D3DDrawPrimitiveStridedData *data,
+                                                      DWORD count, const u16 *indices,
+                                                      DWORD indexCount, DWORD) {
+  if (!data || !indices || !indexCount || indexCount > 65535 ||
+      !stridedDataValid(fvf, *data, count))
+    return abi::D3DERR_INVALIDCALL;
+  for (DWORD i = 0; i < indexCount; ++i)
+    if (indices[i] >= count)
+      return abi::D3DERR_INVALIDCALL;
+  std::vector<Vertex> source;
+  source.reserve(count);
+  for (DWORD i = 0; i < count; ++i)
+    source.push_back(decodeStridedVertex(*data, fvf, i));
+  std::vector<Vertex> vertices;
+  vertices.reserve(indexCount);
+  for (DWORD i = 0; i < indexCount; ++i)
+    vertices.push_back(source[indices[i]]);
+  submitVertices(asDevice(face), primitiveType, vertices);
+  return S_OK;
+}
+
 HRESULT OV_STDCALL surfaceQuery(void *face, const Guid &iid, void **result) {
   if (!result)
     return E_INVALIDARG;
@@ -1248,12 +1441,21 @@ void initVtables() {
   set<11>(DeviceObject::vtbl7, deviceSetTransform);
   set<12>(DeviceObject::vtbl7, deviceGetTransform);
   set<13>(DeviceObject::vtbl7, deviceSetViewport);
+  set<14>(DeviceObject::vtbl7, deviceMultiplyTransform);
   set<15>(DeviceObject::vtbl7, deviceGetViewport);
+  set<16>(DeviceObject::vtbl7, deviceSetMaterial);
+  set<17>(DeviceObject::vtbl7, deviceGetMaterial);
+  set<18>(DeviceObject::vtbl7, deviceSetLight);
+  set<19>(DeviceObject::vtbl7, deviceGetLight);
   set<20>(DeviceObject::vtbl7, deviceSetRenderState);
   set<21>(DeviceObject::vtbl7, deviceGetRenderState);
   set<22>(DeviceObject::vtbl7, deviceBeginStateBlock);
   set<23>(DeviceObject::vtbl7, deviceEndStateBlock);
   set<25>(DeviceObject::vtbl7, deviceDrawPrimitive7);
+  set<27>(DeviceObject::vtbl7, deviceSetClipStatus);
+  set<28>(DeviceObject::vtbl7, deviceGetClipStatus);
+  set<29>(DeviceObject::vtbl7, deviceDrawPrimitiveStrided);
+  set<30>(DeviceObject::vtbl7, deviceDrawIndexedPrimitiveStrided);
   set<31>(DeviceObject::vtbl7, deviceDrawPrimitiveVB);
   set<32>(DeviceObject::vtbl7, deviceDrawIndexedPrimitiveVB);
   set<34>(DeviceObject::vtbl7, deviceGetTexture);
