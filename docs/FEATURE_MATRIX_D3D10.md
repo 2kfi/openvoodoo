@@ -34,15 +34,21 @@ Every unwired slot is a non-null arity-correct stub returning `E_NOTIMPL`.
   `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetInputLayout` (stored), `ClearState`, `Flush`.
   In the feature matrix `IASetInputLayout`, `OMSetRenderTargets`, `OMSetBlendState`,
   `OMSetDepthStencilState` and `RSSetState` are `Approximated`: state is stored and
-  only partially mapped (no layout semantics, no depth-stencil use in draws,
-  blend factor/mask and stencil ref ignored, fill mode and depth bias ignored).
+  only partially mapped (no layout semantics, no bound DSV/depth target in draws,
+  blend op/`BlendFactor`/sample mask and stencil ref/funcs/ops/mask ignored, fill
+  mode/depth func/depth bias ignored).
 - Rendering: `ClearRenderTargetView` clears CPU mirror and, when backend path is
   active, translates to `ov::Backend::clear` with `ov::BackendState`. `ClearDepthStencilView`
   clears depth/stencil mirror for supported formats. `Draw`/`DrawIndexed` build
   `ov::BackendVertex` data from bound vertex/index buffers and issue `Backend::draw`
   after `Backend::restoreState`; state is captured with `Backend::saveState`.
-- State translation: blend enable/factors/op, depth enable/write/func, stencil
-  funcs/ops/ref/mask, fill mode, cull mode, viewport, scissor. Best-effort
+- State translation (`buildBackendState`): first viewport (or RTV[0] resource
+  size), first scissor rect when `scissorEnable`, cull mode, blend enable and
+  slot-0 source/destination factors as a best-effort `BlendMode`, depth
+  enable/write, and sampler slot 0 filter/`addressU`. Not applied: blend op,
+  `BlendFactor`/sample mask, stencil ref/funcs/ops/mask, fill mode, depth func,
+  depth bias, extra viewports/scissor rects, and other sampler slots/address
+  modes; draws do not bind a DSV/depth target. Best-effort
   mappings: `D3D10_CULL_FRONT/BACK` -> `CullMode::CounterClockwise/Clockwise`;
   unknown filter -> `Nearest`/`Bilinear` heuristic; unsupported address modes ->
   `Clamp`; unsupported topology falls back to triangle/line/point list as applicable.
