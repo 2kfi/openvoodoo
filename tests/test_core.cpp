@@ -581,6 +581,156 @@ void testD3d7StateBlocks() {
   CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
 }
 
+void testD3d9StateBlocksAndQueries() {
+  using Create89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWORD,
+                                    ov::abi::D3DPresentParameters *, void **);
+  using SetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD);
+  using GetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD *);
+  using StageSet = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD);
+  using StageGet = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD *);
+  using SetFVF = ov::HRESULT (*)(void *, ov::DWORD);
+  using GetFVF = ov::HRESULT (*)(void *, ov::DWORD *);
+  using CreateStateBlock9 = ov::HRESULT (*)(void *, ov::DWORD, void **);
+  using EndStateBlock9 = ov::HRESULT (*)(void *, void **);
+  using NoArgs = ov::HRESULT (*)(void *);
+  using GetDevice = ov::HRESULT (*)(void *, void **);
+  using QueryIid = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+  using CreateQuery9 = ov::HRESULT (*)(void *, ov::DWORD, void **);
+  using GetDword = ov::DWORD (*)(void *);
+  using Issue = ov::HRESULT (*)(void *, ov::DWORD);
+  using GetData = ov::HRESULT (*)(void *, void *, ov::DWORD, ov::DWORD);
+  using Release = ov::ULONG (*)(void *);
+
+  void *d3d9 = ov::Direct3DCreate9(ov::abi::D3D_SDK_VERSION_9);
+  CHECK(d3d9 != nullptr);
+  ov::abi::D3DPresentParameters pp{};
+  void *device9 = nullptr;
+  CHECK(method<Create89>(d3d9, 16)(d3d9, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                   ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                   &device9) == ov::S_OK);
+
+  const ov::DWORD renderState = ov::abi::D3DRS_ZENABLE;
+  const ov::DWORD stageState = 7;
+  const ov::DWORD fvf = ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE;
+  ov::DWORD value = 0;
+  CHECK(method<SetRenderState>(device9, 57)(device9, renderState, 7) == ov::S_OK);
+  CHECK(method<StageSet>(device9, 67)(device9, 0, stageState, 21) == ov::S_OK);
+  CHECK(method<SetFVF>(device9, 89)(device9, fvf) == ov::S_OK);
+
+  void *block = nullptr;
+  CHECK(method<CreateStateBlock9>(device9, 59)(device9, 1, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<CreateStateBlock9>(device9, 59)(device9, 1, &block) == ov::S_OK);
+  CHECK(block != nullptr);
+
+  void *alias = nullptr;
+  CHECK(method<QueryIid>(block, 0)(block, ov::IID_IUnknown, &alias) == ov::S_OK);
+  CHECK(alias == block);
+  CHECK(method<Release>(alias, 2)(alias) == 1);
+  CHECK(method<QueryIid>(block, 0)(block, ov::abi::IID_IDirect3DStateBlock9, &alias) == ov::S_OK);
+  CHECK(alias == block);
+  CHECK(method<Release>(alias, 2)(alias) == 1);
+  alias = reinterpret_cast<void *>(1);
+  CHECK(method<QueryIid>(block, 0)(block, ov::abi::IID_IDirect3DDevice9, &alias) ==
+        ov::E_NOINTERFACE);
+  CHECK(alias == nullptr);
+  CHECK(method<QueryIid>(block, 0)(block, ov::IID_IUnknown, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<QueryIid>(device9, 0)(device9, ov::IID_IUnknown, &alias) == ov::S_OK);
+  CHECK(alias == device9);
+  CHECK(method<Release>(alias, 2)(alias) == 2);
+
+  void *borrowed = nullptr;
+  CHECK(method<GetDevice>(block, 3)(block, &borrowed) == ov::S_OK);
+  CHECK(borrowed == device9);
+  CHECK(method<Release>(borrowed, 2)(borrowed) == 2);
+  CHECK(method<GetDevice>(block, 3)(block, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetDevice>(block, 3)(device9, &borrowed) == ov::E_INVALIDARG);
+  CHECK(borrowed == nullptr);
+  CHECK(method<NoArgs>(block, 4)(device9) == ov::E_INVALIDARG);
+  CHECK(method<NoArgs>(block, 5)(device9) == ov::E_INVALIDARG);
+  CHECK(method<NoArgs>(block, 2)(device9) == 0);
+
+  CHECK(method<SetRenderState>(device9, 57)(device9, renderState, 3) == ov::S_OK);
+  CHECK(method<StageSet>(device9, 67)(device9, 0, stageState, 23) == ov::S_OK);
+  CHECK(method<SetFVF>(device9, 89)(device9, 0) == ov::S_OK);
+  CHECK(method<NoArgs>(block, 5)(block) == ov::S_OK);
+  CHECK(method<GetRenderState>(device9, 58)(device9, renderState, &value) == ov::S_OK);
+  CHECK(value == 7);
+  CHECK(method<StageGet>(device9, 66)(device9, 0, stageState, &value) == ov::S_OK);
+  CHECK(value == 21);
+  CHECK(method<GetFVF>(device9, 90)(device9, &value) == ov::S_OK);
+  CHECK(value == fvf);
+
+  CHECK(method<SetRenderState>(device9, 57)(device9, renderState, 5) == ov::S_OK);
+  CHECK(method<StageSet>(device9, 67)(device9, 0, stageState, 25) == ov::S_OK);
+  CHECK(method<NoArgs>(block, 4)(block) == ov::S_OK);
+  CHECK(method<SetRenderState>(device9, 57)(device9, renderState, 9) == ov::S_OK);
+  CHECK(method<StageSet>(device9, 67)(device9, 0, stageState, 27) == ov::S_OK);
+  CHECK(method<NoArgs>(block, 5)(block) == ov::S_OK);
+  CHECK(method<GetRenderState>(device9, 58)(device9, renderState, &value) == ov::S_OK);
+  CHECK(value == 5);
+  CHECK(method<StageGet>(device9, 66)(device9, 0, stageState, &value) == ov::S_OK);
+  CHECK(value == 25);
+
+  void *second = reinterpret_cast<void *>(1);
+  CHECK(method<EndStateBlock9>(device9, 61)(device9, &second) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(second == nullptr);
+  CHECK(method<EndStateBlock9>(device9, 61)(device9, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<NoArgs>(device9, 60)(device9) == ov::S_OK);
+  CHECK(method<SetRenderState>(device9, 57)(device9, renderState, 11) == ov::S_OK);
+  CHECK(method<EndStateBlock9>(device9, 61)(device9, &second) == ov::S_OK);
+  CHECK(second != nullptr && second != block);
+  void *again = reinterpret_cast<void *>(1);
+  CHECK(method<EndStateBlock9>(device9, 61)(device9, &again) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(again == nullptr);
+
+  void *query = nullptr;
+  CHECK(method<CreateQuery9>(device9, 118)(device9, 8, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<CreateQuery9>(device9, 118)(device9, 8, &query) == ov::S_OK);
+  CHECK(query != nullptr);
+  CHECK(method<QueryIid>(query, 0)(query, ov::IID_IUnknown, &alias) == ov::S_OK);
+  CHECK(alias == query);
+  CHECK(method<Release>(alias, 2)(alias) == 1);
+  CHECK(method<QueryIid>(query, 0)(query, ov::abi::IID_IDirect3DQuery9, &alias) == ov::S_OK);
+  CHECK(alias == query);
+  CHECK(method<Release>(alias, 2)(alias) == 1);
+  alias = reinterpret_cast<void *>(1);
+  CHECK(method<QueryIid>(query, 0)(query, ov::abi::IID_IDirect3DStateBlock9, &alias) ==
+        ov::E_NOINTERFACE);
+  CHECK(alias == nullptr);
+  CHECK(method<QueryIid>(query, 0)(query, ov::IID_IUnknown, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<QueryIid>(device9, 0)(device9, ov::abi::IID_IDirect3DQuery9, &alias) ==
+        ov::E_NOINTERFACE);
+  CHECK(method<GetDword>(query, 4)(query) == 8);
+  CHECK(method<GetDword>(query, 5)(query) == 4);
+  CHECK(method<GetDword>(query, 4)(device9) == 0);
+  CHECK(method<GetDword>(query, 5)(device9) == 0);
+
+  borrowed = nullptr;
+  CHECK(method<GetDevice>(query, 3)(query, &borrowed) == ov::S_OK);
+  CHECK(borrowed == device9);
+  CHECK(method<Release>(borrowed, 2)(borrowed) == 4);
+  CHECK(method<GetDevice>(query, 3)(query, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetDevice>(block, 3)(block, nullptr) == ov::E_INVALIDARG);
+
+  ov::DWORD data = 0xffffffffu;
+  CHECK(method<GetData>(query, 7)(query, &data, 4, 0) == ov::S_FALSE);
+  CHECK(data == 0xffffffffu);
+  CHECK(method<GetData>(query, 7)(query, nullptr, 4, 0) == ov::E_INVALIDARG);
+  CHECK(method<GetData>(query, 7)(query, &data, 2, 0) == ov::E_INVALIDARG);
+  CHECK(method<Issue>(query, 6)(query, 2) == ov::S_OK);
+  CHECK(method<GetData>(query, 7)(query, &data, 4, 0) == ov::S_OK);
+  CHECK(data == 0);
+  CHECK(method<Issue>(query, 6)(device9, 2) == ov::E_INVALIDARG);
+  CHECK(method<GetData>(query, 7)(device9, &data, 4, 0) == ov::E_INVALIDARG);
+  CHECK(method<GetData>(query, 7)(nullptr, &data, 4, 0) == ov::E_INVALIDARG);
+
+  CHECK(method<Release>(query, 2)(query) == 0);
+  CHECK(method<Release>(second, 2)(second) == 0);
+  CHECK(method<Release>(block, 2)(block) == 0);
+  CHECK(method<Release>(device9, 2)(device9) == 0);
+  CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
+}
+
 void testDrawCaps() {
   using GetCaps = ov::HRESULT (*)(void *, void *, void *);
   using Release = ov::ULONG (*)(void *);
@@ -751,6 +901,7 @@ int main() {
   testD3dAbi();
   testD3d7VertexBuffer();
   testD3d7StateBlocks();
+  testD3d9StateBlocksAndQueries();
   testGlideAbi();
   if (failures != 0) {
     std::fprintf(stderr, "%d checks failed\n", failures);

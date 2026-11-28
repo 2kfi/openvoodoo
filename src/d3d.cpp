@@ -90,6 +90,23 @@ struct D3DObject {
   int version = 0;
 };
 
+struct StateBlockObject {
+  static Vtbl vtbl9;
+  Face face;
+  ULONG refs = 1;
+  DeviceObject *device = nullptr;
+  SavedState saved{};
+};
+
+struct QueryObject {
+  static Vtbl vtbl9;
+  Face face;
+  ULONG refs = 1;
+  DeviceObject *device = nullptr;
+  DWORD type = 0;
+  bool issued = false;
+};
+
 namespace {
 
 D3DObject *asD3D(void *face) { return static_cast<D3DObject *>(static_cast<Face *>(face)->object); }
@@ -104,6 +121,20 @@ TextureObject *asSurface(void *face) {
 }
 BufferObject *asBuffer(void *face) {
   return static_cast<BufferObject *>(static_cast<Face *>(face)->object);
+}
+
+StateBlockObject *asStateBlock(void *face) {
+  auto *f = static_cast<Face *>(face);
+  if (!f || f->vtbl != &StateBlockObject::vtbl9)
+    return nullptr;
+  return static_cast<StateBlockObject *>(f->object);
+}
+
+QueryObject *asQuery(void *face) {
+  auto *f = static_cast<Face *>(face);
+  if (!f || f->vtbl != &QueryObject::vtbl9)
+    return nullptr;
+  return static_cast<QueryObject *>(f->object);
 }
 
 const Guid &d3dIid(int version) {
@@ -122,6 +153,8 @@ const Vtbl *textureVtbl(int version) {
 ULONG OV_STDCALL d3dAddRef(void *face);
 ULONG OV_STDCALL textureAddRef(void *face);
 ULONG OV_STDCALL textureRelease(void *face);
+ULONG OV_STDCALL stateBlockAddRef(void *face);
+ULONG OV_STDCALL queryAddRef(void *face);
 
 HRESULT OV_STDCALL d3dQuery(void *face, const Guid &iid, void **result) {
   if (!result)
@@ -486,6 +519,182 @@ HRESULT OV_STDCALL deviceCaptureStateBlock(void *face, DWORD handle) {
 
 HRESULT OV_STDCALL deviceDeleteStateBlock(void *face, DWORD handle) {
   return asDevice(face)->stateBlocks.erase(handle) ? S_OK : E_INVALIDARG;
+}
+
+StateBlockObject *makeStateBlock(DeviceObject *device) {
+  auto *block = new StateBlockObject();
+  block->device = device;
+  deviceAddRef(&device->face);
+  captureState(device, block->saved);
+  block->face = {&StateBlockObject::vtbl9, block};
+  return block;
+}
+
+HRESULT OV_STDCALL deviceCreateStateBlock9(void *face, DWORD, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = &makeStateBlock(asDevice(face))->face;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceBeginStateBlock9(void *face) { return deviceBeginStateBlock(face); }
+
+HRESULT OV_STDCALL deviceEndStateBlock9(void *face, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  DeviceObject *device = asDevice(face);
+  if (!device->recording)
+    return abi::D3DERR_INVALIDCALL;
+  device->recording = false;
+  *result = &makeStateBlock(device)->face;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL stateBlockQuery(void *face, const Guid &iid, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  StateBlockObject *block = asStateBlock(face);
+  if (!block)
+    return E_INVALIDARG;
+  if (iid == IID_IUnknown || iid == abi::IID_IDirect3DStateBlock9)
+    *result = &block->face;
+  if (*result)
+    stateBlockAddRef(face);
+  return *result ? S_OK : E_NOINTERFACE;
+}
+
+ULONG OV_STDCALL stateBlockAddRef(void *face) {
+  StateBlockObject *block = asStateBlock(face);
+  return block ? ++block->refs : 0;
+}
+
+ULONG OV_STDCALL stateBlockRelease(void *face) {
+  StateBlockObject *block = asStateBlock(face);
+  if (!block)
+    return 0;
+  const ULONG refs = --block->refs;
+  if (refs == 0) {
+    DeviceObject *device = block->device;
+    delete block;
+    deviceRelease(&device->face);
+  }
+  return refs;
+}
+
+HRESULT OV_STDCALL stateBlockGetDevice(void *face, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  StateBlockObject *block = asStateBlock(face);
+  if (!block)
+    return E_INVALIDARG;
+  *result = &block->device->face;
+  deviceAddRef(*result);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL stateBlockCapture(void *face) {
+  StateBlockObject *block = asStateBlock(face);
+  if (!block)
+    return E_INVALIDARG;
+  captureState(block->device, block->saved);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL stateBlockApply(void *face) {
+  StateBlockObject *block = asStateBlock(face);
+  if (!block)
+    return E_INVALIDARG;
+  applyState(block->device, block->saved);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceCreateQuery9(void *face, DWORD type, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  DeviceObject *device = asDevice(face);
+  auto *query = new QueryObject();
+  query->device = device;
+  query->type = type;
+  deviceAddRef(&device->face);
+  query->face = {&QueryObject::vtbl9, query};
+  *result = &query->face;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL queryQuery(void *face, const Guid &iid, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  QueryObject *query = asQuery(face);
+  if (!query)
+    return E_INVALIDARG;
+  if (iid == IID_IUnknown || iid == abi::IID_IDirect3DQuery9)
+    *result = &query->face;
+  if (*result)
+    queryAddRef(face);
+  return *result ? S_OK : E_NOINTERFACE;
+}
+
+ULONG OV_STDCALL queryAddRef(void *face) {
+  QueryObject *query = asQuery(face);
+  return query ? ++query->refs : 0;
+}
+
+ULONG OV_STDCALL queryRelease(void *face) {
+  QueryObject *query = asQuery(face);
+  if (!query)
+    return 0;
+  const ULONG refs = --query->refs;
+  if (refs == 0) {
+    DeviceObject *device = query->device;
+    delete query;
+    deviceRelease(&device->face);
+  }
+  return refs;
+}
+
+HRESULT OV_STDCALL queryGetDevice(void *face, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  QueryObject *query = asQuery(face);
+  if (!query)
+    return E_INVALIDARG;
+  *result = &query->device->face;
+  deviceAddRef(*result);
+  return S_OK;
+}
+
+DWORD OV_STDCALL queryGetType(void *face) {
+  QueryObject *query = asQuery(face);
+  return query ? query->type : 0;
+}
+
+DWORD OV_STDCALL queryGetDataSize(void *face) {
+  QueryObject *query = asQuery(face);
+  return query ? sizeof(DWORD) : 0;
+}
+
+HRESULT OV_STDCALL queryIssue(void *face, DWORD) {
+  QueryObject *query = asQuery(face);
+  if (!query)
+    return E_INVALIDARG;
+  query->issued = true;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL queryGetData(void *face, void *data, DWORD size, DWORD) {
+  QueryObject *query = asQuery(face);
+  if (!query || !data || size < sizeof(DWORD))
+    return E_INVALIDARG;
+  if (!query->issued)
+    return S_FALSE;
+  std::memset(data, 0, sizeof(DWORD));
+  return S_OK;
 }
 
 HRESULT setStreamSource(void *face, void *stream, UINT stride) {
@@ -975,6 +1184,8 @@ const int surface9Arity[17] = {
     2, 0, 0, 1, 4, 3, 1, 1, 0, 0,
     0, 2, 1, 3, 0, 1, 1
 };
+const int stateBlock9Arity[6] = {2, 0, 0, 1, 0, 0};
+const int query9Arity[8] = {2, 0, 0, 1, 0, 0, 1, 3};
 } // namespace
 
 void initVtables() {
@@ -1067,6 +1278,9 @@ void initVtables() {
   set<48>(DeviceObject::vtbl9, deviceGetViewport);
   set<57>(DeviceObject::vtbl9, deviceSetRenderState);
   set<58>(DeviceObject::vtbl9, deviceGetRenderState);
+  set<59>(DeviceObject::vtbl9, deviceCreateStateBlock9);
+  set<60>(DeviceObject::vtbl9, deviceBeginStateBlock9);
+  set<61>(DeviceObject::vtbl9, deviceEndStateBlock9);
   set<64>(DeviceObject::vtbl9, deviceGetTexture);
   set<65>(DeviceObject::vtbl9, deviceSetTexture);
   set<66>(DeviceObject::vtbl9, deviceGetTextureStageState);
@@ -1076,6 +1290,25 @@ void initVtables() {
   set<89>(DeviceObject::vtbl9, deviceSetFVF);
   set<90>(DeviceObject::vtbl9, deviceGetFVF);
   set<100>(DeviceObject::vtbl9, deviceSetStreamSource9);
+  set<118>(DeviceObject::vtbl9, deviceCreateQuery9);
+
+  fillStubs(StateBlockObject::vtbl9, stateBlock9Arity, 6);
+  set<0>(StateBlockObject::vtbl9, stateBlockQuery);
+  set<1>(StateBlockObject::vtbl9, stateBlockAddRef);
+  set<2>(StateBlockObject::vtbl9, stateBlockRelease);
+  set<3>(StateBlockObject::vtbl9, stateBlockGetDevice);
+  set<4>(StateBlockObject::vtbl9, stateBlockCapture);
+  set<5>(StateBlockObject::vtbl9, stateBlockApply);
+
+  fillStubs(QueryObject::vtbl9, query9Arity, 8);
+  set<0>(QueryObject::vtbl9, queryQuery);
+  set<1>(QueryObject::vtbl9, queryAddRef);
+  set<2>(QueryObject::vtbl9, queryRelease);
+  set<3>(QueryObject::vtbl9, queryGetDevice);
+  set<4>(QueryObject::vtbl9, queryGetType);
+  set<5>(QueryObject::vtbl9, queryGetDataSize);
+  set<6>(QueryObject::vtbl9, queryIssue);
+  set<7>(QueryObject::vtbl9, queryGetData);
 
   fillStubs(TextureObject::vtbl8, tex8Arity, 19);
   fillStubs(TextureObject::vtbl9, tex9Arity, 22);
@@ -1127,6 +1360,8 @@ Vtbl TextureObject::surfaceVtbl8{};
 Vtbl TextureObject::surfaceVtbl9{};
 Vtbl BufferObject::vtbl7{};
 Vtbl BufferObject::vtbl89{};
+Vtbl StateBlockObject::vtbl9{};
+Vtbl QueryObject::vtbl9{};
 
 } // namespace d3d
 
