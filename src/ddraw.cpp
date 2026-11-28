@@ -76,6 +76,9 @@ struct DrawState {
   int width = 640;
   int height = 480;
   u32 bpp = 32;
+  u32 refreshRate = 60;
+  u32 coopFlags = abi::DDSCL_NORMAL;
+  void *coopWindow = nullptr;
   DrawObject *drawObject = nullptr;
   std::vector<std::weak_ptr<SurfaceObject>> surfaces;
   std::unordered_map<void *, std::weak_ptr<SurfaceObject>> dcs;
@@ -180,12 +183,23 @@ struct SurfaceObject {
 
 namespace {
 
+struct SoftwareMode {
+  u32 width;
+  u32 height;
+};
+
+constexpr SoftwareMode softwareModes[] = {{640, 480}, {800, 600}, {1024, 768}};
+
 SurfaceFace *surfaceFace(void *object) { return static_cast<SurfaceFace *>(object); }
 DrawFace *drawFace(void *object) { return static_cast<DrawFace *>(object); }
 PaletteFace *paletteFace(void *object) { return static_cast<PaletteFace *>(object); }
 ClipperFace *clipperFace(void *object) { return static_cast<ClipperFace *>(object); }
 
 PixelFormat displayFormat(u32 bpp);
+
+bool modeFormatMatches(u32 bitCount, PixelFormat format) {
+  return bitCount == 0 || bitCount == bytesPerPixel(format) * 8u;
+}
 
 Rect fullRect(const Surface &surface) { return {0, 0, surface.width(), surface.height()}; }
 
@@ -623,14 +637,34 @@ HRESULT OV_STDCALL drawDuplicateSurface(void *object, void *srcObject, void **re
   const HRESULT described = surfaceGetDesc(srcObject, &desc);
   if (described != S_OK)
     return described;
+  // A duplicate is an independent offscreen surface: it never inherits a
+  // primary surface or a flip chain from the source.
+  desc.flags &= ~(abi::DDSD_BACKBUFFERCOUNT | abi::DDSD_REFRESHRATE);
+  desc.backBufferCount = 0;
+  desc.caps.caps = abi::DDSCAPS_OFFSCREENPLAIN | abi::DDSCAPS_TEXTURE;
+  desc.caps.caps2 = desc.caps.caps3 = desc.caps.caps4 = 0;
+  desc.surface = nullptr;
   const HRESULT created = drawCreateSurface(object, &desc, result, nullptr);
   if (created != S_OK)
     return created;
   SurfaceObject *source = surfaceFace(srcObject)->object;
   SurfaceObject *duplicate = surfaceFace(*result)->object;
   BlitFlags blit;
-  blit.stretch = true;
-  return blitInto(duplicate, source, fullRect(source->surface), fullRect(duplicate->surface), blit);
+  blit.stretch = false;
+  const HRESULT copied =
+      blitInto(duplicate, source, fullRect(source->surface), fullRect(duplicate->surface), blit);
+  if (copied != S_OK)
+    return copied;
+  duplicate->palette = source->palette;
+  duplicate->surface.palette = source->surface.palette;
+  duplicate->sourceKey = source->sourceKey;
+  duplicate->destKey = source->destKey;
+  duplicate->hasSourceKey = source->hasSourceKey;
+  duplicate->hasDestKey = source->hasDestKey;
+  duplicate->priority = source->priority;
+  duplicate->lod = source->lod;
+  duplicate->privateData = source->privateData;
+  return S_OK;
 }
 
 HRESULT OV_STDCALL drawEnumSurfaces1(void *object, u32 flags, abi::SurfaceDesc *filter,
@@ -652,11 +686,13 @@ HRESULT OV_STDCALL drawEnumSurfaces(void *object, u32 flags, abi::SurfaceDesc2 *
 }
 
 HRESULT OV_STDCALL drawGetDisplayMode(void *object, abi::SurfaceDesc2 *desc) {
-  if (!desc)
+  if (!desc || desc->size < sizeof(*desc))
     return E_INVALIDARG;
   DrawObject *draw = drawFace(object)->object;
-  Surface dummy(draw->state->width, draw->state->height, PixelFormat::RGB888);
+  Surface dummy(draw->state->width, draw->state->height, displayFormat(draw->state->bpp));
   fillSurfaceDesc(*desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+  desc->flags |= abi::DDSD_REFRESHRATE;
+  desc->refreshRate = draw->state->refreshRate;
   return S_OK;
 }
 
@@ -675,8 +711,12 @@ HRESULT setDisplayMode(void *object, u32 width, u32 height) {
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawSetDisplayMode(void *object, u32 width, u32 height, u32, u32, u32) {
-  return setDisplayMode(object, width, height);
+HRESULT OV_STDCALL drawSetDisplayMode(void *object, u32 width, u32 height, u32, u32 refreshRate,
+                                      u32) {
+  const HRESULT result = setDisplayMode(object, width, height);
+  if (result == S_OK)
+    drawFace(object)->object->state->refreshRate = refreshRate ? refreshRate : 60;
+  return result;
 }
 
 HRESULT OV_STDCALL drawSetDisplayMode1(void *object, u32 width, u32 height, u32 bpp) {
@@ -762,23 +802,28 @@ HRESULT OV_STDCALL drawCreateClipper(void *, u32, void **result, void *) {
 HRESULT OV_STDCALL drawEnumDisplayModes(void *object, u32 flags, abi::SurfaceDesc2 *desc,
                                          void *context,
                                          HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc2 *, void *)) {
-  (void)object;
   if (!callback)
-    return S_OK;
-  const int modes[][2] = {{640, 480}, {800, 600}, {1024, 768}};
-  for (const auto &mode : modes) {
+    return E_INVALIDARG;
+  if (desc && desc->size < sizeof(*desc))
+    return E_INVALIDARG;
+  DrawObject *draw = drawFace(object)->object;
+  const PixelFormat format = displayFormat(draw->state->bpp);
+  for (const SoftwareMode &mode : softwareModes) {
     if (desc) {
-      if ((desc->flags & abi::DDSD_WIDTH) && desc->width != static_cast<u32>(mode[0]))
+      if ((desc->flags & abi::DDSD_WIDTH) && desc->width != mode.width)
         continue;
-      if ((desc->flags & abi::DDSD_HEIGHT) && desc->height != static_cast<u32>(mode[1]))
+      if ((desc->flags & abi::DDSD_HEIGHT) && desc->height != mode.height)
+        continue;
+      if ((desc->flags & abi::DDSD_PIXELFORMAT) &&
+          !modeFormatMatches(desc->pixelFormat.bitCount, format))
         continue;
     }
-    Surface dummy(mode[0], mode[1], PixelFormat::RGB888);
+    Surface dummy(static_cast<int>(mode.width), static_cast<int>(mode.height), format);
     abi::SurfaceDesc2 result{};
     fillSurfaceDesc(result, dummy, abi::DDSCAPS_PRIMARYSURFACE);
     if (flags & abi::DDEDM_REFRESHRATES) {
       result.flags |= abi::DDSD_REFRESHRATE;
-      result.refreshRate = 60;
+      result.refreshRate = draw->state->refreshRate;
     }
     if (callback(&result, context) != S_OK)
       break;
@@ -1431,7 +1476,24 @@ HRESULT OV_STDCALL clipperGetHWnd(void *object, void **window) {
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawSetCooperativeLevel(void *, void *, u32) { return S_OK; }
+HRESULT setCooperativeLevel(void *object, void *window, u32 flags) {
+  DrawObject *draw = drawFace(object)->object;
+  if (!draw->state)
+    return E_FAIL;
+  const bool normal = (flags & abi::DDSCL_NORMAL) != 0;
+  const bool exclusive = (flags & abi::DDSCL_EXCLUSIVE) != 0;
+  if (normal && exclusive)
+    return E_INVALIDARG;
+  if ((exclusive || (flags & abi::DDSCL_FULLSCREEN)) && !window)
+    return E_INVALIDARG;
+  draw->state->coopFlags = flags;
+  draw->state->coopWindow = window;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawSetCooperativeLevel(void *object, void *window, u32 flags) {
+  return setCooperativeLevel(object, window, flags);
+}
 
 HRESULT OV_STDCALL drawTestCooperativeLevel(void *) { return S_OK; }
 
@@ -1444,26 +1506,48 @@ PixelFormat displayFormat(u32 bpp) {
   }
 }
 
-HRESULT OV_STDCALL drawCompact1(void *) { return S_OK; }
+HRESULT OV_STDCALL drawCompact1(void *object) {
+  auto state = drawFace(object)->object->state;
+  if (!state)
+    return E_FAIL;
+  state->surfaces.erase(
+      std::remove_if(state->surfaces.begin(), state->surfaces.end(),
+                     [](const std::weak_ptr<SurfaceObject> &surface) { return surface.expired(); }),
+      state->surfaces.end());
+  for (auto it = state->dcs.begin(); it != state->dcs.end();) {
+    if (it->second.expired())
+      it = state->dcs.erase(it);
+    else
+      ++it;
+  }
+  return S_OK;
+}
 
-HRESULT OV_STDCALL drawEnumDisplayModes1(void *, u32 flags, abi::SurfaceDesc *filter, void *context,
+HRESULT OV_STDCALL drawEnumDisplayModes1(void *object, u32 flags, abi::SurfaceDesc *filter,
+                                         void *context,
                                          HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc *, void *)) {
   if (!callback)
     return E_INVALIDARG;
-  const int modes[][2] = {{640, 480}, {800, 600}, {1024, 768}};
-  for (const auto &mode : modes) {
-    if (filter && filter->size >= 16) {
-      if ((filter->flags & abi::DDSD_WIDTH) && filter->width != static_cast<u32>(mode[0]))
+  if (filter && filter->size != sizeof(*filter))
+    return E_INVALIDARG;
+  DrawObject *draw = drawFace(object)->object;
+  const PixelFormat format = displayFormat(draw->state->bpp);
+  for (const SoftwareMode &mode : softwareModes) {
+    if (filter) {
+      if ((filter->flags & abi::DDSD_WIDTH) && filter->width != mode.width)
         continue;
-      if ((filter->flags & abi::DDSD_HEIGHT) && filter->height != static_cast<u32>(mode[1]))
+      if ((filter->flags & abi::DDSD_HEIGHT) && filter->height != mode.height)
+        continue;
+      if ((filter->flags & abi::DDSD_PIXELFORMAT) &&
+          !modeFormatMatches(filter->pixelFormat.bitCount, format))
         continue;
     }
-    Surface dummy(mode[0], mode[1], PixelFormat::RGB888);
+    Surface dummy(static_cast<int>(mode.width), static_cast<int>(mode.height), format);
     abi::SurfaceDesc desc{};
     fillSurfaceDesc1(desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
     if (flags & abi::DDEDM_REFRESHRATES) {
       desc.flags |= abi::DDSD_REFRESHRATE;
-      desc.refreshRate = 60;
+      desc.refreshRate = draw->state->refreshRate;
     }
     if (callback(&desc, context) != S_OK)
       break;
@@ -1505,7 +1589,7 @@ HRESULT OV_STDCALL drawGetCaps1(void *object, abi::Caps3 *driver, abi::Caps3 *he
 }
 
 HRESULT OV_STDCALL drawGetDisplayMode1(void *object, abi::SurfaceDesc *desc) {
-  if (!desc || desc->size < sizeof(*desc))
+  if (!desc || desc->size != sizeof(*desc))
     return E_INVALIDARG;
   DrawObject *draw = drawFace(object)->object;
   Surface dummy(draw->state->width, draw->state->height, displayFormat(draw->state->bpp));
@@ -1533,10 +1617,10 @@ HRESULT OV_STDCALL drawGetGDISurface1(void *object, void **result) {
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawGetMonitorFrequency1(void *, u32 *frequency) {
+HRESULT OV_STDCALL drawGetMonitorFrequency1(void *object, u32 *frequency) {
   if (!frequency)
     return E_INVALIDARG;
-  *frequency = 60;
+  *frequency = drawFace(object)->object->state->refreshRate;
   return S_OK;
 }
 
@@ -1558,19 +1642,16 @@ HRESULT OV_STDCALL drawInitialize1(void *, ov::Guid *) { return abi::DDERR_ALREA
 
 HRESULT OV_STDCALL drawRestoreDisplayMode1(void *object) {
   DrawObject *draw = drawFace(object)->object;
-  draw->state->width = 640;
-  draw->state->height = 480;
   draw->state->bpp = 32;
-  return S_OK;
+  draw->state->refreshRate = 60;
+  return setDisplayMode(object, 640, 480);
 }
 
-HRESULT OV_STDCALL drawSetCooperativeLevel1(void *, void *window, u32 flags) {
-  const bool normal = (flags & abi::DDSCL_NORMAL) != 0;
-  if (normal && (flags & abi::DDSCL_EXCLUSIVE))
+HRESULT OV_STDCALL drawSetCooperativeLevel1(void *object, void *window, u32 flags) {
+  // DirectDraw 1 rejects a missing HWND unless DDSCL_NORMAL was requested.
+  if (!(flags & abi::DDSCL_NORMAL) && !window)
     return E_INVALIDARG;
-  if (!normal && !window)
-    return E_INVALIDARG;
-  return S_OK;
+  return setCooperativeLevel(object, window, flags);
 }
 
 HRESULT OV_STDCALL drawWaitForVerticalBlank1(void *, u32 flags, void *event) {
@@ -1654,7 +1735,6 @@ void initVtables() {
   for (Vtbl *table : {&DrawObject::vtbl2, &DrawObject::vtbl3, &DrawObject::vtbl4,
                       &DrawObject::vtbl7})
     set<21>(*table, drawSetDisplayMode);
-  set<22>(DrawObject::vtbl1, drawWaitForVerticalBlank1);
   for (Vtbl *table : {&DrawObject::vtbl2, &DrawObject::vtbl3, &DrawObject::vtbl4,
                       &DrawObject::vtbl7})
     set<23>(*table, drawGetAvailableVidMem);
