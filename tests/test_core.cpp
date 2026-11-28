@@ -865,6 +865,17 @@ void testDrawCaps() {
   CHECK(method<GetCaps>(draw, 11)(draw, &small, nullptr) == ov::S_OK);
   CHECK(small.size == 16 && small.caps == 0);
 
+  struct GuardedCaps {
+    ov::abi::Caps caps;
+    unsigned char guard[16];
+  } guarded{};
+  std::memset(guarded.guard, 0xa5, sizeof(guarded.guard));
+  guarded.caps.size = 1024;
+  CHECK(method<GetCaps>(draw, 11)(draw, &guarded.caps, nullptr) == ov::S_OK);
+  CHECK(guarded.caps.size == 1024);
+  for (unsigned char byte : guarded.guard)
+    CHECK(byte == 0xa5);
+
   CHECK(method<Release>(draw, 2)(draw) == 0);
 }
 

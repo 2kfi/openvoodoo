@@ -276,7 +276,7 @@ HRESULT OV_STDCALL drawGetCaps(void *, void *driver, void *hel) {
       continue;
     auto *out = static_cast<abi::Caps *>(memory);
     const u32 size = out->size;
-    std::memset(out, 0, std::min(size, 1024u));
+    std::memset(out, 0, std::min(size, static_cast<u32>(sizeof(abi::Caps))));
     out->size = size;
     if (size < sizeof(abi::Caps))
       continue;
