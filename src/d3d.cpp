@@ -574,7 +574,7 @@ VulkanProbe probeVulkan() {
   else {
     result.device = true;
     // Selection and its fallback reason belong to ov::createBestBackend.
-    result.reason = nullptr;
+    result.reason.clear();
   }
   destroy(instance, nullptr);
   dlclose(library);
