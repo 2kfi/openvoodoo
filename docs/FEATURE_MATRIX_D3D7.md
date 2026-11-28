@@ -128,9 +128,8 @@ and slot position.
 - No managed texture pool, priority hints or texture LOD control.
 - State blocks capture the D3D7-specific state listed above; unrelated D3D8/9
   state-block slots keep their shared behaviour.
-- `tests/test_d3d7.cpp` is not registered in `CMakeLists.txt` (that file is
-  outside this change's ownership). It is built and run manually alongside the
-  CMake/ctest suite.
+- `tests/test_d3d7.cpp` is registered in `CMakeLists.txt` as `ov_d3d7_tests`
+  (ctest name `d3d7`). Run it with `ctest -R '^d3d7$'`.
 
 ## Tests
 

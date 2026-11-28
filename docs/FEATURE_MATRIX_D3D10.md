@@ -21,8 +21,9 @@ Every unwired slot is a non-null arity-correct stub returning `E_NOTIMPL`.
 ## Implemented
 
 - Device creation/exports: `D3D10CreateDevice`, `D3D10CreateDeviceAndSwapChain`
-  (unmangled). Device reports `D3D10_SDK_VERSION`; `GetCreationFlags` returns
-  stored flags; `GetDeviceRemovedReason` returns `S_OK`.
+  (unmangled). Device reports `D3D10_SDK_VERSION`; `GetCreationFlags` always
+  returns 0 and ignores creation flags (Approximated in the matrix);
+  `GetDeviceRemovedReason` returns `S_OK`.
 - Resources: `CreateBuffer`, `CreateTexture2D` with CPU mirror storage;
   `Map`/`Unmap` for textures/buffers; `GetDesc` for resources/views/states.
   Backend buffer/texture handles are created when a backend is available and

@@ -32,7 +32,8 @@ Additional interfaces created by this shim follow the same rule:
 - Device: queue, allocator, graphics/bundle command list, descriptor heap,
   committed resource, RTV/SRV/UAV/CBV/DSV/sampler descriptor writes, descriptor
   copies, pipeline state, root signature, heap, fence and query heap creation;
-  descriptor increment size; node count.
+  fixed RTV descriptor increment size (0 for other heap types, Approximated in
+  the matrix); node count.
 - Resource lifecycle: `Map`, `Unmap`, `GetDesc`, `GetGPUVirtualAddress`.
   Committed resources own both a CPU mirror surface and, when a hardware backend
   is available, an `ov::Backend` buffer or texture handle. Handles are destroyed
@@ -80,6 +81,9 @@ Explicit no-ops (documented, not silent): resource barriers and discard; debug
 layer enable; blend factor and stencil reference are recorded but the backend
 blend/stencil equation is fixed. Wireframe pipeline state is rendered as lines
 on the CPU mirror and mapped to line-list drawing on the backend.
+`ID3D12CommandAllocator::Reset` only validates the allocator face and returns
+`S_OK`/`E_INVALIDARG`; no recorded command state is reset (Approximated in the
+matrix).
 
 ## Remaining limitations
 
