@@ -19,6 +19,13 @@ shim over `ov::Backend`, not a DirectDraw driver.
 | `IDirectDrawPalette` | 7 | Wine `IDirectDrawPaletteVtbl` | exact match |
 | `IDirectDrawClipper` | 9 | Wine `IDirectDrawClipperVtbl` | exact match |
 
+`ov::IID_IDirectDraw` is the DirectDraw 1 IID from Microsoft's `ddraw.h`
+(`6C14DB80-A733-11CE-A5-21-00-20-AF-0B-E5-60`) and equals
+`ov::abi::IID_IDirectDraw1`. DirectDraw 4 callers must use
+`ov::abi::IID_IDirectDraw4` explicitly; the public symbol is the v1 IID, not
+the v4 IID. `QueryInterface` and `DirectDrawCreateEx` select the face from
+these exact IID values, and the test asserts the SDK literal field by field.
+
 `tests/test_ddraw.cpp` compares every slot pointer against
 `compat::stubFor(arity)`, so an accidental stub or missing implementation fails
 the test. All surface versions share the 49-slot `IDirectDrawSurface7`-style
@@ -60,7 +67,7 @@ These slots are assigned in all five DirectDraw vtables (1, 2, 3, 4, 7). The
 
 | Slot | Method | Status | Notes |
 | ---: | --- | --- | --- |
-| 0 | `QueryInterface` | Implemented | All supported DirectDraw IIDs share one refcount. |
+| 0 | `QueryInterface` | Implemented | All supported DirectDraw IIDs share one refcount; `ov::IID_IDirectDraw` returns the v1 face. |
 | 1 | `AddRef` | Implemented | Shared software refcount. |
 | 2 | `Release` | Implemented | Frees the draw object at zero. |
 | 3 | `Compact` | Approximated | No-op success. |
@@ -172,7 +179,7 @@ These slots are assigned in all five DirectDraw vtables (1, 2, 3, 4, 7). The
 | Export | Status | Notes |
 | --- | --- | --- |
 | `DirectDrawCreate` | Implemented | Returns the `IDirectDraw` face. |
-| `DirectDrawCreateEx` | Implemented | Validates the IID and returns the matching DirectDraw face. |
+| `DirectDrawCreateEx` | Implemented | Validates the IID and returns the matching DirectDraw face; the public v1 IID selects the v1 face and `ov::abi::IID_IDirectDraw4` selects v4. |
 | `DirectDrawCreateClipper` | Implemented | Creates a clipper object. |
 
 ## Remaining limitations
@@ -194,8 +201,8 @@ These slots are assigned in all five DirectDraw vtables (1, 2, 3, 4, 7). The
 
 ## Tests
 
-`tests/test_ddraw.cpp` checks all vtable arities/stub positions, interface
-GUIDs and shared refcounts, injected hardware/software backend paths, the real
+`tests/test_ddraw.cpp` checks all vtable arities/stub positions, the SDK-literal
+v1 IID and shared refcounts, injected hardware/software backend paths, the real
 factory fallback, surface/blit/color-key behavior, duplicate/enumeration,
 fake DC lookup, clipper and palette behavior, attached surfaces and overlay
 compositing.

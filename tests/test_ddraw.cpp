@@ -357,6 +357,34 @@ ov::HRESULT OV_STDCALL countModes(ov::abi::SurfaceDesc2 *, void *context) {
   return ov::S_OK;
 }
 
+void testDirectDraw1Iid() {
+  CHECK(ov::IID_IDirectDraw.data1 == 0x6c14db80u);
+  CHECK(ov::IID_IDirectDraw.data2 == 0xa733u);
+  CHECK(ov::IID_IDirectDraw.data3 == 0x11ceu);
+  CHECK(ov::IID_IDirectDraw.data4[0] == 0xa5u);
+  CHECK(ov::IID_IDirectDraw.data4[1] == 0x21u);
+  CHECK(ov::IID_IDirectDraw.data4[2] == 0x00u);
+  CHECK(ov::IID_IDirectDraw.data4[3] == 0x20u);
+  CHECK(ov::IID_IDirectDraw.data4[4] == 0xafu);
+  CHECK(ov::IID_IDirectDraw.data4[5] == 0x0bu);
+  CHECK(ov::IID_IDirectDraw.data4[6] == 0xe5u);
+  CHECK(ov::IID_IDirectDraw.data4[7] == 0x60u);
+  CHECK(ov::IID_IDirectDraw == ov::abi::IID_IDirectDraw1);
+  CHECK(!(ov::IID_IDirectDraw == ov::abi::IID_IDirectDraw4));
+
+  void *draw = nullptr;
+  CHECK(ov::DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw, nullptr) == ov::S_OK);
+  void *same = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::IID_IDirectDraw, &same) == ov::S_OK);
+  CHECK(same == draw);
+  CHECK(method<Release>(same, 2)(same) == 1);
+  same = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw1, &same) == ov::S_OK);
+  CHECK(same == draw);
+  CHECK(method<Release>(same, 2)(same) == 1);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
 void testVtables() {
   const int draw1Arity[23] = {2, 0, 0, 0, 3, 4, 3, 2, 4, 4, 0, 2,
                               1, 2, 1, 1, 1, 1, 1, 0, 2, 3, 2};
@@ -640,6 +668,7 @@ void testSurfaceBehavior() {
 } // namespace
 
 int main() {
+  testDirectDraw1Iid();
   testVtables();
   testBackendSelection();
   testSurfaceBehavior();
