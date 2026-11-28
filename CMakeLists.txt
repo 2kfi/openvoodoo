@@ -10,6 +10,8 @@ add_library(ov_core STATIC
   src/types.cpp
   src/surface.cpp
   src/rasterizer.cpp
+  src/backend.cpp
+  src/backend_software.cpp
   src/config.cpp
   src/api.cpp
   src/ddraw.cpp
@@ -31,3 +33,8 @@ add_executable(ov_tests tests/test_core.cpp)
 target_link_libraries(ov_tests PRIVATE ov_core)
 target_compile_options(ov_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME core COMMAND ov_tests)
+
+add_executable(ov_backend_tests tests/test_backend.cpp)
+target_link_libraries(ov_backend_tests PRIVATE ov_core)
+target_compile_options(ov_backend_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME backend COMMAND ov_backend_tests)
