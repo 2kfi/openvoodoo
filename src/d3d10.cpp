@@ -1,9 +1,15 @@
+#include "ov/backend.h"
 #include "ov/compat/com_stubs.h"
 #include "ov/compat/d3d10_abi.h"
 #include "ov/surface.h"
 #include <algorithm>
+#include <climits>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <new>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace ov {
@@ -13,6 +19,10 @@ using Vtbl = compat::Vtbl<128>;
 using Fn = compat::Fn;
 using compat::fillStubs;
 using compat::set;
+
+using BackendFactoryForTests = std::unique_ptr<Backend> (*)(BackendKind *selected, const char **reason);
+namespace { BackendFactoryForTests g_testBackendFactory = nullptr; }
+void setBackendFactoryForTests(BackendFactoryForTests fn) { g_testBackendFactory = fn; }
 
 struct Face {
   const Vtbl *vtbl;
@@ -26,10 +36,347 @@ struct BufferObject;
 struct ViewObject;
 struct StateObject;
 
+enum class ViewKind { RTV, DSV, SRV };
+enum class StateKind { Blend, DepthStencil, Rasterizer, Sampler };
+
+struct D3D10BlendDesc {
+  int32_t alphaToCoverage = 0;
+  int32_t blendEnable[8] = {};
+  u32 srcBlend = 1;
+  u32 destBlend = 0;
+  u32 blendOp = 1;
+  u32 srcBlendAlpha = 1;
+  u32 destBlendAlpha = 0;
+  u32 blendOpAlpha = 1;
+  u8 renderTargetWriteMask[8] = {0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f};
+};
+
+struct D3D10DepthStencilDesc {
+  int32_t depthEnable = 1;
+  u32 depthWriteMask = 1;
+  u32 depthFunc = 2;
+  int32_t stencilEnable = 0;
+  u8 stencilReadMask = 0xff;
+  u8 stencilWriteMask = 0xff;
+  u32 frontFailOp = 1;
+  u32 frontDepthFailOp = 1;
+  u32 frontPassOp = 1;
+  u32 frontFunc = 8;
+  u32 backFailOp = 1;
+  u32 backDepthFailOp = 1;
+  u32 backPassOp = 1;
+  u32 backFunc = 8;
+};
+
+struct D3D10RasterizerDesc {
+  u32 fillMode = 3;
+  u32 cullMode = 1;
+  int32_t frontCounterClockwise = 0;
+  int32_t depthBias = 0;
+  float depthBiasClamp = 0.0f;
+  float slopeScaledDepthBias = 0.0f;
+  int32_t depthClipEnable = 1;
+  int32_t scissorEnable = 0;
+  int32_t multisampleEnable = 0;
+  int32_t antialiasedLineEnable = 0;
+};
+
+struct D3D10SamplerDesc {
+  u32 filter = 21;
+  u32 addressU = 3;
+  u32 addressV = 3;
+  u32 addressW = 3;
+  float mipLODBias = 0.0f;
+  u32 maxAnisotropy = 1;
+  u32 comparisonFunc = 1;
+  float borderColor[4] = {0, 0, 0, 0};
+  float minLOD = 0.0f;
+  float maxLOD = 3.402823466e+38f;
+};
+
+struct DeviceState {
+  std::shared_ptr<ViewObject> rtvs[8];
+  std::shared_ptr<ViewObject> dsv;
+  std::shared_ptr<StateObject> blendState;
+  float blendFactor[4] = {1, 1, 1, 1};
+  u32 sampleMask = 0xffffffffu;
+  std::shared_ptr<StateObject> depthStencilState;
+  u32 stencilRef = 0;
+  std::shared_ptr<StateObject> rasterizerState;
+  std::shared_ptr<StateObject> samplerStates[16];
+  abi10::D3D10_VIEWPORT viewports[16]{};
+  u32 numViewports = 0;
+  Rect scissorRects[16]{};
+  u32 numScissorRects = 0;
+  u32 primitiveTopology = 4; // D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST
+  std::shared_ptr<BufferObject> vertexBuffers[16];
+  u32 vertexStrides[16] = {};
+  u32 vertexOffsets[16] = {};
+  std::shared_ptr<BufferObject> indexBuffer;
+  u32 indexFormat = 0;
+  u32 indexOffset = 0;
+  void *inputLayout = nullptr;
+};
+
+namespace local {
+
+struct Resource {
+  enum class Type { Texture, Buffer };
+  Type type = Type::Buffer;
+  Surface texture;
+  std::vector<u8> bytes;
+};
+
+class SoftwareBackend final : public Backend {
+public:
+  BackendKind kind() const override { return BackendKind::Software; }
+
+  Status initialize(const BackendDesc &desc) override {
+    if (desc.width <= 0 || desc.height <= 0 || bytesPerPixel(desc.format) == 0)
+      return Status::InvalidArgument;
+    try {
+      if (!back_.create(desc.width, desc.height, desc.format)) return Status::InvalidArgument;
+      if (!front_.create(desc.width, desc.height, desc.format)) return Status::InvalidArgument;
+      rasterizer_ = std::make_unique<Rasterizer>(back_);
+    } catch (const std::bad_alloc &) {
+      return Status::OutOfMemory;
+    }
+    resources_.clear();
+    initialized_ = true;
+    state_ = BackendState{};
+    state_.viewport = {0, 0, desc.width, desc.height};
+    state_.scissor = state_.viewport;
+    return restoreState(state_);
+  }
+
+  bool available() const override { return true; }
+  const char *unavailableReason() const override { return nullptr; }
+
+  Status createTexture(int width, int height, PixelFormat format, const void *data,
+                       u64 *handle) override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    if (!handle || width <= 0 || height <= 0 || bytesPerPixel(format) == 0)
+      return Status::InvalidArgument;
+    Resource resource;
+    resource.type = Resource::Type::Texture;
+    try {
+      if (!resource.texture.create(width, height, format)) return Status::InvalidArgument;
+      if (data) {
+        const size_t rowBytes = static_cast<size_t>(width) * bytesPerPixel(format);
+        const u8 *source = static_cast<const u8 *>(data);
+        for (int y = 0; y < height; ++y)
+          std::memcpy(resource.texture.row(y), source + static_cast<size_t>(y) * rowBytes, rowBytes);
+      }
+      const u64 id = nextHandle_++;
+      if (!resources_.emplace(id, std::move(resource)).second) return Status::RuntimeError;
+      *handle = id;
+    } catch (const std::bad_alloc &) {
+      return Status::OutOfMemory;
+    }
+    return Status::Ok;
+  }
+
+  Status updateTexture(u64 handle, int width, int height, const void *data) override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    if (!data || width <= 0 || height <= 0) return Status::InvalidArgument;
+    Resource *resource = find(handle);
+    if (!resource || resource->type != Resource::Type::Texture) return Status::InvalidArgument;
+    Surface &texture = resource->texture;
+    if (width > texture.width() || height > texture.height()) return Status::InvalidArgument;
+    const size_t rowBytes = static_cast<size_t>(width) * bytesPerPixel(texture.format());
+    const u8 *source = static_cast<const u8 *>(data);
+    for (int y = 0; y < height; ++y)
+      std::memcpy(texture.row(y), source + static_cast<size_t>(y) * rowBytes, rowBytes);
+    return Status::Ok;
+  }
+
+  Status createBuffer(const void *data, size_t bytes, u64 *handle) override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    if (!handle || bytes == 0) return Status::InvalidArgument;
+    Resource resource;
+    try {
+      if (data) {
+        const u8 *source = static_cast<const u8 *>(data);
+        resource.bytes.assign(source, source + bytes);
+      } else {
+        resource.bytes.assign(bytes, 0);
+      }
+      const u64 id = nextHandle_++;
+      if (!resources_.emplace(id, std::move(resource)).second) return Status::RuntimeError;
+      *handle = id;
+    } catch (const std::bad_alloc &) {
+      return Status::OutOfMemory;
+    }
+    return Status::Ok;
+  }
+
+  Status updateBuffer(u64 handle, const void *data, size_t bytes) override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    if (!data || bytes == 0) return Status::InvalidArgument;
+    Resource *resource = find(handle);
+    if (!resource || resource->type != Resource::Type::Buffer || bytes > resource->bytes.size())
+      return Status::InvalidArgument;
+    std::memcpy(resource->bytes.data(), data, bytes);
+    return Status::Ok;
+  }
+
+  Status destroyResource(u64 handle) override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    Resource *resource = find(handle);
+    if (!resource) return Status::InvalidArgument;
+    if (state_.texture == handle) {
+      rasterizer_->setTexture(nullptr);
+      state_.texture = 0;
+    }
+    resources_.erase(handle);
+    return Status::Ok;
+  }
+
+  Status saveState(BackendState *state) const override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    if (!state) return Status::InvalidArgument;
+    *state = state_;
+    return Status::Ok;
+  }
+
+  Status restoreState(const BackendState &state) override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    const Surface *texture = nullptr;
+    if (state.texture != 0) {
+      Resource *resource = find(state.texture);
+      if (!resource || resource->type != Resource::Type::Texture) return Status::InvalidArgument;
+      texture = &resource->texture;
+    }
+    rasterizer_->setTransform(TransformState::World, state.world);
+    rasterizer_->setTransform(TransformState::View, state.view);
+    rasterizer_->setTransform(TransformState::Projection, state.projection);
+    rasterizer_->setViewport(state.viewport);
+    rasterizer_->setScissor(state.scissor);
+    rasterizer_->setCullMode(state.cull);
+    rasterizer_->setBlendMode(state.blend);
+    rasterizer_->setTextureFilter(state.filter);
+    rasterizer_->setWrapMode(state.wrap);
+    rasterizer_->setDepthTest(state.depthTest);
+    rasterizer_->setDepthWrite(state.depthWrite);
+    rasterizer_->setAlphaTest(state.alphaTest);
+    rasterizer_->setFog(state.fogEnabled, state.fogColor, state.fogStart, state.fogEnd);
+    rasterizer_->setMaterial(state.material);
+    rasterizer_->setAmbientLight(state.ambient);
+    for (size_t i = 0; i < state.lights.size(); ++i) {
+      if (state.lightEnabled[i]) rasterizer_->setLight(static_cast<int>(i), state.lights[i]);
+      else rasterizer_->disableLight(static_cast<int>(i));
+    }
+    rasterizer_->setTexture(texture);
+    state_ = state;
+    return Status::Ok;
+  }
+
+  Status clear(const Color &color, float depth) override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    rasterizer_->clear(color, depth);
+    return Status::Ok;
+  }
+
+  Status draw(BackendPrimitive primitive, const BackendVertex *vertices, size_t count,
+              u64 vertexBuffer = 0, const u32 *indices = nullptr,
+              size_t indexCount = 0) override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    if (count == 0 || (indices != nullptr) == (indexCount == 0)) return Status::InvalidArgument;
+    const u8 *raw = nullptr;
+    if (vertexBuffer != 0) {
+      Resource *resource = find(vertexBuffer);
+      if (!resource || resource->type != Resource::Type::Buffer ||
+          count > resource->bytes.size() / sizeof(BackendVertex))
+        return Status::InvalidArgument;
+      raw = resource->bytes.data();
+    } else if (!vertices) {
+      return Status::InvalidArgument;
+    }
+    std::vector<Vertex> converted;
+    bool validIndex = true;
+    try {
+      const size_t total = indices ? indexCount : count;
+      converted.reserve(total);
+      auto append = [&](size_t index) {
+        if (index >= count) { validIndex = false; return; }
+        BackendVertex vertex{};
+        if (raw) std::memcpy(&vertex, raw + index * sizeof(BackendVertex), sizeof(vertex));
+        else vertex = vertices[index];
+        converted.push_back({vertex.position, vertex.normal, vertex.diffuse, vertex.u, vertex.v});
+      };
+      for (size_t i = 0; i < total; ++i) append(indices ? indices[i] : i);
+    } catch (const std::bad_alloc &) {
+      return Status::OutOfMemory;
+    }
+    if (!validIndex) return Status::InvalidArgument;
+    switch (primitive) {
+    case BackendPrimitive::PointList: rasterizer_->drawPoints(converted.data(), converted.size()); break;
+    case BackendPrimitive::LineList: rasterizer_->drawLines(converted.data(), converted.size()); break;
+    case BackendPrimitive::TriangleList: rasterizer_->drawTriangles(converted.data(), converted.size()); break;
+    case BackendPrimitive::TriangleStrip:
+      for (size_t i = 0; i + 2 < converted.size(); ++i) {
+        if ((i & 1) == 0) rasterizer_->drawTriangle(converted[i], converted[i + 1], converted[i + 2]);
+        else rasterizer_->drawTriangle(converted[i + 1], converted[i], converted[i + 2]);
+      }
+      break;
+    case BackendPrimitive::TriangleFan:
+      for (size_t i = 1; i + 1 < converted.size(); ++i)
+        rasterizer_->drawTriangle(converted[0], converted[i], converted[i + 1]);
+      break;
+    default: return Status::InvalidArgument;
+    }
+    rasterizer_->flush();
+    return Status::Ok;
+  }
+
+  Status present() override {
+    Status status = ready();
+    if (status != Status::Ok) return status;
+    std::swap(back_, front_);
+    rasterizer_->resize();
+    return restoreState(state_);
+  }
+
+  Surface *frontSurface() override { return initialized_ ? &front_ : nullptr; }
+
+private:
+  Resource *find(u64 handle) {
+    auto it = resources_.find(handle);
+    return it == resources_.end() ? nullptr : &it->second;
+  }
+  Status ready() const { return initialized_ ? Status::Ok : Status::RuntimeError; }
+
+  bool initialized_ = false;
+  Surface back_;
+  Surface front_;
+  std::unique_ptr<Rasterizer> rasterizer_;
+  BackendState state_;
+  std::map<u64, Resource> resources_;
+  u64 nextHandle_ = 1;
+};
+
+} // namespace local
+
 struct DeviceObject {
   static Vtbl vtbl;
   Face face;
   ULONG refs = 1;
+  std::unique_ptr<Backend> backend;
+  BackendKind backendKind = BackendKind::Software;
+  std::string backendReason;
+  bool hardwarePresentPath = false;
+  std::string presentPath;
+  DeviceState state;
+  std::shared_ptr<Texture2DObject> backBufferRef; // weak-ish tracking via shared_ptr ownership in swapchain
 };
 
 struct SwapChainObject {
@@ -39,7 +386,8 @@ struct SwapChainObject {
   DeviceObject *device = nullptr;
   abi10::DXGI_SWAP_CHAIN_DESC desc{};
   std::shared_ptr<Texture2DObject> backBuffer;
-  Surface front;
+  Surface front; // used only for software fallback presentation mirror
+  std::string lastPresentPath;
 };
 
 struct Texture2DObject {
@@ -48,7 +396,9 @@ struct Texture2DObject {
   ULONG refs = 1;
   DeviceObject *device = nullptr;
   abi10::D3D10_TEXTURE2D_DESC desc{};
-  Surface surface;
+  Surface surface; // CPU mirror
+  u64 backendHandle = 0;
+  bool isBackBuffer = false;
   std::shared_ptr<Texture2DObject> keeper;
 };
 
@@ -59,10 +409,9 @@ struct BufferObject {
   DeviceObject *device = nullptr;
   abi10::D3D10_BUFFER_DESC desc{};
   std::vector<u8> bytes;
+  u64 backendHandle = 0;
   std::shared_ptr<BufferObject> keeper;
 };
-
-enum class ViewKind { RTV, DSV, SRV };
 
 struct ViewObject {
   static Vtbl rtvVtbl;
@@ -76,8 +425,6 @@ struct ViewObject {
   std::shared_ptr<ViewObject> keeper;
 };
 
-enum class StateKind { Blend, DepthStencil, Rasterizer, Sampler };
-
 struct StateObject {
   static Vtbl blendVtbl;
   static Vtbl depthStencilVtbl;
@@ -87,6 +434,10 @@ struct StateObject {
   ULONG refs = 1;
   DeviceObject *device = nullptr;
   StateKind kind = StateKind::Blend;
+  D3D10BlendDesc blend{};
+  D3D10DepthStencilDesc depthStencil{};
+  D3D10RasterizerDesc rasterizer{};
+  D3D10SamplerDesc sampler{};
   std::shared_ptr<StateObject> keeper;
 };
 
@@ -112,43 +463,284 @@ ULONG OV_STDCALL viewRelease(void *face);
 ULONG OV_STDCALL stateAddRef(void *face);
 ULONG OV_STDCALL stateRelease(void *face);
 
-HRESULT OV_STDCALL deviceQuery(void *face, const Guid &iid, void **result) {
-  if (!result)
-    return E_INVALIDARG;
-  *result = nullptr;
-  DeviceObject *device = asDevice(face);
-  if (iid == IID_IUnknown || iid == abi10::IID_ID3D10Device)
-    *result = &device->face;
-  if (*result)
-    deviceAddRef(face);
-  return *result ? S_OK : E_NOINTERFACE;
+void OV_STDCALL vstub0(void *) {}
+#define OV_VSTUB(N, ...) void OV_STDCALL vstub##N(void *, __VA_ARGS__) {}
+OV_VSTUB(1, void *)
+OV_VSTUB(2, void *, void *)
+OV_VSTUB(3, void *, void *, void *)
+OV_VSTUB(4, void *, void *, void *, void *)
+OV_VSTUB(5, void *, void *, void *, void *, void *)
+OV_VSTUB(6, void *, void *, void *, void *, void *, void *)
+OV_VSTUB(7, void *, void *, void *, void *, void *, void *, void *)
+OV_VSTUB(8, void *, void *, void *, void *, void *, void *, void *, void *)
+OV_VSTUB(9, void *, void *, void *, void *, void *, void *, void *, void *, void *)
+#undef OV_VSTUB
+HRESULT OV_STDCALL hstub0(void *) { return E_NOTIMPL; }
+#define OV_HSTUB(N, ...) HRESULT OV_STDCALL hstub##N(void *, __VA_ARGS__) { return E_NOTIMPL; }
+OV_HSTUB(1, void *)
+OV_HSTUB(2, void *, void *)
+OV_HSTUB(3, void *, void *, void *)
+OV_HSTUB(4, void *, void *, void *, void *)
+OV_HSTUB(5, void *, void *, void *, void *, void *)
+OV_HSTUB(6, void *, void *, void *, void *, void *, void *)
+OV_HSTUB(7, void *, void *, void *, void *, void *, void *, void *)
+OV_HSTUB(8, void *, void *, void *, void *, void *, void *, void *, void *)
+OV_HSTUB(9, void *, void *, void *, void *, void *, void *, void *, void *, void *)
+#undef OV_HSTUB
+UINT OV_STDCALL ustub0(void *) { return 0; }
+#define OV_USTUB(N, ...) UINT OV_STDCALL ustub##N(void *, __VA_ARGS__) { return 0; }
+OV_USTUB(1, void *)
+OV_USTUB(2, void *, void *)
+OV_USTUB(3, void *, void *, void *)
+OV_USTUB(4, void *, void *, void *, void *)
+OV_USTUB(5, void *, void *, void *, void *, void *)
+OV_USTUB(6, void *, void *, void *, void *, void *, void *)
+OV_USTUB(7, void *, void *, void *, void *, void *, void *, void *)
+OV_USTUB(8, void *, void *, void *, void *, void *, void *, void *, void *)
+OV_USTUB(9, void *, void *, void *, void *, void *, void *, void *, void *, void *)
+#undef OV_USTUB
+
+Fn vstubFor(int argc) {
+  switch (argc) {
+  case 0: return reinterpret_cast<Fn>(&vstub0);
+  case 1: return reinterpret_cast<Fn>(&vstub1);
+  case 2: return reinterpret_cast<Fn>(&vstub2);
+  case 3: return reinterpret_cast<Fn>(&vstub3);
+  case 4: return reinterpret_cast<Fn>(&vstub4);
+  case 5: return reinterpret_cast<Fn>(&vstub5);
+  case 6: return reinterpret_cast<Fn>(&vstub6);
+  case 7: return reinterpret_cast<Fn>(&vstub7);
+  case 8: return reinterpret_cast<Fn>(&vstub8);
+  case 9: return reinterpret_cast<Fn>(&vstub9);
+  default: return reinterpret_cast<Fn>(&vstub9);
+  }
+}
+Fn hstubFor(int argc) {
+  switch (argc) {
+  case 0: return reinterpret_cast<Fn>(&hstub0);
+  case 1: return reinterpret_cast<Fn>(&hstub1);
+  case 2: return reinterpret_cast<Fn>(&hstub2);
+  case 3: return reinterpret_cast<Fn>(&hstub3);
+  case 4: return reinterpret_cast<Fn>(&hstub4);
+  case 5: return reinterpret_cast<Fn>(&hstub5);
+  case 6: return reinterpret_cast<Fn>(&hstub6);
+  case 7: return reinterpret_cast<Fn>(&hstub7);
+  case 8: return reinterpret_cast<Fn>(&hstub8);
+  case 9: return reinterpret_cast<Fn>(&hstub9);
+  default: return reinterpret_cast<Fn>(&hstub9);
+  }
+}
+Fn ustubFor(int argc) {
+  switch (argc) {
+  case 0: return reinterpret_cast<Fn>(&ustub0);
+  case 1: return reinterpret_cast<Fn>(&ustub1);
+  case 2: return reinterpret_cast<Fn>(&ustub2);
+  case 3: return reinterpret_cast<Fn>(&ustub3);
+  case 4: return reinterpret_cast<Fn>(&ustub4);
+  case 5: return reinterpret_cast<Fn>(&ustub5);
+  case 6: return reinterpret_cast<Fn>(&ustub6);
+  case 7: return reinterpret_cast<Fn>(&ustub7);
+  case 8: return reinterpret_cast<Fn>(&ustub8);
+  case 9: return reinterpret_cast<Fn>(&ustub9);
+  default: return reinterpret_cast<Fn>(&ustub9);
+  }
 }
 
-ULONG OV_STDCALL deviceAddRef(void *face) { return ++asDevice(face)->refs; }
+enum RetKind : u8 { RET_HRESULT = 0, RET_VOID = 1, RET_UINT = 2 };
+struct Slot { u8 arity; u8 ret; };
+void fillSlots(Vtbl &table, const Slot *slots, size_t count) {
+  for (size_t i = 0; i < count; ++i) {
+    if (slots[i].ret == RET_VOID) table[i] = vstubFor(slots[i].arity);
+    else if (slots[i].ret == RET_UINT) table[i] = ustubFor(slots[i].arity);
+    else table[i] = hstubFor(slots[i].arity);
+  }
+}
 
+Color float4ToColor(const float rgba[4]) {
+  Color c;
+  c.r = static_cast<u8>(std::clamp(rgba[0], 0.0f, 1.0f) * 255.0f + 0.5f);
+  c.g = static_cast<u8>(std::clamp(rgba[1], 0.0f, 1.0f) * 255.0f + 0.5f);
+  c.b = static_cast<u8>(std::clamp(rgba[2], 0.0f, 1.0f) * 255.0f + 0.5f);
+  c.a = static_cast<u8>(std::clamp(rgba[3], 0.0f, 1.0f) * 255.0f + 0.5f);
+  return c;
+}
+
+static std::string vulkanFallbackReason(const char *reason) {
+  const char *r = (reason && *reason) ? reason : "Vulkan backend unavailable";
+  std::string s = r;
+  if (s.rfind("Vulkan backend:", 0) == 0) return s;
+  return std::string("Vulkan backend: ") + s;
+}
+
+Status ensureBackend(DeviceObject *device, int width, int height) {
+  if (!device) return Status::InvalidArgument;
+  if (device->backend) return Status::Ok;
+  BackendDesc desc;
+  desc.width = std::max(1, width);
+  desc.height = std::max(1, height);
+  desc.format = PixelFormat::ARGB8888;
+
+  BackendKind selected = BackendKind::Software;
+  const char *reason = nullptr;
+  std::unique_ptr<Backend> backend =
+      g_testBackendFactory ? g_testBackendFactory(&selected, &reason)
+                           : ov::createBestBackend(&selected, &reason);
+  if (backend) {
+    Status st = backend->initialize(desc);
+    if (st == Status::Ok) {
+      device->backend = std::move(backend);
+      device->backendKind = selected;
+      if (selected == BackendKind::Vulkan) {
+        device->backendReason.clear();
+        device->hardwarePresentPath = true;
+        device->presentPath = "hardware";
+      } else {
+        device->backendReason = vulkanFallbackReason(reason);
+        device->hardwarePresentPath = false;
+        device->presentPath = "software-fallback";
+      }
+      return Status::Ok;
+    }
+    reason = reason ? reason : "backend initialization failed";
+  }
+
+  auto fallback = std::make_unique<local::SoftwareBackend>();
+  Status st = fallback->initialize(desc);
+  if (st != Status::Ok) return st;
+  device->backend = std::move(fallback);
+  device->backendKind = BackendKind::Software;
+  device->backendReason = vulkanFallbackReason(reason ? reason : "factory returned no backend");
+  device->hardwarePresentPath = false;
+  device->presentPath = "software-fallback";
+  return Status::Ok;
+}
+
+BlendMode translateBlend(const D3D10BlendDesc &d) {
+  // D3D10_BLEND_ONE=1, SRC_ALPHA=5, INV_SRC_ALPHA=6
+  if (!d.blendEnable[0]) return BlendMode::None;
+  if (d.srcBlend == 5 && d.destBlend == 6) return BlendMode::Alpha;
+  if (d.srcBlend == 1 && d.destBlend == 1) return BlendMode::Additive;
+  return BlendMode::Alpha; // best-effort; documented
+}
+
+CullMode translateCull(u32 cullMode) {
+  // D3D10_CULL_NONE=1, FRONT=2, BACK=3. Map to rasterizer's CW/CCW modes; documented best-effort.
+  if (cullMode == 2) return CullMode::CounterClockwise;
+  if (cullMode == 3) return CullMode::Clockwise;
+  return CullMode::None;
+}
+
+TextureFilter translateFilter(u32 filter) {
+  // D3D10_FILTER_MIN_MAG_MIP_POINT=0; simplified: 0 -> Nearest, others -> Bilinear.
+  if (filter == 0) return TextureFilter::Nearest;
+  return TextureFilter::Bilinear;
+}
+
+WrapMode translateAddress(u32 addr) {
+  // D3D10_TEXTURE_ADDRESS_WRAP=1, MIRROR=2, CLAMP=3, BORDER=4, MIRROR_ONCE=5
+  if (addr == 1) return WrapMode::Repeat;
+  // MIRROR/MIRROR_ONCE not represented in ov::WrapMode; clamp as documented fallback.
+  return WrapMode::Clamp;
+}
+
+BackendPrimitive translateTopology(u32 topo) {
+  // D3D10_PRIMITIVE_TOPOLOGY_POINTLIST=1, LINELIST=2, LINESTRIP=3, TRIANGLELIST=4, TRIANGLESTRIP=5
+  if (topo == 1) return BackendPrimitive::PointList;
+  if (topo == 2) return BackendPrimitive::LineList;
+  if (topo == 4) return BackendPrimitive::TriangleList;
+  if (topo == 5) return BackendPrimitive::TriangleStrip;
+  // TRIANGLEFAN not a D3D10 topology, but map strips/lists; others fallback
+  if (topo == 3) return BackendPrimitive::LineList; // strip degraded; documented
+  return BackendPrimitive::TriangleList;
+}
+
+bool isBackBufferRTV(ViewObject *view, DeviceObject *device) {
+  return view && view->kind == ViewKind::RTV && view->resource && view->resource->isBackBuffer &&
+         view->resource->device == device;
+}
+
+BackendState buildBackendState(DeviceObject *device) {
+  BackendState bs{};
+  if (device->backend) device->backend->saveState(&bs); // preserve backend defaults/dimensions
+  bs.projection = Mat4::identity();
+  bs.view = Mat4::identity();
+  bs.world = Mat4::identity();
+  if (device->state.numViewports > 0) {
+    const auto &vp = device->state.viewports[0];
+    bs.viewport = {vp.topLeftX, vp.topLeftY, static_cast<int>(vp.width), static_cast<int>(vp.height)};
+  } else if (device->state.rtvs[0] && device->state.rtvs[0]->resource) {
+    bs.viewport = {0, 0, static_cast<int>(device->state.rtvs[0]->resource->desc.width),
+                   static_cast<int>(device->state.rtvs[0]->resource->desc.height)};
+  }
+  if (device->state.rasterizerState && device->state.rasterizerState->rasterizer.scissorEnable &&
+      device->state.numScissorRects > 0) {
+    bs.scissor = device->state.scissorRects[0];
+  } else {
+    bs.scissor = bs.viewport;
+  }
+  if (device->state.rasterizerState) {
+    bs.cull = translateCull(device->state.rasterizerState->rasterizer.cullMode);
+  } else {
+    bs.cull = CullMode::None;
+  }
+  if (device->state.blendState) {
+    bs.blend = translateBlend(device->state.blendState->blend);
+  } else {
+    bs.blend = BlendMode::None;
+  }
+  if (device->state.depthStencilState) {
+    const auto &ds = device->state.depthStencilState->depthStencil;
+    bs.depthTest = ds.depthEnable != 0;
+    bs.depthWrite = (ds.depthWriteMask & 1u) != 0;
+  } else {
+    bs.depthTest = false;
+    bs.depthWrite = false;
+  }
+  if (device->state.samplerStates[0]) {
+    const auto &s = device->state.samplerStates[0]->sampler;
+    bs.filter = translateFilter(s.filter);
+    bs.wrap = translateAddress(s.addressU);
+  }
+  bs.texture = 0;
+  return bs;
+}
+
+Status applyState(DeviceObject *device) {
+  if (!device || !device->backend) return Status::RuntimeError;
+  BackendState bs = buildBackendState(device);
+  return device->backend->restoreState(bs);
+}
+
+HRESULT OV_STDCALL deviceQuery(void *face, const Guid &iid, void **result) {
+  if (!result) return E_INVALIDARG;
+  *result = nullptr;
+  DeviceObject *device = asDevice(face);
+  if (iid == IID_IUnknown || iid == abi10::IID_ID3D10Device) *result = &device->face;
+  if (*result) deviceAddRef(face);
+  return *result ? S_OK : E_NOINTERFACE;
+}
+ULONG OV_STDCALL deviceAddRef(void *face) { return ++asDevice(face)->refs; }
 ULONG OV_STDCALL deviceRelease(void *face) {
   DeviceObject *device = asDevice(face);
   const ULONG refs = --device->refs;
-  if (refs == 0)
+  if (refs == 0) {
+    device->backend.reset();
     delete device;
+  }
   return refs;
 }
 
 HRESULT OV_STDCALL swapChainQuery(void *face, const Guid &iid, void **result) {
-  if (!result)
-    return E_INVALIDARG;
+  if (!result) return E_INVALIDARG;
   *result = nullptr;
   SwapChainObject *sc = asSwapChain(face);
   if (iid == IID_IUnknown || iid == abi10::IID_IDXGISwapChain || iid == abi10::IID_IDXGIDeviceSubObject ||
       iid == abi10::IID_IDXGIObject)
     *result = &sc->face;
-  if (*result)
-    swapChainAddRef(face);
+  if (*result) swapChainAddRef(face);
   return *result ? S_OK : E_NOINTERFACE;
 }
-
 ULONG OV_STDCALL swapChainAddRef(void *face) { return ++asSwapChain(face)->refs; }
-
 ULONG OV_STDCALL swapChainRelease(void *face) {
   SwapChainObject *sc = asSwapChain(face);
   const ULONG refs = --sc->refs;
@@ -159,81 +751,73 @@ ULONG OV_STDCALL swapChainRelease(void *face) {
     }
     DeviceObject *device = sc->device;
     delete sc;
-    if (device)
-      deviceRelease(&device->face);
+    if (device) deviceRelease(&device->face);
   }
   return refs;
 }
 
 HRESULT OV_STDCALL textureQuery(void *face, const Guid &iid, void **result) {
-  if (!result)
-    return E_INVALIDARG;
+  if (!result) return E_INVALIDARG;
   *result = nullptr;
   Texture2DObject *tex = asTexture(face);
   if (iid == IID_IUnknown || iid == abi10::IID_ID3D10Texture2D || iid == abi10::IID_ID3D10Resource ||
       iid == abi10::IID_ID3D10DeviceChild)
     *result = &tex->face;
-  if (*result)
-    textureAddRef(face);
+  if (*result) textureAddRef(face);
   return *result ? S_OK : E_NOINTERFACE;
 }
-
 ULONG OV_STDCALL textureAddRef(void *face) { return ++asTexture(face)->refs; }
-
 ULONG OV_STDCALL textureRelease(void *face) {
   Texture2DObject *tex = asTexture(face);
   const ULONG refs = --tex->refs;
-  if (refs == 0)
+  if (refs == 0) {
+    if (tex->device && tex->device->backend && tex->backendHandle != 0)
+      tex->device->backend->destroyResource(tex->backendHandle);
+    tex->backendHandle = 0;
     tex->keeper.reset();
+  }
   return refs;
 }
 
 HRESULT OV_STDCALL bufferQuery(void *face, const Guid &iid, void **result) {
-  if (!result)
-    return E_INVALIDARG;
+  if (!result) return E_INVALIDARG;
   *result = nullptr;
   BufferObject *buf = asBuffer(face);
   if (iid == IID_IUnknown || iid == abi10::IID_ID3D10Buffer || iid == abi10::IID_ID3D10Resource ||
       iid == abi10::IID_ID3D10DeviceChild)
     *result = &buf->face;
-  if (*result)
-    bufferAddRef(face);
+  if (*result) bufferAddRef(face);
   return *result ? S_OK : E_NOINTERFACE;
 }
-
 ULONG OV_STDCALL bufferAddRef(void *face) { return ++asBuffer(face)->refs; }
-
 ULONG OV_STDCALL bufferRelease(void *face) {
   BufferObject *buf = asBuffer(face);
   const ULONG refs = --buf->refs;
-  if (refs == 0)
+  if (refs == 0) {
+    if (buf->device && buf->device->backend && buf->backendHandle != 0)
+      buf->device->backend->destroyResource(buf->backendHandle);
+    buf->backendHandle = 0;
     buf->keeper.reset();
+  }
   return refs;
 }
 
 const Guid &viewIid(ViewKind kind) {
-  if (kind == ViewKind::DSV)
-    return abi10::IID_ID3D10DepthStencilView;
-  if (kind == ViewKind::SRV)
-    return abi10::IID_ID3D10ShaderResourceView;
+  if (kind == ViewKind::DSV) return abi10::IID_ID3D10DepthStencilView;
+  if (kind == ViewKind::SRV) return abi10::IID_ID3D10ShaderResourceView;
   return abi10::IID_ID3D10RenderTargetView;
 }
-
 HRESULT OV_STDCALL viewQuery(void *face, const Guid &iid, void **result) {
-  if (!result)
-    return E_INVALIDARG;
+  if (!result) return E_INVALIDARG;
   *result = nullptr;
   ViewObject *view = asView(face);
   if (iid == IID_IUnknown || iid == viewIid(view->kind) || iid == abi10::IID_ID3D10View ||
       iid == abi10::IID_ID3D10DeviceChild)
     *result = &view->face;
-  if (*result)
-    viewAddRef(face);
+  if (*result) viewAddRef(face);
   return *result ? S_OK : E_NOINTERFACE;
 }
-
 ULONG OV_STDCALL viewAddRef(void *face) { return ++asView(face)->refs; }
-
 ULONG OV_STDCALL viewRelease(void *face) {
   ViewObject *view = asView(face);
   const ULONG refs = --view->refs;
@@ -252,339 +836,56 @@ const Guid &stateIid(StateKind kind) {
   default: return abi10::IID_ID3D10BlendState;
   }
 }
-
 HRESULT OV_STDCALL stateQuery(void *face, const Guid &iid, void **result) {
-  if (!result)
-    return E_INVALIDARG;
+  if (!result) return E_INVALIDARG;
   *result = nullptr;
   StateObject *state = asState(face);
   if (iid == IID_IUnknown || iid == stateIid(state->kind) || iid == abi10::IID_ID3D10DeviceChild)
     *result = &state->face;
-  if (*result)
-    stateAddRef(face);
+  if (*result) stateAddRef(face);
   return *result ? S_OK : E_NOINTERFACE;
 }
-
 ULONG OV_STDCALL stateAddRef(void *face) { return ++asState(face)->refs; }
-
 ULONG OV_STDCALL stateRelease(void *face) {
   StateObject *state = asState(face);
   const ULONG refs = --state->refs;
-  if (refs == 0)
-    state->keeper.reset();
+  if (refs == 0) state->keeper.reset();
   return refs;
 }
 
-void OV_STDCALL vstub0(void*){}
-#define OV_VSTUB(N, ...) void OV_STDCALL vstub##N(void*, __VA_ARGS__){}
-OV_VSTUB(1, void*) OV_VSTUB(2, void*,void*) OV_VSTUB(3, void*,void*,void*)
-OV_VSTUB(4, void*,void*,void*,void*) OV_VSTUB(5, void*,void*,void*,void*,void*)
-OV_VSTUB(6, void*,void*,void*,void*,void*,void*) OV_VSTUB(7, void*,void*,void*,void*,void*,void*,void*)
-OV_VSTUB(8, void*,void*,void*,void*,void*,void*,void*,void*) OV_VSTUB(9, void*,void*,void*,void*,void*,void*,void*,void*,void*)
-#undef OV_VSTUB
-HRESULT OV_STDCALL hstub0(void*){ return E_NOTIMPL; }
-#define OV_HSTUB(N, ...) HRESULT OV_STDCALL hstub##N(void*, __VA_ARGS__){ return E_NOTIMPL; }
-OV_HSTUB(1, void*) OV_HSTUB(2, void*,void*) OV_HSTUB(3, void*,void*,void*)
-OV_HSTUB(4, void*,void*,void*,void*) OV_HSTUB(5, void*,void*,void*,void*,void*)
-OV_HSTUB(6, void*,void*,void*,void*,void*,void*) OV_HSTUB(7, void*,void*,void*,void*,void*,void*,void*)
-OV_HSTUB(8, void*,void*,void*,void*,void*,void*,void*,void*) OV_HSTUB(9, void*,void*,void*,void*,void*,void*,void*,void*,void*)
-#undef OV_HSTUB
-UINT OV_STDCALL ustub0(void*){ return 0; }
-#define OV_USTUB(N, ...) UINT OV_STDCALL ustub##N(void*, __VA_ARGS__){ return 0; }
-OV_USTUB(1, void*) OV_USTUB(2, void*,void*) OV_USTUB(3, void*,void*,void*)
-OV_USTUB(4, void*,void*,void*,void*) OV_USTUB(5, void*,void*,void*,void*,void*)
-OV_USTUB(6, void*,void*,void*,void*,void*,void*) OV_USTUB(7, void*,void*,void*,void*,void*,void*,void*)
-OV_USTUB(8, void*,void*,void*,void*,void*,void*,void*,void*) OV_USTUB(9, void*,void*,void*,void*,void*,void*,void*,void*,void*)
-#undef OV_USTUB
-
-Fn vstubFor(int argc){
-  switch(argc){
-  case 0:return reinterpret_cast<Fn>(&vstub0); case 1:return reinterpret_cast<Fn>(&vstub1);
-  case 2:return reinterpret_cast<Fn>(&vstub2); case 3:return reinterpret_cast<Fn>(&vstub3);
-  case 4:return reinterpret_cast<Fn>(&vstub4); case 5:return reinterpret_cast<Fn>(&vstub5);
-  case 6:return reinterpret_cast<Fn>(&vstub6); case 7:return reinterpret_cast<Fn>(&vstub7);
-  case 8:return reinterpret_cast<Fn>(&vstub8); case 9:return reinterpret_cast<Fn>(&vstub9);
-  default:return reinterpret_cast<Fn>(&vstub9);
-  }
-}
-Fn hstubFor(int argc){
-  switch(argc){
-  case 0:return reinterpret_cast<Fn>(&hstub0); case 1:return reinterpret_cast<Fn>(&hstub1);
-  case 2:return reinterpret_cast<Fn>(&hstub2); case 3:return reinterpret_cast<Fn>(&hstub3);
-  case 4:return reinterpret_cast<Fn>(&hstub4); case 5:return reinterpret_cast<Fn>(&hstub5);
-  case 6:return reinterpret_cast<Fn>(&hstub6); case 7:return reinterpret_cast<Fn>(&hstub7);
-  case 8:return reinterpret_cast<Fn>(&hstub8); case 9:return reinterpret_cast<Fn>(&hstub9);
-  default:return reinterpret_cast<Fn>(&hstub9);
-  }
-}
-Fn ustubFor(int argc){
-  switch(argc){
-  case 0:return reinterpret_cast<Fn>(&ustub0); case 1:return reinterpret_cast<Fn>(&ustub1);
-  case 2:return reinterpret_cast<Fn>(&ustub2); case 3:return reinterpret_cast<Fn>(&ustub3);
-  case 4:return reinterpret_cast<Fn>(&ustub4); case 5:return reinterpret_cast<Fn>(&ustub5);
-  case 6:return reinterpret_cast<Fn>(&ustub6); case 7:return reinterpret_cast<Fn>(&ustub7);
-  case 8:return reinterpret_cast<Fn>(&ustub8); case 9:return reinterpret_cast<Fn>(&ustub9);
-  default:return reinterpret_cast<Fn>(&ustub9);
-  }
-}
-
-enum RetKind : u8 { RET_HRESULT = 0, RET_VOID = 1, RET_UINT = 2 };
-struct Slot { u8 arity; u8 ret; };
-void fillSlots(Vtbl &table, const Slot *slots, size_t count) {
-  for (size_t i = 0; i < count; ++i) {
-    if (slots[i].ret == RET_VOID)
-      table[i] = vstubFor(slots[i].arity);
-    else if (slots[i].ret == RET_UINT)
-      table[i] = ustubFor(slots[i].arity);
-    else
-      table[i] = hstubFor(slots[i].arity);
-  }
-}
-
-const Slot deviceSlots[98] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {3, RET_VOID},
-  {2, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {5, RET_VOID},
-  {3, RET_VOID},
-  {5, RET_VOID},
-  {4, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {1, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {2, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {2, RET_VOID},
-  {3, RET_VOID},
-  {0, RET_VOID},
-  {1, RET_VOID},
-  {2, RET_VOID},
-  {2, RET_VOID},
-  {8, RET_VOID},
-  {2, RET_VOID},
-  {6, RET_VOID},
-  {2, RET_VOID},
-  {4, RET_VOID},
-  {1, RET_VOID},
-  {5, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {5, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {1, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {2, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {3, RET_VOID},
-  {2, RET_VOID},
-  {3, RET_VOID},
-  {1, RET_VOID},
-  {2, RET_VOID},
-  {2, RET_VOID},
-  {0, RET_HRESULT},
-  {1, RET_HRESULT},
-  {0, RET_UINT},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {0, RET_VOID},
-  {0, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {5, RET_HRESULT},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {6, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {3, RET_HRESULT},
-  {1, RET_VOID},
-  {9, RET_HRESULT},
-  {0, RET_UINT},
-  {3, RET_HRESULT},
-  {2, RET_VOID},
-  {2, RET_VOID},
-};
-const Slot swapChainSlots[18] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_HRESULT},
-  {5, RET_HRESULT},
-  {1, RET_HRESULT},
-  {1, RET_HRESULT},
-  {1, RET_HRESULT},
-  {1, RET_HRESULT},
-};
-const Slot bufferSlots[13] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-  {1, RET_VOID},
-  {0, RET_UINT},
-  {3, RET_HRESULT},
-  {0, RET_VOID},
-  {1, RET_VOID},
-};
-const Slot texture2DSlots[13] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-  {1, RET_VOID},
-  {0, RET_UINT},
-  {4, RET_HRESULT},
-  {1, RET_VOID},
-  {1, RET_VOID},
-};
-const Slot rtvSlots[9] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-  {1, RET_VOID},
-};
-const Slot dsvSlots[9] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-  {1, RET_VOID},
-};
-const Slot srvSlots[9] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-  {1, RET_VOID},
-};
-const Slot blendSlots[8] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-};
-const Slot depthStencilSlots[8] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-};
-const Slot rasterizerSlots[8] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-};
-const Slot samplerSlots[8] = {
-  {2, RET_HRESULT},
-  {0, RET_UINT},
-  {0, RET_UINT},
-  {1, RET_VOID},
-  {3, RET_HRESULT},
-  {3, RET_HRESULT},
-  {2, RET_HRESULT},
-  {1, RET_VOID},
-};
-
-Texture2DObject *createTexture2D(DeviceObject *device, const abi10::D3D10_TEXTURE2D_DESC *desc) {
+Texture2DObject *createTexture2D(DeviceObject *device, const abi10::D3D10_TEXTURE2D_DESC *desc,
+                                 const abi10::D3D10_SUBRESOURCE_DATA *initialData, bool backBuffer) {
   auto *tex = new Texture2DObject();
   tex->device = device;
-  if (desc)
-    tex->desc = *desc;
+  if (desc) tex->desc = *desc;
   const int w = std::max(1, static_cast<int>(tex->desc.width ? tex->desc.width : 1));
   const int h = std::max(1, static_cast<int>(tex->desc.height ? tex->desc.height : 1));
   tex->desc.width = static_cast<u32>(w);
   tex->desc.height = static_cast<u32>(h);
-  if (tex->desc.mipLevels == 0)
-    tex->desc.mipLevels = 1;
-  if (tex->desc.arraySize == 0)
-    tex->desc.arraySize = 1;
-  if (tex->desc.format == 0)
-    tex->desc.format = abi10::DXGI_FORMAT_R8G8B8A8_UNORM;
-  if (tex->desc.sampleDesc.count == 0)
-    tex->desc.sampleDesc.count = 1;
+  if (tex->desc.mipLevels == 0) tex->desc.mipLevels = 1;
+  if (tex->desc.arraySize == 0) tex->desc.arraySize = 1;
+  if (tex->desc.format == 0) tex->desc.format = abi10::DXGI_FORMAT_R8G8B8A8_UNORM;
+  if (tex->desc.sampleDesc.count == 0) tex->desc.sampleDesc.count = 1;
   tex->surface.create(w, h, PixelFormat::ARGB8888);
+  if (initialData && initialData->sysMem) {
+    const u8 *src = static_cast<const u8 *>(initialData->sysMem);
+    const size_t rowBytes = static_cast<size_t>(w) * 4;
+    const size_t srcPitch = initialData->sysMemPitch ? initialData->sysMemPitch : rowBytes;
+    for (int y = 0; y < h; ++y)
+      std::memcpy(tex->surface.row(y), src + static_cast<size_t>(y) * srcPitch,
+                  std::min(rowBytes, srcPitch));
+  }
+  tex->isBackBuffer = backBuffer;
   tex->face = {&Texture2DObject::vtbl, tex};
   tex->keeper = std::shared_ptr<Texture2DObject>(tex);
+  if (device && device->backend && !backBuffer) {
+    u64 handle = 0;
+    if (device->backend->createTexture(w, h, PixelFormat::ARGB8888,
+                                       initialData && initialData->sysMem ? tex->surface.row(0) : nullptr,
+                                       &handle) == Status::Ok) {
+      tex->backendHandle = handle;
+    }
+  }
   return tex;
 }
 
@@ -592,13 +893,17 @@ BufferObject *createBuffer(DeviceObject *device, const abi10::D3D10_BUFFER_DESC 
                            const abi10::D3D10_SUBRESOURCE_DATA *initialData) {
   auto *buf = new BufferObject();
   buf->device = device;
-  if (desc)
-    buf->desc = *desc;
+  if (desc) buf->desc = *desc;
   buf->bytes.resize(buf->desc.byteWidth);
   if (initialData && initialData->sysMem && !buf->bytes.empty())
     std::memcpy(buf->bytes.data(), initialData->sysMem, buf->bytes.size());
   buf->face = {&BufferObject::vtbl, buf};
   buf->keeper = std::shared_ptr<BufferObject>(buf);
+  if (device && device->backend && !buf->bytes.empty()) {
+    u64 handle = 0;
+    if (device->backend->createBuffer(buf->bytes.data(), buf->bytes.size(), &handle) == Status::Ok)
+      buf->backendHandle = handle;
+  }
   return buf;
 }
 
@@ -606,9 +911,7 @@ ViewObject *createView(DeviceObject *device, ViewKind kind, Texture2DObject *res
   auto *view = new ViewObject();
   view->device = device;
   view->kind = kind;
-  if (resource) {
-    view->resource = std::static_pointer_cast<Texture2DObject>(resource->keeper);
-  }
+  if (resource) view->resource = std::static_pointer_cast<Texture2DObject>(resource->keeper);
   Vtbl *vt = kind == ViewKind::DSV ? &ViewObject::dsvVtbl
              : kind == ViewKind::SRV ? &ViewObject::srvVtbl
                                      : &ViewObject::rtvVtbl;
@@ -617,10 +920,16 @@ ViewObject *createView(DeviceObject *device, ViewKind kind, Texture2DObject *res
   return view;
 }
 
-StateObject *createState(DeviceObject *device, StateKind kind) {
+StateObject *createState(DeviceObject *device, StateKind kind, const void *desc) {
   auto *state = new StateObject();
   state->device = device;
   state->kind = kind;
+  if (desc) {
+    if (kind == StateKind::Blend) std::memcpy(&state->blend, desc, sizeof(D3D10BlendDesc));
+    else if (kind == StateKind::DepthStencil) std::memcpy(&state->depthStencil, desc, sizeof(D3D10DepthStencilDesc));
+    else if (kind == StateKind::Rasterizer) std::memcpy(&state->rasterizer, desc, sizeof(D3D10RasterizerDesc));
+    else if (kind == StateKind::Sampler) std::memcpy(&state->sampler, desc, sizeof(D3D10SamplerDesc));
+  }
   Vtbl *vt = kind == StateKind::DepthStencil ? &StateObject::depthStencilVtbl
              : kind == StateKind::Rasterizer ? &StateObject::rasterizerVtbl
              : kind == StateKind::Sampler    ? &StateObject::samplerVtbl
@@ -631,251 +940,412 @@ StateObject *createState(DeviceObject *device, StateKind kind) {
 }
 
 void OV_STDCALL textureGetDevice(void *face, void **device) {
-  if (!device)
-    return;
+  if (!device) return;
   Texture2DObject *tex = asTexture(face);
   *device = tex->device ? &tex->device->face : nullptr;
-  if (*device)
-    deviceAddRef(*device);
+  if (*device) deviceAddRef(*device);
 }
-
 void OV_STDCALL bufferGetDevice(void *face, void **device) {
-  if (!device)
-    return;
+  if (!device) return;
   BufferObject *buf = asBuffer(face);
   *device = buf->device ? &buf->device->face : nullptr;
-  if (*device)
-    deviceAddRef(*device);
+  if (*device) deviceAddRef(*device);
 }
-
 void OV_STDCALL viewGetDevice(void *face, void **device) {
-  if (!device)
-    return;
+  if (!device) return;
   ViewObject *view = asView(face);
   *device = view->device ? &view->device->face : nullptr;
-  if (*device)
-    deviceAddRef(*device);
+  if (*device) deviceAddRef(*device);
 }
-
 void OV_STDCALL stateGetDevice(void *face, void **device) {
-  if (!device)
-    return;
+  if (!device) return;
   StateObject *state = asState(face);
   *device = state->device ? &state->device->face : nullptr;
-  if (*device)
-    deviceAddRef(*device);
+  if (*device) deviceAddRef(*device);
 }
-
 void OV_STDCALL textureGetDesc(void *face, abi10::D3D10_TEXTURE2D_DESC *desc) {
-  if (!desc)
-    return;
-  *desc = asTexture(face)->desc;
+  if (desc) *desc = asTexture(face)->desc;
 }
+void OV_STDCALL bufferGetDesc(void *face, abi10::D3D10_BUFFER_DESC *desc) {
+  if (desc) *desc = asBuffer(face)->desc;
+}
+void OV_STDCALL viewGetResource(void *face, void **resource) {
+  if (!resource) return;
+  ViewObject *view = asView(face);
+  *resource = view->resource ? &view->resource->face : nullptr;
+  if (*resource) textureAddRef(*resource);
+}
+void OV_STDCALL viewGetDesc(void *, void *) {}
+void OV_STDCALL stateGetDesc(void *, void *) {}
 
-HRESULT OV_STDCALL textureMap(void *face, UINT subresource, UINT mapType, UINT, void *mapped) {
-  if (!mapped)
-    return E_INVALIDARG;
+HRESULT OV_STDCALL textureMap(void *face, UINT subresource, UINT, UINT, void *mapped) {
+  if (!mapped) return E_INVALIDARG;
   auto *out = static_cast<abi10::D3D10_MAPPED_TEXTURE2D *>(mapped);
   out->data = nullptr;
   out->rowPitch = 0;
   Texture2DObject *tex = asTexture(face);
-  if (subresource != 0)
-    return E_INVALIDARG;
-  (void)mapType;
+  if (subresource != 0) return E_INVALIDARG;
   out->rowPitch = static_cast<u32>(tex->surface.pitch());
   out->data = tex->surface.row(0);
   return S_OK;
 }
-
-void OV_STDCALL textureUnmap(void *, UINT) {}
-
-void OV_STDCALL bufferGetDesc(void *face, abi10::D3D10_BUFFER_DESC *desc) {
-  if (!desc)
-    return;
-  *desc = asBuffer(face)->desc;
+void OV_STDCALL textureUnmap(void *face, UINT) {
+  Texture2DObject *tex = asTexture(face);
+  if (tex->device && tex->device->backend && tex->backendHandle != 0 && tex->surface.row(0)) {
+    tex->device->backend->updateTexture(tex->backendHandle, tex->surface.width(),
+                                        tex->surface.height(), tex->surface.row(0));
+  }
 }
-
-HRESULT OV_STDCALL bufferMap(void *face, UINT mapType, UINT, void **data) {
-  if (!data)
-    return E_INVALIDARG;
-  (void)mapType;
+HRESULT OV_STDCALL bufferMap(void *face, UINT, UINT, void **data) {
+  if (!data) return E_INVALIDARG;
   BufferObject *buf = asBuffer(face);
   *data = buf->bytes.empty() ? nullptr : buf->bytes.data();
   return S_OK;
 }
-
-void OV_STDCALL bufferUnmap(void *) {}
-
-void OV_STDCALL viewGetResource(void *face, void **resource) {
-  if (!resource)
-    return;
-  ViewObject *view = asView(face);
-  *resource = view->resource ? &view->resource->face : nullptr;
-  if (*resource)
-    textureAddRef(*resource);
+void OV_STDCALL bufferUnmap(void *face) {
+  BufferObject *buf = asBuffer(face);
+  if (buf->device && buf->device->backend && buf->backendHandle != 0 && !buf->bytes.empty())
+    buf->device->backend->updateBuffer(buf->backendHandle, buf->bytes.data(), buf->bytes.size());
 }
-
-void OV_STDCALL viewGetDesc(void *, void *) {}
-
-void OV_STDCALL stateGetDesc(void *, void *) {}
 
 void OV_STDCALL deviceClearRenderTargetView(void *face, void *rtvFace, const float colorRGBA[4]) {
-  (void)face;
-  if (!rtvFace || !colorRGBA)
-    return;
+  if (!rtvFace || !colorRGBA) return;
+  DeviceObject *device = asDevice(face);
   ViewObject *view = asView(rtvFace);
-  if (view->kind != ViewKind::RTV || !view->resource)
-    return;
-  Color c;
-  c.r = static_cast<u8>(std::clamp(colorRGBA[0], 0.0f, 1.0f) * 255.0f + 0.5f);
-  c.g = static_cast<u8>(std::clamp(colorRGBA[1], 0.0f, 1.0f) * 255.0f + 0.5f);
-  c.b = static_cast<u8>(std::clamp(colorRGBA[2], 0.0f, 1.0f) * 255.0f + 0.5f);
-  c.a = static_cast<u8>(std::clamp(colorRGBA[3], 0.0f, 1.0f) * 255.0f + 0.5f);
+  if (view->kind != ViewKind::RTV || !view->resource) return;
+  Color c = float4ToColor(colorRGBA);
+  // Always update CPU mirror
   view->resource->surface.clear(c);
-}
-
-void OV_STDCALL deviceClearDepthStencilView(void *, void *, UINT, float, u8) {}
-
-HRESULT OV_STDCALL deviceCreateBuffer(void *face, const abi10::D3D10_BUFFER_DESC *desc,
-                                      const abi10::D3D10_SUBRESOURCE_DATA *initialData, void **out) {
-  if (!out)
-    return E_INVALIDARG;
-  *out = nullptr;
-  if (!desc)
-    return E_INVALIDARG;
-  *out = &createBuffer(asDevice(face), desc, initialData)->face;
-  return S_OK;
-}
-
-HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi10::D3D10_TEXTURE2D_DESC *desc,
-                                         const abi10::D3D10_SUBRESOURCE_DATA *initialData, void **out) {
-  if (!out)
-    return E_INVALIDARG;
-  *out = nullptr;
-  if (!desc)
-    return E_INVALIDARG;
-  Texture2DObject *tex = createTexture2D(asDevice(face), desc);
-  if (initialData && initialData->sysMem) {
-    const u8 *src = static_cast<const u8 *>(initialData->sysMem);
-    const size_t rowBytes = static_cast<size_t>(tex->surface.width()) * 4;
-    const size_t srcPitch = initialData->sysMemPitch ? initialData->sysMemPitch : rowBytes;
-    for (int y = 0; y < tex->surface.height(); ++y)
-      std::memcpy(tex->surface.row(y), src + static_cast<size_t>(y) * srcPitch,
-                  std::min(rowBytes, srcPitch));
+  // Route through backend when targeting backbuffer
+  if (device->backend && isBackBufferRTV(view, device)) {
+    applyState(device);
+    device->backend->clear(c, 1.0f);
   }
-  *out = &tex->face;
-  return S_OK;
 }
 
-HRESULT OV_STDCALL deviceCreateRenderTargetView(void *face, void *resource, void *, void **out) {
-  if (!out)
-    return E_INVALIDARG;
-  *out = nullptr;
-  if (!resource)
-    return E_INVALIDARG;
-  *out = &createView(asDevice(face), ViewKind::RTV, asTexture(resource))->face;
-  return S_OK;
+void OV_STDCALL deviceClearDepthStencilView(void *face, void *dsvFace, UINT clearFlags, float depth, u8 stencil) {
+  (void)stencil;
+  DeviceObject *device = asDevice(face);
+  if (device->backend && dsvFace) {
+    // Backend clear takes depth; route through backend when we have a bound backbuffer target.
+    if ((clearFlags & abi10::D3D10_CLEAR_DEPTH) && device->state.rtvs[0] && isBackBufferRTV(device->state.rtvs[0].get(), device)) {
+      // Preserve color by clearing with current backbuffer? backend.clear clears color+depth.
+      // Best-effort: clear depth only by drawing a full-screen? No. Use backend clear with transparent black is wrong.
+      // Instead, re-clear using existing surface color is not available. Document limitation.
+      // We'll call clear with black and rely on subsequent draws; better to just clear depth via rasterizer state if possible.
+      // For our local software backend, clear() clears both. We accept this limitation.
+      BackendState bs = buildBackendState(device);
+      device->backend->restoreState(bs);
+      device->backend->clear(Color{0, 0, 0, 255}, depth);
+    }
+  }
 }
 
-HRESULT OV_STDCALL deviceCreateDepthStencilView(void *face, void *resource, void *, void **out) {
-  if (!out)
-    return E_INVALIDARG;
-  *out = nullptr;
-  if (!resource)
-    return E_INVALIDARG;
-  *out = &createView(asDevice(face), ViewKind::DSV, asTexture(resource))->face;
-  return S_OK;
+void OV_STDCALL deviceOMSetRenderTargets(void *face, UINT numViews, void *const *rtvs, void *dsv) {
+  DeviceObject *device = asDevice(face);
+  for (size_t i = 0; i < 8; ++i) device->state.rtvs[i].reset();
+  device->state.dsv.reset();
+  for (UINT i = 0; i < numViews && i < 8; ++i) {
+    if (rtvs && rtvs[i]) device->state.rtvs[i] = asView(rtvs[i])->keeper;
+  }
+  if (dsv) device->state.dsv = asView(dsv)->keeper;
 }
 
-HRESULT OV_STDCALL deviceCreateShaderResourceView(void *face, void *resource, void *, void **out) {
-  if (!out)
-    return E_INVALIDARG;
-  *out = nullptr;
-  if (!resource)
-    return E_INVALIDARG;
-  *out = &createView(asDevice(face), ViewKind::SRV, asTexture(resource))->face;
-  return S_OK;
+void OV_STDCALL deviceRSSetState(void *face, void *stateFace) {
+  DeviceObject *device = asDevice(face);
+  device->state.rasterizerState = stateFace ? asState(stateFace)->keeper : nullptr;
+}
+void OV_STDCALL deviceRSSetViewports(void *face, UINT numViewports, const abi10::D3D10_VIEWPORT *vps) {
+  DeviceObject *device = asDevice(face);
+  device->state.numViewports = std::min(numViewports, 16u);
+  for (UINT i = 0; i < device->state.numViewports; ++i) device->state.viewports[i] = vps[i];
+}
+void OV_STDCALL deviceRSSetScissorRects(void *face, UINT numRects, const i32 *rects) {
+  DeviceObject *device = asDevice(face);
+  device->state.numScissorRects = std::min(numRects, 16u);
+  for (UINT i = 0; i < device->state.numScissorRects; ++i) {
+    const i32 *r = rects + i * 4; // left, top, right, bottom
+    device->state.scissorRects[i] = {r[0], r[1], r[2] - r[0], r[3] - r[1]};
+  }
+}
+void OV_STDCALL deviceOMSetBlendState(void *face, void *stateFace, const float blendFactor[4], UINT sampleMask) {
+  DeviceObject *device = asDevice(face);
+  device->state.blendState = stateFace ? asState(stateFace)->keeper : nullptr;
+  if (blendFactor) std::memcpy(device->state.blendFactor, blendFactor, sizeof(device->state.blendFactor));
+  device->state.sampleMask = sampleMask;
+}
+void OV_STDCALL deviceOMSetDepthStencilState(void *face, void *stateFace, UINT stencilRef) {
+  DeviceObject *device = asDevice(face);
+  device->state.depthStencilState = stateFace ? asState(stateFace)->keeper : nullptr;
+  device->state.stencilRef = stencilRef;
+}
+void OV_STDCALL deviceIASetPrimitiveTopology(void *face, u32 topology) {
+  asDevice(face)->state.primitiveTopology = topology;
+}
+void OV_STDCALL deviceIASetVertexBuffers(void *face, UINT startSlot, UINT numBuffers, void *const *buffers,
+                                         const UINT *strides, const UINT *offsets) {
+  DeviceObject *device = asDevice(face);
+  for (UINT i = 0; i < numBuffers && (startSlot + i) < 16; ++i) {
+    UINT slot = startSlot + i;
+    device->state.vertexBuffers[slot] = (buffers && buffers[i]) ? asBuffer(buffers[i])->keeper : nullptr;
+    device->state.vertexStrides[slot] = strides ? strides[i] : 0;
+    device->state.vertexOffsets[slot] = offsets ? offsets[i] : 0;
+  }
+}
+void OV_STDCALL deviceIASetIndexBuffer(void *face, void *buffer, u32 format, UINT offset) {
+  DeviceObject *device = asDevice(face);
+  device->state.indexBuffer = buffer ? asBuffer(buffer)->keeper : nullptr;
+  device->state.indexFormat = format;
+  device->state.indexOffset = offset;
+}
+void OV_STDCALL deviceIASetInputLayout(void *face, void *layout) { asDevice(face)->state.inputLayout = layout; }
+
+bool buildVertices(DeviceObject *device, UINT start, UINT count, std::vector<BackendVertex> &out) {
+  out.clear();
+  if (count == 0) return false;
+  BufferObject *vb = device->state.vertexBuffers[0].get();
+  const UINT stride = device->state.vertexStrides[0];
+  if (!vb) return false;
+  const size_t expectedStride = sizeof(BackendVertex);
+  if (stride != 0 && stride != expectedStride) return false; // unsupported layout; documented
+  const size_t off = static_cast<size_t>(device->state.vertexOffsets[0]) + static_cast<size_t>(start) * expectedStride;
+  const size_t need = static_cast<size_t>(count) * expectedStride;
+  if (off + need > vb->bytes.size()) return false;
+  out.resize(count);
+  std::memcpy(out.data(), vb->bytes.data() + off, need);
+  return true;
 }
 
-HRESULT OV_STDCALL deviceCreateBlendState(void *face, void *, void **out) {
-  if (!out) return E_INVALIDARG;
-  *out = &createState(asDevice(face), StateKind::Blend)->face;
-  return S_OK;
+void OV_STDCALL deviceDraw(void *face, UINT vertexCount, UINT startVertexLocation) {
+  DeviceObject *device = asDevice(face);
+  if (!device->backend) return;
+  if (!device->state.rtvs[0] || !isBackBufferRTV(device->state.rtvs[0].get(), device)) return;
+  std::vector<BackendVertex> verts;
+  if (!buildVertices(device, startVertexLocation, vertexCount, verts)) return;
+  applyState(device);
+  device->backend->draw(translateTopology(device->state.primitiveTopology), verts.data(), verts.size());
 }
 
-HRESULT OV_STDCALL deviceCreateDepthStencilState(void *face, void *, void **out) {
-  if (!out) return E_INVALIDARG;
-  *out = &createState(asDevice(face), StateKind::DepthStencil)->face;
-  return S_OK;
+void OV_STDCALL deviceDrawIndexed(void *face, UINT indexCount, UINT startIndexLocation, i32 baseVertexLocation) {
+  DeviceObject *device = asDevice(face);
+  if (!device->backend) return;
+  if (!device->state.rtvs[0] || !isBackBufferRTV(device->state.rtvs[0].get(), device)) return;
+  BufferObject *ib = device->state.indexBuffer.get();
+  BufferObject *vb = device->state.vertexBuffers[0].get();
+  if (!ib || !vb) return;
+  const UINT stride = device->state.vertexStrides[0];
+  if (stride != 0 && stride != sizeof(BackendVertex)) return;
+  // Build index list
+  std::vector<u32> indices(indexCount);
+  const size_t idxSize = (device->state.indexFormat == 42) ? 4u : 2u; // DXGI_FORMAT_R32_UINT=42, R16_UINT=57
+  for (UINT i = 0; i < indexCount; ++i) {
+    const size_t idxOff = static_cast<size_t>(device->state.indexOffset) + static_cast<size_t>(startIndexLocation + i) * idxSize;
+    if (idxOff + idxSize > ib->bytes.size()) return;
+    u32 idx = 0;
+    if (idxSize == 2) { u16 v; std::memcpy(&v, ib->bytes.data() + idxOff, 2); idx = v; }
+    else { std::memcpy(&idx, ib->bytes.data() + idxOff, 4); }
+    const std::int64_t finalIdx = static_cast<std::int64_t>(idx) + static_cast<std::int64_t>(baseVertexLocation);
+    if (finalIdx < 0) return;
+    indices[i] = static_cast<u32>(finalIdx);
+  }
+  // Find max index to build vertex array
+  u32 maxIdx = 0;
+  for (u32 idx : indices) maxIdx = std::max(maxIdx, idx);
+  std::vector<BackendVertex> verts;
+  if (!buildVertices(device, 0, maxIdx + 1, verts)) return;
+  applyState(device);
+  device->backend->draw(translateTopology(device->state.primitiveTopology), verts.data(), verts.size(),
+                        0, indices.data(), indices.size());
 }
-
-HRESULT OV_STDCALL deviceCreateRasterizerState(void *face, void *, void **out) {
-  if (!out) return E_INVALIDARG;
-  *out = &createState(asDevice(face), StateKind::Rasterizer)->face;
-  return S_OK;
-}
-
-HRESULT OV_STDCALL deviceCreateSamplerState(void *face, void *, void **out) {
-  if (!out) return E_INVALIDARG;
-  *out = &createState(asDevice(face), StateKind::Sampler)->face;
-  return S_OK;
-}
-
-UINT OV_STDCALL deviceGetCreationFlags(void *) { return 0; }
-HRESULT OV_STDCALL deviceGetDeviceRemovedReason(void *) { return S_OK; }
 
 HRESULT OV_STDCALL swapChainPresent(void *face, UINT, UINT) {
   SwapChainObject *sc = asSwapChain(face);
-  if (!sc->backBuffer)
+  DeviceObject *device = sc->device;
+  if (!device || !device->backend) {
+    sc->lastPresentPath = "error-no-backend";
+    return E_FAIL;
+  }
+  // Always present through backend
+  Status st = device->backend->present();
+  if (st != Status::Ok) {
+    sc->lastPresentPath = "error-backend-present";
+    return E_FAIL;
+  }
+
+  if (device->hardwarePresentPath) {
+    // Hardware path: never copy through ov::Surface
+    sc->lastPresentPath = "hardware";
     return S_OK;
-  const Surface &src = sc->backBuffer->surface;
-  if (!sc->front.valid() || sc->front.width() != src.width() || sc->front.height() != src.height())
-    sc->front.create(src.width(), src.height(), PixelFormat::ARGB8888);
-  ov::BlitFlags flags;
-  sc->front.blit(src, {0, 0, src.width(), src.height()}, {0, 0, src.width(), src.height()}, flags);
+  }
+
+  // Documented software fallback
+  sc->lastPresentPath = "software-fallback";
+  Surface *front = device->backend->frontSurface();
+  if (front && front->valid()) {
+    if (!sc->front.valid() || sc->front.width() != front->width() || sc->front.height() != front->height())
+      sc->front.create(front->width(), front->height(), PixelFormat::ARGB8888);
+    ov::BlitFlags flags;
+    sc->front.blit(*front, {0, 0, front->width(), front->height()},
+                   {0, 0, front->width(), front->height()}, flags);
+    if (sc->backBuffer && sc->backBuffer->surface.valid()) {
+      // keep CPU mirror in sync for readback
+      sc->backBuffer->surface.blit(*front, {0, 0, front->width(), front->height()},
+                                   {0, 0, front->width(), front->height()}, flags);
+    }
+  }
   return S_OK;
 }
 
 HRESULT OV_STDCALL swapChainGetBuffer(void *face, UINT bufferIdx, const Guid &riid, void **surface) {
-  if (!surface)
-    return E_INVALIDARG;
+  if (!surface) return E_INVALIDARG;
   *surface = nullptr;
   SwapChainObject *sc = asSwapChain(face);
-  if (bufferIdx != 0 || !sc->backBuffer)
-    return E_INVALIDARG;
+  if (bufferIdx != 0 || !sc->backBuffer) return E_INVALIDARG;
   return textureQuery(&sc->backBuffer->face, riid, surface);
 }
-
 HRESULT OV_STDCALL swapChainGetDesc(void *face, abi10::DXGI_SWAP_CHAIN_DESC *desc) {
-  if (!desc)
-    return E_INVALIDARG;
+  if (!desc) return E_INVALIDARG;
   *desc = asSwapChain(face)->desc;
   return S_OK;
 }
-
-HRESULT OV_STDCALL swapChainGetDevice(void *face, const Guid &riid, void **device) {
-  if (!device)
-    return E_INVALIDARG;
-  *device = nullptr;
+HRESULT OV_STDCALL swapChainGetDevice(void *face, const Guid &riid, void **deviceOut) {
+  if (!deviceOut) return E_INVALIDARG;
+  *deviceOut = nullptr;
   SwapChainObject *sc = asSwapChain(face);
-  if (!sc->device)
-    return E_NOINTERFACE;
-  return deviceQuery(&sc->device->face, riid, device);
+  if (!sc->device) return E_NOINTERFACE;
+  return deviceQuery(&sc->device->face, riid, deviceOut);
 }
+
+HRESULT OV_STDCALL deviceCreateBuffer(void *face, const abi10::D3D10_BUFFER_DESC *desc,
+                                      const abi10::D3D10_SUBRESOURCE_DATA *initialData, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = nullptr;
+  if (!desc) return E_INVALIDARG;
+  *out = &createBuffer(asDevice(face), desc, initialData)->face;
+  return S_OK;
+}
+HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi10::D3D10_TEXTURE2D_DESC *desc,
+                                         const abi10::D3D10_SUBRESOURCE_DATA *initialData, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = nullptr;
+  if (!desc) return E_INVALIDARG;
+  *out = &createTexture2D(asDevice(face), desc, initialData, false)->face;
+  return S_OK;
+}
+HRESULT OV_STDCALL deviceCreateRenderTargetView(void *face, void *resource, void *, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = nullptr;
+  if (!resource) return E_INVALIDARG;
+  *out = &createView(asDevice(face), ViewKind::RTV, asTexture(resource))->face;
+  return S_OK;
+}
+HRESULT OV_STDCALL deviceCreateDepthStencilView(void *face, void *resource, void *, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = nullptr;
+  if (!resource) return E_INVALIDARG;
+  *out = &createView(asDevice(face), ViewKind::DSV, asTexture(resource))->face;
+  return S_OK;
+}
+HRESULT OV_STDCALL deviceCreateShaderResourceView(void *face, void *resource, void *, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = nullptr;
+  if (!resource) return E_INVALIDARG;
+  *out = &createView(asDevice(face), ViewKind::SRV, asTexture(resource))->face;
+  return S_OK;
+}
+HRESULT OV_STDCALL deviceCreateBlendState(void *face, const void *desc, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = &createState(asDevice(face), StateKind::Blend, desc)->face;
+  return S_OK;
+}
+HRESULT OV_STDCALL deviceCreateDepthStencilState(void *face, const void *desc, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = &createState(asDevice(face), StateKind::DepthStencil, desc)->face;
+  return S_OK;
+}
+HRESULT OV_STDCALL deviceCreateRasterizerState(void *face, const void *desc, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = &createState(asDevice(face), StateKind::Rasterizer, desc)->face;
+  return S_OK;
+}
+HRESULT OV_STDCALL deviceCreateSamplerState(void *face, const void *desc, void **out) {
+  if (!out) return E_INVALIDARG;
+  *out = &createState(asDevice(face), StateKind::Sampler, desc)->face;
+  return S_OK;
+}
+UINT OV_STDCALL deviceGetCreationFlags(void *) { return 0; }
+HRESULT OV_STDCALL deviceGetDeviceRemovedReason(void *) { return S_OK; }
+
+void OV_STDCALL deviceClearState(void *face) {
+  DeviceObject *device = asDevice(face);
+  device->state = DeviceState{};
+}
+void OV_STDCALL deviceFlush(void *) {}
+
+const Slot deviceSlots[98] = {
+  {2, RET_HRESULT},{0, RET_UINT},{0, RET_UINT},{3, RET_VOID},{3, RET_VOID},{1, RET_VOID},{3, RET_VOID},
+  {1, RET_VOID},{3, RET_VOID},{2, RET_VOID},{3, RET_VOID},{1, RET_VOID},{5, RET_VOID},{3, RET_VOID},
+  {5, RET_VOID},{4, RET_VOID},{3, RET_VOID},{1, RET_VOID},{1, RET_VOID},{3, RET_VOID},{3, RET_VOID},
+  {2, RET_VOID},{3, RET_VOID},{3, RET_VOID},{3, RET_VOID},{3, RET_VOID},{2, RET_VOID},{3, RET_VOID},
+  {0, RET_VOID},{1, RET_VOID},{2, RET_VOID},{2, RET_VOID},{8, RET_VOID},{2, RET_VOID},{6, RET_VOID},
+  {2, RET_VOID},{4, RET_VOID},{1, RET_VOID},{5, RET_VOID},{3, RET_VOID},{3, RET_VOID},{1, RET_VOID},
+  {3, RET_VOID},{1, RET_VOID},{3, RET_VOID},{1, RET_VOID},{5, RET_VOID},{3, RET_VOID},{3, RET_VOID},
+  {1, RET_VOID},{1, RET_VOID},{3, RET_VOID},{3, RET_VOID},{2, RET_VOID},{3, RET_VOID},{3, RET_VOID},
+  {3, RET_VOID},{3, RET_VOID},{2, RET_VOID},{3, RET_VOID},{1, RET_VOID},{2, RET_VOID},{2, RET_VOID},
+  {0, RET_HRESULT},{1, RET_HRESULT},{0, RET_UINT},{3, RET_HRESULT},{3, RET_HRESULT},{2, RET_HRESULT},
+  {0, RET_VOID},{0, RET_VOID},{3, RET_HRESULT},{3, RET_HRESULT},{3, RET_HRESULT},{3, RET_HRESULT},
+  {3, RET_HRESULT},{3, RET_HRESULT},{3, RET_HRESULT},{5, RET_HRESULT},{3, RET_HRESULT},{3, RET_HRESULT},
+  {6, RET_HRESULT},{3, RET_HRESULT},{2, RET_HRESULT},{2, RET_HRESULT},{2, RET_HRESULT},{2, RET_HRESULT},
+  {2, RET_HRESULT},{2, RET_HRESULT},{2, RET_HRESULT},{2, RET_HRESULT},{3, RET_HRESULT},{1, RET_VOID},
+  {9, RET_HRESULT},{0, RET_UINT},{3, RET_HRESULT},{2, RET_VOID},{2, RET_VOID},
+};
+const Slot swapChainSlots[18] = {
+  {2, RET_HRESULT},{0, RET_UINT},{0, RET_UINT},{3, RET_HRESULT},{2, RET_HRESULT},{3, RET_HRESULT},
+  {2, RET_HRESULT},{2, RET_HRESULT},{2, RET_HRESULT},{3, RET_HRESULT},{2, RET_HRESULT},{2, RET_HRESULT},
+  {1, RET_HRESULT},{5, RET_HRESULT},{1, RET_HRESULT},{1, RET_HRESULT},{1, RET_HRESULT},{1, RET_HRESULT},
+};
+const Slot bufferSlots[13] = {
+  {2, RET_HRESULT},{0, RET_UINT},{0, RET_UINT},{1, RET_VOID},{3, RET_HRESULT},{3, RET_HRESULT},
+  {2, RET_HRESULT},{1, RET_VOID},{1, RET_VOID},{0, RET_UINT},{3, RET_HRESULT},{0, RET_VOID},{1, RET_VOID},
+};
+const Slot texture2DSlots[13] = {
+  {2, RET_HRESULT},{0, RET_UINT},{0, RET_UINT},{1, RET_VOID},{3, RET_HRESULT},{3, RET_HRESULT},
+  {2, RET_HRESULT},{1, RET_VOID},{1, RET_VOID},{0, RET_UINT},{4, RET_HRESULT},{1, RET_VOID},{1, RET_VOID},
+};
+const Slot rtvSlots[9] = {{2,RET_HRESULT},{0,RET_UINT},{0,RET_UINT},{1,RET_VOID},{3,RET_HRESULT},{3,RET_HRESULT},{2,RET_HRESULT},{1,RET_VOID},{1,RET_VOID}};
+const Slot dsvSlots[9] = {{2,RET_HRESULT},{0,RET_UINT},{0,RET_UINT},{1,RET_VOID},{3,RET_HRESULT},{3,RET_HRESULT},{2,RET_HRESULT},{1,RET_VOID},{1,RET_VOID}};
+const Slot srvSlots[9] = {{2,RET_HRESULT},{0,RET_UINT},{0,RET_UINT},{1,RET_VOID},{3,RET_HRESULT},{3,RET_HRESULT},{2,RET_HRESULT},{1,RET_VOID},{1,RET_VOID}};
+const Slot blendSlots[8] = {{2,RET_HRESULT},{0,RET_UINT},{0,RET_UINT},{1,RET_VOID},{3,RET_HRESULT},{3,RET_HRESULT},{2,RET_HRESULT},{1,RET_VOID}};
+const Slot depthStencilSlots[8] = {{2,RET_HRESULT},{0,RET_UINT},{0,RET_UINT},{1,RET_VOID},{3,RET_HRESULT},{3,RET_HRESULT},{2,RET_HRESULT},{1,RET_VOID}};
+const Slot rasterizerSlots[8] = {{2,RET_HRESULT},{0,RET_UINT},{0,RET_UINT},{1,RET_VOID},{3,RET_HRESULT},{3,RET_HRESULT},{2,RET_HRESULT},{1,RET_VOID}};
+const Slot samplerSlots[8] = {{2,RET_HRESULT},{0,RET_UINT},{0,RET_UINT},{1,RET_VOID},{3,RET_HRESULT},{3,RET_HRESULT},{2,RET_HRESULT},{1,RET_VOID}};
 
 void initVtables() {
   static bool done = false;
-  if (done)
-    return;
+  if (done) return;
   done = true;
 
   fillSlots(DeviceObject::vtbl, deviceSlots, 98);
   set<0>(DeviceObject::vtbl, deviceQuery);
   set<1>(DeviceObject::vtbl, deviceAddRef);
   set<2>(DeviceObject::vtbl, deviceRelease);
+  set<8>(DeviceObject::vtbl, deviceDrawIndexed);
+  set<9>(DeviceObject::vtbl, deviceDraw);
+  set<11>(DeviceObject::vtbl, deviceIASetInputLayout);
+  set<12>(DeviceObject::vtbl, deviceIASetVertexBuffers);
+  set<13>(DeviceObject::vtbl, deviceIASetIndexBuffer);
+  set<18>(DeviceObject::vtbl, deviceIASetPrimitiveTopology);
+  set<24>(DeviceObject::vtbl, deviceOMSetRenderTargets);
+  set<25>(DeviceObject::vtbl, deviceOMSetBlendState);
+  set<26>(DeviceObject::vtbl, deviceOMSetDepthStencilState);
+  set<29>(DeviceObject::vtbl, deviceRSSetState);
+  set<30>(DeviceObject::vtbl, deviceRSSetViewports);
+  set<31>(DeviceObject::vtbl, deviceRSSetScissorRects);
   set<35>(DeviceObject::vtbl, deviceClearRenderTargetView);
   set<36>(DeviceObject::vtbl, deviceClearDepthStencilView);
   set<63>(DeviceObject::vtbl, deviceGetDeviceRemovedReason);
+  set<69>(DeviceObject::vtbl, deviceClearState);
+  set<70>(DeviceObject::vtbl, deviceFlush);
   set<71>(DeviceObject::vtbl, deviceCreateBuffer);
   set<73>(DeviceObject::vtbl, deviceCreateTexture2D);
   set<75>(DeviceObject::vtbl, deviceCreateShaderResourceView);
@@ -916,12 +1386,8 @@ void initVtables() {
 
   auto setupView = [](Vtbl &vt, const Slot *slots) {
     fillSlots(vt, slots, 9);
-    set<0>(vt, viewQuery);
-    set<1>(vt, viewAddRef);
-    set<2>(vt, viewRelease);
-    set<3>(vt, viewGetDevice);
-    set<7>(vt, viewGetResource);
-    set<8>(vt, viewGetDesc);
+    set<0>(vt, viewQuery); set<1>(vt, viewAddRef); set<2>(vt, viewRelease);
+    set<3>(vt, viewGetDevice); set<7>(vt, viewGetResource); set<8>(vt, viewGetDesc);
   };
   setupView(ViewObject::rtvVtbl, rtvSlots);
   setupView(ViewObject::dsvVtbl, dsvSlots);
@@ -929,11 +1395,8 @@ void initVtables() {
 
   auto setupState = [](Vtbl &vt, const Slot *slots) {
     fillSlots(vt, slots, 8);
-    set<0>(vt, stateQuery);
-    set<1>(vt, stateAddRef);
-    set<2>(vt, stateRelease);
-    set<3>(vt, stateGetDevice);
-    set<7>(vt, stateGetDesc);
+    set<0>(vt, stateQuery); set<1>(vt, stateAddRef); set<2>(vt, stateRelease);
+    set<3>(vt, stateGetDevice); set<7>(vt, stateGetDesc);
   };
   setupState(StateObject::blendVtbl, blendSlots);
   setupState(StateObject::depthStencilVtbl, depthStencilSlots);
@@ -959,6 +1422,11 @@ DeviceObject *createDevice() {
   initVtables();
   auto *device = new DeviceObject();
   device->face = {&DeviceObject::vtbl, device};
+  // Backend initialized lazily on swapchain creation or first use.
+  device->backendKind = BackendKind::Software;
+  device->backendReason = "Vulkan backend: not initialized";
+  device->hardwarePresentPath = false;
+  device->presentPath = "software-fallback";
   return device;
 }
 
@@ -967,22 +1435,28 @@ SwapChainObject *createSwapChain(DeviceObject *device, const abi10::DXGI_SWAP_CH
   auto *sc = new SwapChainObject();
   sc->face = {&SwapChainObject::vtbl, sc};
   sc->device = device;
-  if (device)
-    deviceAddRef(&device->face);
-  if (desc)
-    sc->desc = *desc;
+  if (device) deviceAddRef(&device->face);
+  if (desc) sc->desc = *desc;
+
+  const int w = static_cast<int>(sc->desc.bufferDesc.width ? sc->desc.bufferDesc.width : 1);
+  const int h = static_cast<int>(sc->desc.bufferDesc.height ? sc->desc.bufferDesc.height : 1);
+  if (device) {
+    ensureBackend(device, w, h);
+  }
+
   abi10::D3D10_TEXTURE2D_DESC texDesc{};
-  texDesc.width = sc->desc.bufferDesc.width ? sc->desc.bufferDesc.width : 1;
-  texDesc.height = sc->desc.bufferDesc.height ? sc->desc.bufferDesc.height : 1;
+  texDesc.width = static_cast<u32>(w);
+  texDesc.height = static_cast<u32>(h);
   texDesc.mipLevels = 1;
   texDesc.arraySize = 1;
   texDesc.format = sc->desc.bufferDesc.format ? sc->desc.bufferDesc.format : abi10::DXGI_FORMAT_R8G8B8A8_UNORM;
   texDesc.sampleDesc.count = sc->desc.sampleDesc.count ? sc->desc.sampleDesc.count : 1;
   texDesc.usage = abi10::D3D10_USAGE_DEFAULT;
   texDesc.bindFlags = sc->desc.bufferUsage;
-  Texture2DObject *bb = createTexture2D(device, &texDesc);
+  Texture2DObject *bb = createTexture2D(device, &texDesc, nullptr, true);
   sc->backBuffer = bb->keeper;
-  sc->front.create(static_cast<int>(texDesc.width), static_cast<int>(texDesc.height), PixelFormat::ARGB8888);
+  sc->front.create(w, h, PixelFormat::ARGB8888);
+  sc->lastPresentPath = device ? device->presentPath : "software-fallback";
   return sc;
 }
 
@@ -992,16 +1466,18 @@ using namespace d3d10;
 
 extern "C" {
 
+OV_EXPORT const char *OV_STDCALL D3D10GetSwapChainPresentPath(void *swapChain) {
+  if (!swapChain) return "error";
+  return static_cast<SwapChainObject *>(static_cast<Face *>(swapChain)->object)->lastPresentPath.c_str();
+}
+
 OV_EXPORT HRESULT OV_STDCALL D3D10CreateDevice(void *adapter, u32 driverType, void *swrast, u32 flags,
                                                u32 sdkVersion, void **device) {
-  (void)adapter;
-  (void)driverType;
-  (void)swrast;
-  (void)flags;
-  (void)sdkVersion;
-  if (!device)
-    return E_INVALIDARG;
-  *device = &d3d10::createDevice()->face;
+  (void)adapter; (void)driverType; (void)swrast; (void)flags; (void)sdkVersion;
+  if (!device) return E_INVALIDARG;
+  DeviceObject *dev = d3d10::createDevice();
+  ensureBackend(dev, 1, 1);
+  *device = &dev->face;
   return S_OK;
 }
 
@@ -1009,28 +1485,20 @@ OV_EXPORT HRESULT OV_STDCALL D3D10CreateDeviceAndSwapChain(void *adapter, u32 dr
                                                            u32 flags, u32 sdkVersion,
                                                            abi10::DXGI_SWAP_CHAIN_DESC *swapChainDesc,
                                                            void **swapChain, void **device) {
-  (void)adapter;
-  (void)driverType;
-  (void)swrast;
-  (void)flags;
-  (void)sdkVersion;
-  if (swapChain)
-    *swapChain = nullptr;
-  if (device)
-    *device = nullptr;
+  (void)adapter; (void)driverType; (void)swrast; (void)flags; (void)sdkVersion;
+  if (swapChain) *swapChain = nullptr;
+  if (device) *device = nullptr;
   DeviceObject *dev = d3d10::createDevice();
   SwapChainObject *sc = nullptr;
   if (swapChainDesc) {
     sc = d3d10::createSwapChain(dev, swapChainDesc);
+  } else {
+    ensureBackend(dev, 1, 1);
   }
-  if (device)
-    *device = &dev->face;
-  else
-    d3d10::deviceRelease(&dev->face);
-  if (swapChain)
-    *swapChain = sc ? &sc->face : nullptr;
-  else if (sc)
-    d3d10::swapChainRelease(&sc->face);
+  if (device) *device = &dev->face;
+  else d3d10::deviceRelease(&dev->face);
+  if (swapChain) *swapChain = sc ? &sc->face : nullptr;
+  else if (sc) d3d10::swapChainRelease(&sc->face);
   return S_OK;
 }
 
