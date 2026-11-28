@@ -44,6 +44,9 @@ constexpr u32 D3DRS_SRCBLEND = 19;
 constexpr u32 D3DRS_DESTBLEND = 20;
 constexpr u32 D3DRS_CULLMODE = 22;
 constexpr u32 D3DTSS_CONSTANT = 32;
+constexpr u32 D3DSBT_ALL = 1;
+constexpr u32 D3DSBT_PIXELSTATE = 2;
+constexpr u32 D3DSBT_VERTEXSTATE = 3;
 
 constexpr u32 D3DFVF_XYZ = 0x002;
 constexpr u32 D3DFVF_XYZRHW = 0x004;
