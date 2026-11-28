@@ -622,10 +622,16 @@ ov::BackendVertex readVertex(const void *ptr, const GlideState &s) {
     std::memcpy(&value, &bits, sizeof(value));
     return value;
   };
+  int configuredWords = 0;
+  for (const LayoutField &f : s.layout)
+    if (f.overrideEnabled)
+      configuredWords = std::max(configuredWords, f.offset + 1);
   auto field = [&](int param) {
     const LayoutField &layout = s.layout[static_cast<size_t>(param)];
     const int offset = layout.overrideEnabled ? layout.offset : param;
-    if (offset < 0 || offset > kMaxLayoutOffset)
+    // Canonical slots past the configured range are absent from a partial custom vertex.
+    if (offset < 0 || offset > kMaxLayoutOffset ||
+        (!layout.overrideEnabled && configuredWords != 0 && offset >= configuredWords))
       return 0.0f;
     return word(offset);
   };
