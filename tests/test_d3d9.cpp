@@ -268,14 +268,25 @@ void testBackendSelection() {
   pp.backBufferFormat = ov::abi::D3DFMT_A8R8G8B8;
   pp.windowed = 1;
 
+  ov::BackendKind selectedKind = ov::BackendKind::Software;
+  const char *selectedReason = nullptr;
+  std::unique_ptr<ov::Backend> backend = ov::createBestBackend(&selectedKind, &selectedReason);
+  CHECK(backend != nullptr);
+  CHECK(backend->available());
+  CHECK(backend->kind() == selectedKind);
+
   void *device = nullptr;
   CHECK(method<Create89>(d3d9, 16)(d3d9, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
                                    ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
                                    &device) == ov::S_OK);
-  CHECK(ov::d3d::d3d9DeviceBackendKind(device) == ov::BackendKind::Software);
+  CHECK(ov::d3d::d3d9DeviceBackendKind(device) == selectedKind);
   CHECK(ov::d3d::d3d9DeviceBackendReason(device) != nullptr);
   CHECK(ov::d3d::d3d9DeviceBackendReason(device)[0] != '\0');
-  CHECK(ov::d3d::d3d9SelectedBackend() == ov::BackendKind::Software);
+  CHECK(ov::d3d::d3d9SelectedBackend() == selectedKind);
+  if (selectedKind == ov::BackendKind::Software)
+    CHECK(selectedReason != nullptr); // truthful ICD-less fallback
+  else
+    CHECK(selectedKind == ov::BackendKind::Vulkan);
   CHECK(ov::d3d::d3d9FrontSurface(device) != nullptr);
 
   ov::d3d::d3d9SetBackendFactoryForTests(nullBackendFactory9);
