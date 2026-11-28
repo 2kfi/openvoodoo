@@ -18,12 +18,12 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | Direct3D 8 | 157 | 1 | 158 | 41 | 18 | 98 | 1 |
 | Direct3D 9 | 189 | 1 | 190 | 48 | 19 | 122 | 1 |
 | Direct3D 10 | 201 | 2 | 203 | 65 | 24 | 110 | 4 |
-| Direct3D 11 | 289 | 2 | 291 | 83 | 34 | 170 | 4 |
+| Direct3D 11 | 289 | 2 | 291 | 84 | 34 | 169 | 4 |
 | Direct3D 12 | 207 | 2 | 209 | 85 | 19 | 88 | 17 |
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **503** | **203** | **704** | **27** |
+| **Total** | **1304** | **133** | **1437** | **504** | **203** | **703** | **27** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the rows below remain the authoritative snapshot from `docs/FEATURE_MATRIX_DRAW.md` and were not re-scored in this docs-only pass.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
@@ -970,7 +970,7 @@ D3D10 device, DXGI swapchain, buffer, Texture2D, RTV/DSV/SRV and four state-obje
 | Direct3D 10 | `D3D10CreateDevice` | Approximated | `src/d3d10.cpp:995` `D3D10CreateDevice` | Creates a software device; adapter, driver type and swrast inputs ignored |
 | Direct3D 10 | `D3D10CreateDeviceAndSwapChain` | Approximated | `src/d3d10.cpp:1008` `D3D10CreateDeviceAndSwapChain` | Creates shim device and swapchain; WSI arguments ignored |
 ## Direct3D 11 — merged
-Source: `src/d3d11.cpp`; per-API notes: `docs/FEATURE_MATRIX_D3D11.md`. Rows follow the source setter table, which differs from the per-API doc at DXGI swapchain slot 3: `swapGetDevice` is installed at slot 3 (ABI `SetPrivateData`) and slot 7 (`GetDevice`) is a stub. The shim also shares one 8-slot state vtable for input layouts, shaders and queries: the header has no slot 7 for layouts/shaders, and `ID3D11Query::GetDesc` (header slot 8) has no source row. No shader bytecode is compiled and no GPU query result is produced.
+Source: `src/d3d11.cpp`; per-API notes: `docs/FEATURE_MATRIX_D3D11.md`. Swapchain slots follow the SDK vtable: slot 3 (`SetPrivateData`) is an arity-correct `E_NOTIMPL` stub and slot 7 (`GetDevice`) returns the owning D3D11 device. The shim also shares one 8-slot state vtable for input layouts, shaders and queries: the header has no slot 7 for layouts/shaders, and `ID3D11Query::GetDesc` (header slot 8) has no source row. No shader bytecode is compiled and no GPU query result is produced.
 D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV/SRV/DSV views and four state-object vtables. No deferred or compute context exists.
 ### ID3D11Device
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -1142,11 +1142,11 @@ D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV
 | DXGI swapchain | 0 | `QueryInterface` | Implemented | `src/d3d11.cpp:1393` `swapQuery` | COM identity; supported IIDs share one refcount |
 | DXGI swapchain | 1 | `AddRef` | Implemented | `src/d3d11.cpp:492` `swapAddRef` | Shared shim refcount |
 | DXGI swapchain | 2 | `Release` | Implemented | `src/d3d11.cpp:1408` `swapRelease` | Shared shim refcount |
-| DXGI swapchain | 3 | `SetPrivateData` | Unsupported | `src/d3d11.cpp:1425` `swapGetDevice` | ABI slot 3 is SetPrivateData; source installs swapGetDevice here; no SetPrivateData implementation |
+| DXGI swapchain | 3 | `SetPrivateData` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct E_NOTIMPL stub; no shim behavior |
 | DXGI swapchain | 4 | `SetPrivateDataInterface` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 5 | `GetPrivateData` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 6 | `GetParent` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| DXGI swapchain | 7 | `GetDevice` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | ABI slot 7 is GetDevice; source leaves it a stub and installs GetDevice at slot 3 |
+| DXGI swapchain | 7 | `GetDevice` | Implemented | `src/d3d11.cpp:1537` `swapGetDevice` | Returns the owning D3D11 device for IID_IUnknown/IID_ID3D11Device |
 | DXGI swapchain | 8 | `Present` | Approximated | `src/d3d11.cpp:1437` `swapPresent` | Backend::present on backend-owned path or CPU surface swap on local path; no WSI output |
 | DXGI swapchain | 9 | `GetBuffer` | Implemented | `src/d3d11.cpp:1452` `swapGetBuffer` | Returns a resource face for swapchain buffer 0 |
 | DXGI swapchain | 10 | `SetFullscreenState` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
