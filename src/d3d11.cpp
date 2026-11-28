@@ -11,16 +11,24 @@
 
 namespace ov {
 
-// shortcut: hardware acceleration needs an externally linked backend; a null
-// weak symbol selects the in-shim software backend below until backend.cpp lands.
-__attribute__((weak)) std::unique_ptr<Backend> createBestBackend(BackendKind *selected,
-                                                                 const char **reason);
-
 namespace d3d11 {
 
 using Vtbl = compat::Vtbl<128>;
 using compat::fillStubs;
 using compat::set;
+
+using BackendSelector = std::unique_ptr<Backend> (*)(u32 driverType, bool *localPath);
+
+namespace {
+BackendSelector g_testSelector = nullptr;
+}
+
+void setBackendSelectorForTests(BackendSelector selector) { g_testSelector = selector; }
+
+struct BackendSelection {
+  std::unique_ptr<Backend> backend;
+  bool localPath = false;
+};
 
 struct Face {
   const Vtbl *vtbl;
@@ -141,8 +149,8 @@ HRESULT asHresult(Status status) {
   }
 }
 
-// Used when ov::createBestBackend is not linked. It exposes the same Backend
-// interface as hardware so clear, draw and present always take one code path.
+// Local CPU fallback for the software driver or an unusable factory result. It
+// exposes the same Backend interface as hardware so clear and draw share one path.
 class SoftwareBackend final : public Backend {
 public:
   BackendKind kind() const override { return BackendKind::Software; }
@@ -401,8 +409,8 @@ struct DeviceObject {
   int height = 480;
   BackendState initialState{};
 
-  explicit DeviceObject(std::unique_ptr<Backend> ownedBackend) : backend(std::move(ownedBackend)) {
-    localBackend = dynamic_cast<SoftwareBackend *>(backend.get()) != nullptr;
+  explicit DeviceObject(BackendSelection selection)
+      : backend(std::move(selection.backend)), localBackend(selection.localPath) {
     backend->initialize({width, height, PixelFormat::ARGB8888});
     backend->saveState(&initialState);
   }
@@ -1473,18 +1481,23 @@ u32 selectLevel(const u32 *levels, u32 count) {
   return best;
 }
 
-std::unique_ptr<Backend> selectBackend(u32 driverType) {
-  if (driverType != abi11::D3D_DRIVER_TYPE_SOFTWARE) {
-    auto factory = &ov::createBestBackend;
-    if (factory) {
-      BackendKind kind = BackendKind::Software;
-      const char *reason = nullptr;
-      std::unique_ptr<Backend> backend = factory(&kind, &reason);
-      if (backend && backend->available())
-        return backend;
-    }
+BackendSelection selectBackend(u32 driverType) {
+  if (g_testSelector) {
+    bool localPath = false;
+    std::unique_ptr<Backend> backend = g_testSelector(driverType, &localPath);
+    if (backend)
+      return {std::move(backend), localPath};
+    return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
   }
-  return std::unique_ptr<Backend>(new SoftwareBackend());
+  if (driverType == abi11::D3D_DRIVER_TYPE_SOFTWARE)
+    return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
+  BackendKind selected = BackendKind::Software;
+  std::unique_ptr<Backend> backend = ov::createBestBackend(&selected, nullptr);
+  // D3D11's legacy Map path needs the local CPU mirror; keep it when the real
+  // factory has no hardware backend, even though its software fallback is usable.
+  if (backend && backend->available() && selected == BackendKind::Vulkan)
+    return {std::move(backend), false};
+  return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
 }
 
 // Slot counts and arities transcribed from Wine's d3d11.idl/dxgi.idl and checked

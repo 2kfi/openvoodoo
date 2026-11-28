@@ -9,6 +9,13 @@
 #include <unordered_map>
 #include <vector>
 
+namespace ov {
+namespace d3d11 {
+using BackendSelector = std::unique_ptr<Backend> (*)(u32 driverType, bool *localPath);
+void setBackendSelectorForTests(BackendSelector selector);
+} // namespace d3d11
+} // namespace ov
+
 namespace {
 
 using ov::u8;
@@ -17,7 +24,7 @@ using ov::u32;
 using ov::u64;
 namespace A = ov::abi11;
 
-enum class TestMode { ForceFallback, SoftwareBackend, HardwareBackend };
+enum class TestMode { ForceFallback, SoftwareBackend, HardwareBackend, RealFallback };
 
 TestMode g_mode = TestMode::HardwareBackend;
 
@@ -27,6 +34,8 @@ struct FakeBackend final : ov::Backend {
   ov::BackendKind kind() const override { return kind_; }
   ov::Status initialize(const ov::BackendDesc &desc) override {
     desc_ = desc;
+    if (!surface_.create(desc.width, desc.height, desc.format))
+      return ov::Status::OutOfMemory;
     state_.viewport = {0, 0, desc.width, desc.height};
     state_.scissor = state_.viewport;
     savedState_ = state_;
@@ -108,7 +117,7 @@ struct FakeBackend final : ov::Backend {
   }
   ov::Surface *frontSurface() override {
     ++frontSurfaceCalls;
-    return nullptr; // hardware backends may have no CPU mirror
+    return kind_ == ov::BackendKind::Software ? &surface_ : nullptr;
   }
 
   ov::BackendKind kind_;
@@ -132,35 +141,43 @@ struct FakeBackend final : ov::Backend {
   int createTextureCalls = 0;
   int updateBufferCalls = 0;
   u64 nextHandle_ = 100;
+  ov::Surface surface_;
   std::unordered_map<u64, std::vector<u8>> buffers_;
   std::unordered_map<u64, ov::Surface> textures_;
   std::unordered_map<u64, std::pair<int, int>> dimensions_;
 };
 
 FakeBackend *g_fake = nullptr;
+ov::Backend *g_realBackend = nullptr;
+ov::BackendKind g_realSelected = ov::BackendKind::Vulkan;
+const char *g_realReason = nullptr;
 
-} // namespace
-
-namespace ov {
-
-std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason) {
+std::unique_ptr<ov::Backend> testBackendSelector(u32, bool *localPath) {
   g_fake = nullptr;
+  g_realBackend = nullptr;
+  g_realSelected = ov::BackendKind::Vulkan;
+  g_realReason = nullptr;
   if (g_mode == TestMode::ForceFallback)
-    return nullptr;
-  const BackendKind kind =
-      g_mode == TestMode::HardwareBackend ? BackendKind::Vulkan : BackendKind::Software;
-  if (selected)
-    *selected = kind;
-  if (reason)
-    *reason = nullptr;
-  std::unique_ptr<FakeBackend> backend(new FakeBackend(kind));
+    return nullptr; // shim's explicit fallback path
+  if (g_mode == TestMode::RealFallback) {
+    auto backend = ov::createBestBackend(&g_realSelected, &g_realReason);
+    g_realBackend = backend.get();
+    *localPath = false; // the real backend owns presentation
+    return backend;
+  }
+  const bool hardware = g_mode == TestMode::HardwareBackend;
+  const ov::BackendKind kind =
+      hardware ? ov::BackendKind::Vulkan : ov::BackendKind::Software;
+  auto backend = std::make_unique<FakeBackend>(kind);
   g_fake = backend.get();
+  *localPath = !hardware;
   return backend;
 }
 
-} // namespace ov
-
-namespace {
+void injectBackend(TestMode mode) {
+  g_mode = mode;
+  ov::d3d11::setBackendSelectorForTests(&testBackendSelector);
+}
 
 template <typename Signature> Signature method(void *face, size_t index) {
   auto **table = *reinterpret_cast<void ***>(face);
@@ -323,7 +340,7 @@ void testAbiAndExports() {
 }
 
 void testHardwareResourcesAndState() {
-  g_mode = TestMode::HardwareBackend;
+  injectBackend(TestMode::HardwareBackend);
   const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
   void *device = nullptr;
   void *context = nullptr;
@@ -542,7 +559,7 @@ void testHardwareResourcesAndState() {
 }
 
 void testHardwarePresentPath() {
-  g_mode = TestMode::HardwareBackend;
+  injectBackend(TestMode::HardwareBackend);
   A::SwapChainDesc desc{};
   desc.bufferDesc.width = 64;
   desc.bufferDesc.height = 64;
@@ -579,8 +596,7 @@ void testHardwarePresentPath() {
 }
 
 void testSoftwareFallbackPixels() {
-  g_mode = TestMode::ForceFallback;
-  g_fake = nullptr;
+  injectBackend(TestMode::ForceFallback);
   A::SwapChainDesc desc{};
   desc.bufferDesc.width = 64;
   desc.bufferDesc.height = 64;
@@ -649,6 +665,111 @@ void testSoftwareFallbackPixels() {
   assert(method<Ref>(device, 2)(device) == 0);
 }
 
+void testSoftwarePresentPathWithFake() {
+  injectBackend(TestMode::SoftwareBackend);
+  A::SwapChainDesc desc{};
+  desc.bufferDesc.width = 64;
+  desc.bufferDesc.height = 64;
+  desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.bufferCount = 1;
+  desc.sampleDesc.count = 1;
+  desc.windowed = 1;
+  void *swap = nullptr;
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+                                           nullptr, 0, A::D3D11_SDK_VERSION, &desc, &swap, &device,
+                                           &level, &context) == ov::S_OK);
+  assert(g_fake != nullptr && g_fake->kind() == ov::BackendKind::Software);
+  void *back = nullptr;
+  assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
+  void *rtv = nullptr;
+  assert(method<CreateView>(device, 9)(device, back, nullptr, &rtv) == ov::S_OK);
+  const float red[4] = {1, 0, 0, 1};
+  assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
+  assert(g_fake->clearCalls == 1);
+  assert(g_fake->frontSurfaceCalls > 0);
+  assert(g_fake->presentCalls == 0);
+  assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+  assert(g_fake->presentCalls == 0); // software path swaps Surfaces, not Backend::present
+  A::MappedSubresource mapped{};
+  assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
+  auto *pixels = static_cast<u8 *>(mapped.data);
+  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+  assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
+  assert(method<Ref>(rtv, 2)(rtv) == 0);
+  assert(method<Ref>(back, 2)(back) == 1);
+  assert(method<Ref>(swap, 2)(swap) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+void testRealBackendFallback() {
+  injectBackend(TestMode::RealFallback);
+
+  A::SwapChainDesc desc{};
+  desc.bufferDesc.width = 64;
+  desc.bufferDesc.height = 64;
+  desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.bufferCount = 1;
+  desc.sampleDesc.count = 1;
+  desc.windowed = 1;
+  void *swap = nullptr;
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+                                           nullptr, 0, A::D3D11_SDK_VERSION, &desc, &swap, &device,
+                                           &level, &context) == ov::S_OK);
+  assert(g_realSelected == ov::BackendKind::Software);
+  assert(g_realReason != nullptr && std::strstr(g_realReason, "Vulkan") != nullptr);
+  assert(g_realBackend != nullptr && g_realBackend->kind() == ov::BackendKind::Software);
+  void *back = nullptr;
+  assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
+  void *rtv = nullptr;
+  assert(method<CreateView>(device, 9)(device, back, nullptr, &rtv) == ov::S_OK);
+  void *views[] = {rtv};
+  assert(method<SetTargets>(context, 33)(context, 1, views, nullptr) == ov::S_OK);
+  A::Viewport vp{0, 0, 64, 64, 0, 1};
+  assert(method<SetViewports>(context, 44)(context, 1, &vp) == ov::S_OK);
+  const float red[4] = {1, 0, 0, 1};
+  assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
+
+  const ov::Vertex tri[] = {vertex(-0.75f, -0.75f, 0, 0xffff0000),
+                            vertex(0.75f, -0.75f, 0, 0xffff0000),
+                            vertex(0, 0.75f, 0, 0xffff0000)};
+  A::BufferDesc bufferDesc{};
+  bufferDesc.byteWidth = sizeof(tri);
+  bufferDesc.bindFlags = A::D3D11_BIND_VERTEX_BUFFER;
+  void *vb = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &bufferDesc, nullptr, &vb) == ov::S_OK);
+  A::MappedSubresource written{};
+  assert(method<Map>(context, 14)(context, vb, 0, A::D3D11_MAP_WRITE_DISCARD, 0, &written) == ov::S_OK);
+  std::memcpy(written.data, tri, sizeof(tri));
+  assert(method<Unmap>(context, 15)(context, vb, 0) == ov::S_OK);
+  u32 stride = sizeof(ov::Vertex);
+  void *buffers[] = {vb};
+  assert(method<SetBuffers>(context, 18)(context, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
+  assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
+  assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+
+  ov::Surface *front = g_realBackend->frontSurface();
+  assert(front != nullptr && front->valid());
+  const u8 *pixels = front->pixels();
+  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0xff && pixels[3] == 0xff);
+  const size_t center = 32 * static_cast<size_t>(front->pitch()) + 32 * 4;
+  assert(pixels[center + 2] == 0xff);
+
+  assert(method<Ref>(vb, 2)(vb) == 0);
+  assert(method<Ref>(rtv, 2)(rtv) == 0);
+  assert(method<Ref>(back, 2)(back) == 1);
+  assert(method<Ref>(swap, 2)(swap) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+  ov::d3d11::setBackendSelectorForTests(nullptr);
+}
+
 } // namespace
 
 int main() {
@@ -656,5 +777,7 @@ int main() {
   testHardwareResourcesAndState();
   testHardwarePresentPath();
   testSoftwareFallbackPixels();
+  testSoftwarePresentPathWithFake();
+  testRealBackendFallback();
   return 0;
 }

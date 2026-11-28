@@ -9,20 +9,31 @@ below.
 
 ## Backend selection and presentation
 
-- `ov::createBestBackend` is resolved through a weak symbol. If no backend
-  implementation is linked, the shim uses its own `SoftwareBackend`, which
-  implements `ov::Backend` on top of `Rasterizer`/`Surface`.
-- `D3D_DRIVER_TYPE_SOFTWARE` always selects the in-shim software backend even
-  when a hardware backend is linked.
+- `ov::createBestBackend` is called normally for non-software driver types. A
+  selected Vulkan backend is owned by the shim. In this headless build the
+  placeholder Vulkan backend is unavailable, so the real factory selects its
+  software backend; D3D11 keeps the in-shim software backend in that case because
+  legacy `Map(READ)` needs its CPU render-target mirror. Tests call the real
+  factory directly and assert the reported rejection reason.
+- `D3D_DRIVER_TYPE_SOFTWARE` selects the in-shim `SoftwareBackend`, which
+  implements `ov::Backend` on top of `Rasterizer`/`Surface`. An unusable factory
+  result uses the same local fallback.
+- `ov::d3d11::setBackendSelectorForTests` is an explicit test-only hook in
+  `src/d3d11.cpp`. It overrides backend selection without redefining any `ov::*`
+  factory; a null selector is restored for production behavior, and a selector
+  returning `nullptr` forces the in-shim fallback.
 - `D3D11CreateDeviceAndSwapChain` calls `Backend::initialize` with the swapchain
-  size. Clear, draw and present always go through `ov::Backend`.
-- Hardware path (`kind() != BackendKind::Software`): `IDXGISwapChain::Present`
-  calls `Backend::present()` only. It does not call `frontSurface()`, swap
-  `Surface` objects or copy pixels through `ov::Surface`. A hardware backend
-  may return null from `frontSurface()`; the shim does not require a CPU mirror.
-- Software fallback: `Present` swaps the backend's `Surface` with the
-  swapchain's front `Surface` (the historical behavior). This is a documented
-  software fallback, not the hardware path.
+  size. Clear and draw always go through `ov::Backend`.
+- Backend-owned path (`localPath == false`, used for selected Vulkan backends and
+  for the real software backend injected by the test hook):
+  `IDXGISwapChain::Present` calls `Backend::present()` only. It does not call
+  `frontSurface()`, swap `Surface` objects or copy pixels through `ov::Surface`.
+  Such a backend may return null from `frontSurface()`; the shim does not require
+  a CPU mirror.
+- Local software path (`localPath == true`): `Present` swaps the backend's
+  `Surface` with the swapchain's front `Surface` (the historical behavior). This
+  applies to the software driver and the in-shim fallback, not to the
+  backend-owned present path.
 - The `Backend` contract has no render-target binding method. An RTV created
   for the swapchain backbuffer targets the backend's current output. Offscreen
   RTVs are emulated only in the software fallback by clearing the local
@@ -113,11 +124,14 @@ ownership is outside this worktree). Build and run manually, for example:
 
 ```
 g++ -std=c++17 -Wall -Wextra -Wpedantic -rdynamic -Iinclude \
-  tests/test_d3d11.cpp src/d3d11.cpp src/rasterizer.cpp src/surface.cpp \
-  src/types.cpp -o /tmp/opencode/test_d3d11-gcc && /tmp/opencode/test_d3d11-gcc
+  src/*.cpp tests/test_d3d11.cpp -o /tmp/opencode/test_d3d11-gcc && \
+  /tmp/opencode/test_d3d11-gcc
+clang++ -std=c++17 -Wall -Wextra -Wpedantic -rdynamic -Iinclude \
+  src/*.cpp tests/test_d3d11.cpp -o /tmp/opencode/test_d3d11-clang && \
+  /tmp/opencode/test_d3d11-clang
 ```
 
-It injects a fake `ov::createBestBackend` to verify hardware selection,
-backend clear/draw/present routing, no `Surface` access on the hardware
-present path, full backend-state translation, and a fallback mode that checks
-actual clear/draw/present pixels.
+It uses `ov::d3d11::setBackendSelectorForTests` to inject a `FakeBackend` for
+hardware and software present paths, forces the in-shim fallback through the
+same hook, and separately checks the real `ov::createBestBackend` fallback plus
+actual clear/draw/present pixels in this headless build.
