@@ -1,5 +1,5 @@
 # Feature Matrix
-This matrix is a code-grounded inventory of the clean-room compatibility layer at master `f6b1d0d`. It records what the tree actually implements, not parity with dgVoodoo2. Every vtable slot assigned by the source and every declared creation/Glide/C ABI/Rust entry point has one row. D3D10, D3D11, D3D12 and Glide are merged and refreshed from source plus their per-API matrices; DirectDraw merged at `5b76d01` but its rows remain the authoritative snapshot from the per-API notes and were not re-scored in this docs-only pass. D3D7/8/9 retain the authoritative snapshot and are marked pending final merge because their workers are still finishing.
+This matrix is a code-grounded inventory of the clean-room compatibility layer at master `ae0236e`. It records what the tree actually implements, not parity with dgVoodoo2. Every vtable slot assigned by the source and every declared creation/Glide/C ABI/Rust entry point has one row. All shims are merged: DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, plus D3D10/11/12, Glide and the app corpus. The runtime-loaded Vulkan backend merged at `ae0236e`. Row statuses below are the authoritative inventory carried through those merges and were not re-scored in this docs-only pass.
 Status meanings:
 | Status | Meaning |
 | --- | --- |
@@ -252,8 +252,8 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw | `DirectDrawCreate` | Approximated | `src/ddraw.cpp:1087` `DirectDrawCreate` | Always returns the v1 face; guid and outer ignored |
 | DirectDraw | `DirectDrawCreateEx` | Implemented | `src/ddraw.cpp:1099` `DirectDrawCreateEx` | Dispatches supported DDraw1/2/3/4/7 IIDs; guid and outer ignored |
 | DirectDraw | `DirectDrawCreateClipper` | Implemented | `src/ddraw.cpp:1124` `DirectDrawCreateClipper` | Creates a software clipper; flags and outer ignored |
-## Direct3D 7 — pending final merge
-The rows below are the authoritative snapshot; the Direct3D 7 worker has not landed its final source and per-API matrix yet. Do not read these statuses as freshly re-verified against a merged worker branch.
+## Direct3D 7 — merged
+Direct3D 7 landed at `3ebfc14` with the Vulkan probe reason fix in `e6458d5`; the rows below remain the authoritative snapshot and were not re-scored in this docs-only pass.
 D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are software; state blocks capture render states only.
 ### IDirect3D7
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -334,8 +334,8 @@ D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are sof
 | API/interface | Method/slot | Status | Evidence | Gap note |
 | --- | --- | --- | --- | --- |
 | Direct3D 7 | `Direct3DCreate7` | Implemented | `src/d3d.cpp:1598` `Direct3DCreate7` | Creates a D3D7 shim object; sdkVersion ignored |
-## Direct3D 8 — pending final merge
-The rows below are the authoritative snapshot; the Direct3D 8 worker has not landed its final source and per-API matrix yet. Do not read these statuses as freshly re-verified against a merged worker branch.
+## Direct3D 8 — merged
+Direct3D 8 landed at `c3d09e8`; the rows below remain the authoritative snapshot and were not re-scored in this docs-only pass.
 D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables. Effects, swap chains, volume and cube textures have no shim objects.
 ### IDirect3D8
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -513,8 +513,8 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | API/interface | Method/slot | Status | Evidence | Gap note |
 | --- | --- | --- | --- | --- |
 | Direct3D 8 | `Direct3DCreate8` | Implemented | `src/d3d.cpp:1607` `Direct3DCreate8` | Creates a D3D8 shim object; sdkVersion ignored |
-## Direct3D 9 — pending final merge
-The rows below are the authoritative snapshot; the Direct3D 9 worker has not landed its final source and per-API matrix yet. Do not read these statuses as freshly re-verified against a merged worker branch.
+## Direct3D 9 — merged
+Direct3D 9 landed at `6266573`; the rows below remain the authoritative snapshot and were not re-scored in this docs-only pass.
 D3D9 object, 119-slot device, texture, texture-surface, state-block and query vtables. Queries return a zeroed DWORD after Issue; pixel shaders have no shim path.
 ### IDirect3D9
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -1713,27 +1713,28 @@ The safe Rust crate declares all 29 C ABI functions and exposes 30 public wrappe
 | Rust wrapper | `Config::save` | Implemented | `../../rust/src/lib.rs` | Wraps ov_config_save and converts result to bool |
 | Rust wrapper | `Config::drop` | Implemented | `../../rust/src/lib.rs` | Calls ov_config_free |
 ## Verification status
-Tests present in this tree (named functions; `tests/test_core.cpp` and `tests/test_backend.cpp` are the CMake targets):
+Tests present in this tree (12 CMake targets: core, backend, input, d3d7, d3d8, d3d9, d3d10, d3d11, d3d12, ddraw, glide and app_corpus):
 - `tests/test_core.cpp`: `testSurface`, `testRasterizer`, `testConfig`, `testDrawAbi`, `testCapi`, `testD3dAbi`, `testD3d7VertexBuffer`, `testD3d7StateBlocks`, `testD3d9StateBlocksAndQueries`, `testD3d8StateBlocks`, `testD3d12Abi`, `testD3d11Abi`, `testD3d7DeviceMethods`, `testDraw2345Abi`, `testD3d10Abi`, `testDrawCaps`, `testDrawOverlay`, `testDrawV1Abi`, `testDrawV1Semantics`, `testGlideAbi`, `testGlideState`, `testAbiLayoutAndVtables`, `testD3dStateBlockNonCapture`, `testDeterministicPixels`.
 - `tests/test_backend.cpp`: `testFactory`, `testStateRoundTrip`, `testResources`, `testPrimitives`, `testTexturedDrawAndBuffers`, `testCullStateReachesRasterizer`.
-- `tests/test_d3d11.cpp`: `testAbiAndExports`, `testHardwareResourcesAndState`, `testHardwarePresentPath`, `testSoftwareFallbackPixels`, `testSoftwarePresentPathWithFake`, `testRealBackendFallback`. This file is not in CMake; its hardware paths inject a fake backend and prove routing/state translation only.
+- `tests/test_d3d11.cpp`: `testAbiAndExports`, `testHardwareResourcesAndState`, `testHardwarePresentPath`, `testSoftwareFallbackPixels`, `testSoftwarePresentPathWithFake`, `testRealBackendFallback`. This file is a CMake target; its hardware paths inject a fake backend and prove routing/state translation only.
 - `tests/test_d3d12.cpp`: `testLayoutAndArity`, `testResourceLifecycle`, `testCommandReplay`, `testStateRoundTrip`, `testPresentSelection`, `testUnmangledExports`. `testPresentSelection` checks software rejection and a directly injected Vulkan-kind fake backend, not real hardware.
 - `tests/test_glide.cpp`: `testExports`, `testBackendFactoryIntegration`, `testBackendSelection`, `testStateRoundTrip`, `testTextureSampling`, `testVertexArraysAndLayout`, `testDepthBlendAlphaAndFog`, `testLfbAndSwap`, `testDeterministicPixels`, `testUnsupportedEntriesReport`.
 - `tests/test_input_backend.cpp`: `testReasonNames`, `testSurfaceConversion`, `testRasterizerMapping`, `testD3DMapping`, `testGlideMapping`, `testVertexMapping`, `testSoftwareFallback`, `testAdapterLifecycleAndPropagation`, `testFallbackReportingAndErrors`.
+- `tests/test_d3d7.cpp`, `tests/test_d3d8.cpp`, `tests/test_d3d9.cpp` and `tests/test_ddraw.cpp`: ABI, backend-routing and state/draw tests for the merged shims; they do not exercise every vtable slot.
 - `tests/test_app_corpus.cpp`: `testDirectDrawFrame`, `testGlideFrame`, `testD3D12Frame`.
 - Rust wrapper tests in `rust/src/lib.rs`: `surface_clear_and_pixel`, `rasterizer_clear_and_pixel_via_surface`, `config_save_and_load`, `version_is_non_empty`.
 
-This documentation refresh did not run a build: the attempt in this worktree stopped on a `/tmp` disk-quota error before tests started, so no runtime result is claimed here. Only `tests/test_core.cpp` and `tests/test_backend.cpp` are CMake targets; the other named files are present but are not claimed as run. No test executes every vtable slot; `Unsupported` and `Hardware-only` rows have no positive named test by design. Stub presence is checked by source setters and the slot-index sanity check below.
+This documentation refresh did not run a build or ctest; no runtime result from this pass is claimed. The tree now registers 12 CMake test targets, but target presence is not proof that every row is covered. No test executes every vtable slot; `Unsupported` and `Hardware-only` rows have no positive named test by design. Stub presence is checked by source setters and the slot-index sanity check below.
 
 No dgVoodoo2 binaries, runtime traces or equivalence suite were used. This matrix claims source-level coverage only.
 ## Hardware and backend status
-- `include/ov/backend.h` defines the `Backend` contract; `src/backend_software.cpp` implements the software backend. At this commit `src/backend.cpp` still returns an unavailable Vulkan placeholder from `createBackend(BackendKind::Vulkan)` and `createBestBackend` falls back to Software with reason `Vulkan backend is not linked in this build`. T4 is fixing and runtime-validating the runtime-loaded Vulkan backend under SwiftShader; until it is linked here, no row is promoted to hardware `Implemented` on the strength of that pending work.
-- Host probe on this machine: `libvulkan.so.1` is present but no hardware GPU ICD is installed; without `VK_ICD_FILENAMES`, a minimal `vkCreateInstance` returns `-9` (`VK_ERROR_INCOMPATIBLE_DRIVER`) and `ov::createBackend(Vulkan)->available()` is false. A bundled SwiftShader software ICD is available at `/opt/vscodium-bin/vk_swiftshader_icd.json` (also under `/opt/brave-origin-bin` and `/usr/lib/electron42`); with `VK_ICD_FILENAMES` set to that file, `available()` is true and reports `Vulkan device detected; initialize() required before drawing`. This enables real Vulkan API runtime tests under SwiftShader; GPU/driver-specific behavior and performance remain unverified.
-- `Backend::present`, D3D10/11 `IDXGISwapChain::Present`, D3D8/9 `Present` and Glide `grBufferSwap` are documented as offscreen present or CPU surface-swap paths. With the SwiftShader ICD, Vulkan present is still offscreen with explicit readback, not WSI/window presentation; these paths are not reported as hardware output.
-- Explicit CPU readback (`Map`, `grLfbReadRegion`, D3D12 `Map`) reads a CPU mirror. On a hardware backend `frontSurface()` may be null and a mapped mirror may be stale; this is not GPU readback.
-- Tests using a fake or injected `Backend` validate routing and state translation only. CPU-side fences, heaps, counters and query objects do not model a GPU timeline or produce GPU results.
+- `include/ov/backend.h` defines the `Backend` contract; `src/backend_software.cpp` and `src/backend_vulkan.cpp` implement the software and runtime-loaded Vulkan backends. `createBackend(BackendKind::Vulkan)` now returns `createVulkanBackend()`, and `ov::createBestBackend` selects Vulkan when `available()` is true, falling back to Software with a `Vulkan backend: <reason>` string otherwise. The Vulkan backend requires `initialize()` before drawing. No row was promoted to `Implemented` solely because the backend merged; `Unsupported`, `Approximated` and `Hardware-only` rows keep their recorded status unless source and tests justify a change.
+- Host probe on this machine: `libvulkan.so.1` is present but no hardware GPU ICD is installed; without `VK_ICD_FILENAMES`, a minimal `vkCreateInstance` returns `-9` (`VK_ERROR_INCOMPATIBLE_DRIVER`) and `ov::createBackend(Vulkan)->available()` is false. A bundled SwiftShader software ICD is available at `/opt/vscodium-bin/vk_swiftshader_icd.json` (also under `/opt/brave-origin-bin` and `/usr/lib/electron42`); with `VK_ICD_FILENAMES` set to that file, `available()` is true and reports `Vulkan device detected; initialize() required before drawing`. This enables real Vulkan API and offscreen render tests under SwiftShader; GPU/driver-specific behavior and performance remain unverified.
+- `Backend::present`, D3D10/11 `IDXGISwapChain::Present`, D3D8/9 `Present` and Glide `grBufferSwap` are documented as offscreen present or CPU surface-swap paths. With the SwiftShader ICD, Vulkan present is still offscreen with explicit readback (`Backend::readback`), not WSI/window presentation; these paths are not reported as hardware output.
+- Explicit CPU/Vulkan readback (`Map`, `grLfbReadRegion`, D3D12 `Map`, `Backend::readback`) is an offscreen copy. Vulkan exposes no WSI front surface through `ov::Backend`; `frontSurface()` may be null and a mapped mirror may be stale, so this is not GPU/WSI presentation.
+- Tests using a fake or injected `Backend` validate routing and state translation only; SwiftShader tests exercise real Vulkan API/offscreen rendering but not hardware-GPU behavior. CPU-side fences, heaps, counters and query objects do not model a GPU timeline or produce GPU results.
 ## Gaps and risk flags
-- DirectDraw merged at `5b76d01`; its rows remain the authoritative snapshot and were not re-scored here. D3D7/8/9 are still pending final worker merges and retain the authoritative snapshot. DDraw5 still shares the IDirectDraw4 vtable; DDraw1-4 surface/palette interfaces are not separate from the shared 49-slot surface table.
+- DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, D3D10/11/12, Glide and the app corpus are all merged; their rows remain the authoritative snapshot and were not re-scored here. DDraw5 still shares the IDirectDraw4 vtable; DDraw1-4 surface/palette interfaces are not separate from the shared 49-slot surface table.
 - D3D10 has no shaders, effects, input layouts, depth buffer, multisampling, index buffers, UAVs, queries or window output; Present copies to an internal front surface only.
 - D3D11 has opaque shaders, no compute/deferred contexts, no real depth/stencil buffer, fixed vertex decoding and CPU-mirror `Map(READ)`. Slot 3/7 swapchain assignment mismatch is recorded in the rows and needs an ABI fix.
 - D3D12 has no GPU execution or GPU timeline. Fence signal/wait and heaps are CPU-side objects; descriptor handles are CPU address tokens; there is no swapchain/DXGI, shader compilation, real resolve or GPU query result.
