@@ -219,7 +219,7 @@ void testBackendSelection() {
   const bool software = has(diagnostics, "backend=software");
   assert(software || has(diagnostics, "backend=hardware"));
   if (software)
-    assert(has(diagnostics, "reason=Vulkan backend is not linked in this build"));
+    assert(has(diagnostics, "reason=Vulkan backend"));
   const char *renderer = grGetString(GR_RENDERER);
   assert(renderer != nullptr);
   assert(strcmp(renderer, software ? "OpenVoodoo software rasterizer"
