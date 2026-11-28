@@ -14,12 +14,13 @@ add_library(ov_core STATIC
   src/api.cpp
   src/ddraw.cpp
   src/d3d.cpp
+  src/d3d12.cpp
   src/glide.cpp
 )
 target_include_directories(ov_core PUBLIC include)
 target_compile_options(ov_core PRIVATE -Wall -Wextra -Wpedantic)
 
-add_library(openvoodoo SHARED src/ddraw.cpp src/api.cpp src/d3d.cpp src/glide.cpp)
+add_library(openvoodoo SHARED src/ddraw.cpp src/api.cpp src/d3d.cpp src/d3d12.cpp src/glide.cpp)
 target_link_libraries(openvoodoo PRIVATE ov_core)
 target_include_directories(openvoodoo PUBLIC include)
 
