@@ -670,8 +670,174 @@ void testDrawV1Abi() {
   CHECK(method<Query>(draw, 0)(draw, ov::IID_IDirectDraw, &known) == ov::S_OK);
   CHECK(known == draw);
   CHECK(method<Release>(known, 2)(known) == 1);
-  CHECK(method<NoArgs>(draw, 3)(draw) == ov::E_NOTIMPL);
+  CHECK(method<NoArgs>(draw, 3)(draw) == ov::S_OK);
   CHECK(method<SetDisplayMode1>(draw, 21)(draw, 64, 64, 32) == ov::S_OK);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+struct EnumModeState {
+  int count = 0;
+  ov::u32 width = 0;
+  ov::u32 size = 0;
+  bool refresh = false;
+  int stopAfter = 0;
+};
+
+ov::HRESULT OV_STDCALL enumModes1(ov::abi::SurfaceDesc *desc, void *context) {
+  auto *state = static_cast<EnumModeState *>(context);
+  ++state->count;
+  state->width = desc->width;
+  state->size = desc->size;
+  state->refresh = (desc->flags & ov::abi::DDSD_REFRESHRATE) != 0 && desc->refreshRate == 60;
+  return state->stopAfter && state->count >= state->stopAfter ? ov::S_FALSE : ov::S_OK;
+}
+
+void testDrawV1Semantics() {
+  using NoArgs = ov::HRESULT (*)(void *);
+  using Release = ov::ULONG (*)(void *);
+  using GetCaps1 = ov::HRESULT (*)(void *, ov::abi::Caps3 *, ov::abi::Caps3 *);
+  using GetMode1 = ov::HRESULT (*)(void *, ov::abi::SurfaceDesc *);
+  using EnumModes1 = ov::HRESULT (*)(void *, ov::u32, ov::abi::SurfaceDesc *, void *,
+                                     ov::HRESULT(OV_STDCALL *)(ov::abi::SurfaceDesc *, void *));
+  using U32Out = ov::HRESULT (*)(void *, ov::u32 *);
+  using FourCC = ov::HRESULT (*)(void *, ov::u32 *, ov::u32 *);
+  using BoolOut = ov::HRESULT (*)(void *, ov::BOOL *);
+  using SetCoop1 = ov::HRESULT (*)(void *, void *, ov::u32);
+  using SetMode1 = ov::HRESULT (*)(void *, ov::u32, ov::u32, ov::u32);
+  using VBlank = ov::HRESULT (*)(void *, ov::u32, void *);
+  using Initialize1 = ov::HRESULT (*)(void *, ov::Guid *);
+  using GetGDI = ov::HRESULT (*)(void *, void **);
+  using CreateSurface1 = ov::HRESULT (*)(void *, ov::abi::SurfaceDesc *, void **, void *);
+  using Lock = ov::HRESULT (*)(void *, ov::Rect *, ov::abi::SurfaceDesc2 *, ov::u32, void *);
+
+  void *draw = nullptr;
+  CHECK(ov::DirectDrawCreate(nullptr, &draw, nullptr) == ov::S_OK);
+  CHECK(method<NoArgs>(draw, 3)(draw) == ov::S_OK);
+
+  ov::abi::Caps3 driver{};
+  ov::abi::Caps3 hel{};
+  driver.size = sizeof(driver);
+  hel.size = sizeof(hel);
+  CHECK(sizeof(driver) == 332);
+  CHECK(method<GetCaps1>(draw, 11)(draw, &driver, &hel) == ov::S_OK);
+  CHECK(driver.size == sizeof(driver) && hel.size == sizeof(hel));
+  CHECK((driver.caps & (ov::abi::DDCAPS_BLT | ov::abi::DDCAPS_GDI |
+                        ov::abi::DDCAPS_READSCANLINE)) != 0);
+  CHECK(driver.colorKeyCaps == (ov::abi::DDCKEYCAPS_SRCBLT | ov::abi::DDCKEYCAPS_DESTBLT));
+  CHECK(driver.numFourCCCodes == 0 && driver.rops[0] == ~0u);
+  CHECK(driver.vidMemTotal == 256u * 1024u * 1024u && driver.vidMemFree == driver.vidMemTotal);
+  CHECK((driver.surfaceCaps & ov::abi::DDSCAPS_PRIMARYSURFACE) != 0);
+  ov::abi::Caps3 small{};
+  small.size = 16;
+  CHECK(method<GetCaps1>(draw, 11)(draw, &small, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetCaps1>(draw, 11)(draw, nullptr, nullptr) == ov::S_OK);
+
+  EnumModeState state;
+  CHECK(method<EnumModes1>(draw, 8)(draw, ov::abi::DDEDM_REFRESHRATES, nullptr, &state,
+                                    &enumModes1) == ov::S_OK);
+  CHECK(state.count == 3 && state.size == sizeof(ov::abi::SurfaceDesc));
+  CHECK(state.width == 1024 && state.refresh);
+  EnumModeState filtered;
+  ov::abi::SurfaceDesc filter{};
+  filter.size = sizeof(filter);
+  filter.flags = ov::abi::DDSD_WIDTH;
+  filter.width = 800;
+  CHECK(method<EnumModes1>(draw, 8)(draw, 0, &filter, &filtered, &enumModes1) == ov::S_OK);
+  CHECK(filtered.count == 1 && filtered.width == 800);
+  EnumModeState stopped;
+  stopped.stopAfter = 1;
+  CHECK(method<EnumModes1>(draw, 8)(draw, 0, nullptr, &stopped, &enumModes1) == ov::S_OK);
+  CHECK(stopped.count == 1);
+  CHECK(method<EnumModes1>(draw, 8)(draw, 0, nullptr, nullptr, nullptr) == ov::E_INVALIDARG);
+
+  CHECK(method<U32Out>(draw, 15)(draw, nullptr) == ov::E_INVALIDARG);
+  ov::u32 frequency = 0;
+  CHECK(method<U32Out>(draw, 15)(draw, &frequency) == ov::S_OK && frequency == 60);
+  CHECK(method<U32Out>(draw, 16)(draw, nullptr) == ov::E_INVALIDARG);
+  ov::u32 line = 42;
+  CHECK(method<U32Out>(draw, 16)(draw, &line) == ov::S_OK && line == 0);
+  CHECK(method<BoolOut>(draw, 17)(draw, nullptr) == ov::E_INVALIDARG);
+  ov::BOOL inVBlank = 1;
+  CHECK(method<BoolOut>(draw, 17)(draw, &inVBlank) == ov::S_OK && inVBlank == 0);
+
+  ov::u32 codes[4] = {1, 2, 3, 4};
+  ov::u32 codeCount = 4;
+  CHECK(method<FourCC>(draw, 13)(draw, nullptr, codes) == ov::E_INVALIDARG);
+  CHECK(method<FourCC>(draw, 13)(draw, &codeCount, codes) == ov::S_OK && codeCount == 0);
+
+  CHECK(method<SetCoop1>(draw, 20)(draw, nullptr, ov::abi::DDSCL_EXCLUSIVE) == ov::E_INVALIDARG);
+  CHECK(method<SetCoop1>(draw, 20)(draw, nullptr,
+                                   ov::abi::DDSCL_NORMAL | ov::abi::DDSCL_EXCLUSIVE) ==
+        ov::E_INVALIDARG);
+  CHECK(method<SetCoop1>(draw, 20)(draw, nullptr, ov::abi::DDSCL_NORMAL) == ov::S_OK);
+  int window = 0;
+  CHECK(method<SetCoop1>(draw, 20)(draw, &window, ov::abi::DDSCL_EXCLUSIVE) == ov::S_OK);
+
+  CHECK(method<VBlank>(draw, 22)(draw, 0, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<VBlank>(draw, 22)(draw, ov::abi::DDWAITVB_BLOCKBEGINEVENT, nullptr) ==
+        ov::E_INVALIDARG);
+  CHECK(method<VBlank>(draw, 22)(draw, 0x80, &window) == ov::E_INVALIDARG);
+  CHECK(method<VBlank>(draw, 22)(draw, ov::abi::DDWAITVB_BLOCKBEGIN, nullptr) == ov::S_OK);
+  CHECK(method<VBlank>(draw, 22)(draw, ov::abi::DDWAITVB_BLOCKBEGINEVENT, &window) == ov::S_OK);
+  CHECK(method<VBlank>(draw, 22)(draw, ov::abi::DDWAITVB_BLOCKEND, nullptr) == ov::S_OK);
+  ov::Guid guid{};
+  CHECK(method<Initialize1>(draw, 18)(draw, &guid) == ov::abi::DDERR_ALREADYINITIALIZED);
+
+  ov::abi::SurfaceDesc mode{};
+  mode.size = sizeof(mode);
+  CHECK(method<GetMode1>(draw, 12)(draw, nullptr) == ov::E_INVALIDARG);
+  mode.size = 16;
+  CHECK(method<GetMode1>(draw, 12)(draw, &mode) == ov::E_INVALIDARG);
+  CHECK(method<SetMode1>(draw, 21)(draw, 320, 240, 7) == ov::E_INVALIDARG);
+  CHECK(method<SetMode1>(draw, 21)(draw, 0, 240, 8) == ov::E_INVALIDARG);
+  CHECK(method<SetMode1>(draw, 21)(draw, 320, 240, 8) == ov::S_OK);
+  mode.size = sizeof(mode);
+  CHECK(method<GetMode1>(draw, 12)(draw, &mode) == ov::S_OK);
+  CHECK(mode.width == 320 && mode.height == 240 && mode.pitch == 320);
+  CHECK(mode.pixelFormat.bitCount == 8 && (mode.caps & ov::abi::DDSCAPS_PRIMARYSURFACE) != 0);
+  CHECK(method<NoArgs>(draw, 19)(draw) == ov::S_OK);
+  CHECK(method<GetMode1>(draw, 12)(draw, &mode) == ov::S_OK);
+  CHECK(mode.width == 640 && mode.height == 480 && mode.pixelFormat.bitCount == 32);
+
+  CHECK(method<GetGDI>(draw, 14)(draw, nullptr) == ov::E_INVALIDARG);
+  void *gdiResult = &window;
+  CHECK(method<GetGDI>(draw, 14)(draw, &gdiResult) == ov::E_FAIL);
+  CHECK(method<NoArgs>(draw, 10)(draw) == ov::E_FAIL);
+
+  ov::abi::SurfaceDesc primaryDesc{};
+  primaryDesc.size = sizeof(primaryDesc);
+  primaryDesc.flags = ov::abi::DDSD_CAPS | ov::abi::DDSD_WIDTH | ov::abi::DDSD_HEIGHT |
+                      ov::abi::DDSD_BACKBUFFERCOUNT | ov::abi::DDSD_PIXELFORMAT;
+  primaryDesc.width = 16;
+  primaryDesc.height = 16;
+  primaryDesc.backBufferCount = 1;
+  primaryDesc.caps = ov::abi::DDSCAPS_PRIMARYSURFACE;
+  primaryDesc.pixelFormat.size = sizeof(primaryDesc.pixelFormat);
+  primaryDesc.pixelFormat.flags = ov::abi::DDPF_RGB;
+  primaryDesc.pixelFormat.bitCount = 32;
+  void *primary = nullptr;
+  CHECK(method<CreateSurface1>(draw, 6)(draw, &primaryDesc, &primary, nullptr) == ov::S_OK);
+  void *gdi = nullptr;
+  CHECK(method<GetGDI>(draw, 14)(draw, &gdi) == ov::S_OK && gdi == primary);
+  CHECK(method<Release>(gdi, 2)(gdi) == 1);
+
+  ov::abi::Caps2 backCaps{};
+  backCaps.caps = ov::abi::DDSCAPS_BACKBUFFER;
+  using GetAttached = ov::HRESULT (*)(void *, ov::abi::Caps2 *, void **);
+  void *back = nullptr;
+  CHECK(method<GetAttached>(primary, 12)(primary, &backCaps, &back) == ov::S_OK);
+  ov::abi::SurfaceDesc2 frontLocked{};
+  ov::abi::SurfaceDesc2 backLocked{};
+  CHECK(method<Lock>(primary, 25)(primary, nullptr, &frontLocked, 0, nullptr) == ov::S_OK);
+  CHECK(method<Lock>(back, 25)(back, nullptr, &backLocked, 0, nullptr) == ov::S_OK);
+  static_cast<ov::u32 *>(frontLocked.surface)[0] = 0xff111111;
+  static_cast<ov::u32 *>(backLocked.surface)[0] = 0xff222222;
+  CHECK(method<NoArgs>(draw, 10)(draw) == ov::S_OK);
+  ov::abi::SurfaceDesc2 flipped{};
+  CHECK(method<Lock>(primary, 25)(primary, nullptr, &flipped, 0, nullptr) == ov::S_OK);
+  CHECK(static_cast<ov::u32 *>(flipped.surface)[0] == 0xff222222);
+  CHECK(method<Release>(back, 2)(back) == 1);
+  CHECK(method<Release>(primary, 2)(primary) == 0);
   CHECK(method<Release>(draw, 2)(draw) == 0);
 }
 
@@ -727,12 +893,18 @@ int main() {
   static_assert(offsetof(ov::abi::SurfaceDesc2, caps) == 0x68);
   static_assert(offsetof(ov::abi::SurfaceDesc2, textureStage) == 0x78);
   static_assert(sizeof(ov::abi::SurfaceDesc2) == 0x7c);
+  static_assert(offsetof(ov::abi::SurfaceDesc, caps) == 0x68);
+  static_assert(sizeof(ov::abi::SurfaceDesc) == 0x6c);
 #else
   static_assert(offsetof(ov::abi::SurfaceDesc2, pixelFormat) == 0x50);
   static_assert(offsetof(ov::abi::SurfaceDesc2, caps) == 0x70);
   static_assert(offsetof(ov::abi::SurfaceDesc2, textureStage) == 0x80);
   static_assert(sizeof(ov::abi::SurfaceDesc2) == 0x88);
+  static_assert(offsetof(ov::abi::SurfaceDesc, caps) == 0x70);
+  static_assert(sizeof(ov::abi::SurfaceDesc) == 0x78);
 #endif
+  static_assert(sizeof(ov::abi::Caps3) == 332);
+  static_assert(offsetof(ov::abi::Caps3, surfaceCaps) == 132);
   static_assert(sizeof(ov::abi::PaletteEntry) == 4);
   static_assert(offsetof(ov::abi::D3DSurfaceDesc8, format) == 0);
   static_assert(offsetof(ov::abi::D3DSurfaceDesc8, size) == 16);
@@ -747,6 +919,7 @@ int main() {
   testDrawCaps();
   testDrawOverlay();
   testDrawV1Abi();
+  testDrawV1Semantics();
   testCapi();
   testD3dAbi();
   testD3d7VertexBuffer();
