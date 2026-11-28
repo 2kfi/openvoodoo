@@ -38,7 +38,40 @@ struct Caps2 {
   u32 caps4;
 };
 
-// Common prefix shared by DDCAPS_DX3/5/6/7; safe to fill for any version.
+// DDCAPS_DX3: one-DWORD ddsCaps and 83 DWORDs total; trailing fields stay zero.
+struct Caps3 {
+  u32 size;
+  u32 caps;
+  u32 caps2;
+  u32 colorKeyCaps;
+  u32 fxCaps;
+  u32 fxAlphaCaps;
+  u32 palCaps;
+  u32 stereoCaps;
+  u32 alphaBltConstBitDepths;
+  u32 alphaBltPixelBitDepths;
+  u32 alphaBltSurfaceBitDepths;
+  u32 alphaOverlayConstBitDepths;
+  u32 alphaOverlayPixelBitDepths;
+  u32 alphaOverlaySurfaceBitDepths;
+  u32 zBufferBitDepths;
+  u32 vidMemTotal;
+  u32 vidMemFree;
+  u32 maxVisibleOverlays;
+  u32 currVisibleOverlays;
+  u32 numFourCCCodes;
+  u32 alignBoundarySrc;
+  u32 alignSizeSrc;
+  u32 alignBoundaryDest;
+  u32 alignSizeDest;
+  u32 alignStrideAlign;
+  u32 rops[8];
+  u32 surfaceCaps;
+  u8 reserved[49 * 4];
+};
+static_assert(sizeof(Caps3) == 332, "DDCAPS_DX3 layout");
+
+// Common prefix shared by DDCAPS_DX5/6/7; safe to fill for those versions.
 struct Caps {
   u32 size;
   u32 caps;
@@ -110,6 +143,36 @@ struct SurfaceDesc2 {
   u32 textureStage;
 };
 
+// DDSURFACEDESC (v1): same prefix as SurfaceDesc2 but one-DWORD ddsCaps.
+struct SurfaceDesc {
+  u32 size;
+  u32 flags;
+  u32 height;
+  u32 width;
+  union {
+    LONG pitch;
+    u32 linearSize;
+  };
+  union {
+    u32 backBufferCount;
+    u32 depth;
+  };
+  union {
+    u32 mipMapCount;
+    u32 refreshRate;
+    u32 srcVBHandle;
+  };
+  u32 alphaBitDepth;
+  u32 reserved;
+  void *surface;
+  ColorKey destOverlayKey;
+  ColorKey destBltKey;
+  ColorKey srcOverlayKey;
+  ColorKey srcBltKey;
+  PixelFormat pixelFormat;
+  u32 caps;
+};
+
 struct BltFx {
   u32 value[25];
 };
@@ -126,6 +189,7 @@ constexpr u32 DDSD_HEIGHT = 0x00000002;
 constexpr u32 DDSD_WIDTH = 0x00000004;
 constexpr u32 DDSD_PITCH = 0x00000008;
 constexpr u32 DDSD_BACKBUFFERCOUNT = 0x00000020;
+constexpr u32 DDSD_REFRESHRATE = 0x00040000;
 constexpr u32 DDSD_PIXELFORMAT = 0x00001000;
 
 constexpr u32 DDSCAPS_BACKBUFFER = 0x00000004;
@@ -165,12 +229,22 @@ constexpr u32 DDOVER_SHOW = 0x00004000;
 
 constexpr u32 DDSCL_NORMAL = 0x00000008;
 constexpr u32 DDSCL_FULLSCREEN = 0x00000001;
+constexpr u32 DDSCL_EXCLUSIVE = 0x00000010;
 
+constexpr u32 DDEDM_REFRESHRATES = 0x00000001;
+
+constexpr u32 DDWAITVB_BLOCKBEGIN = 0x00000001;
+constexpr u32 DDWAITVB_BLOCKBEGINEVENT = 0x00000002;
+constexpr u32 DDWAITVB_BLOCKEND = 0x00000004;
+
+constexpr HRESULT DDERR_ALREADYINITIALIZED = static_cast<HRESULT>(0x80060005u);
 constexpr u32 DDCAPS_3D = 0x00000001;
 constexpr u32 DDCAPS_BLT = 0x00000040;
 constexpr u32 DDCAPS_BLTSTRETCH = 0x00000200;
+constexpr u32 DDCAPS_GDI = 0x00000400;
 constexpr u32 DDCAPS_COLORKEY = 0x00400000;
 constexpr u32 DDCAPS_ALPHA = 0x00800000;
+constexpr u32 DDCAPS_READSCANLINE = 0x00020000;
 constexpr u32 DDCAPS_NOHARDWARE = 0x02000000;
 constexpr u32 DDCAPS_BLTCOLORFILL = 0x04000000;
 constexpr u32 DDCAPS_CANBLTSYSMEM = 0x80000000;

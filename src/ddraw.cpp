@@ -33,6 +33,7 @@ struct DrawObject {
   ULONG refs = 1;
   int width = 640;
   int height = 480;
+  u32 bpp = 32;
   std::shared_ptr<SurfaceObject> primary;
 };
 
@@ -177,6 +178,18 @@ void fillSurfaceDesc(abi::SurfaceDesc2 &desc, const Surface &surface, u32 extraC
   fillPixelFormat(desc.pixelFormat, surface.format());
 }
 
+void fillSurfaceDesc1(abi::SurfaceDesc &desc, const Surface &surface, u32 extraCaps = 0) {
+  std::memset(&desc, 0, sizeof(desc));
+  desc.size = sizeof(desc);
+  desc.flags = abi::DDSD_CAPS | abi::DDSD_HEIGHT | abi::DDSD_WIDTH | abi::DDSD_PITCH |
+               abi::DDSD_PIXELFORMAT;
+  desc.width = static_cast<u32>(surface.width());
+  desc.height = static_cast<u32>(surface.height());
+  desc.pitch = static_cast<abi::LONG>(surface.pitch());
+  desc.caps = abi::DDSCAPS_OFFSCREENPLAIN | extraCaps;
+  fillPixelFormat(desc.pixelFormat, surface.format());
+}
+
 std::shared_ptr<SurfaceObject> makeSurface(int width, int height, PixelFormat format) {
   auto surface = std::make_shared<SurfaceObject>();
   surface->surface.create(width, height, format);
@@ -185,6 +198,7 @@ std::shared_ptr<SurfaceObject> makeSurface(int width, int height, PixelFormat fo
 }
 
 ULONG OV_STDCALL drawAddRef(void *object);
+HRESULT OV_STDCALL surfaceFlip(void *object, void *target, u32 flags);
 
 HRESULT OV_STDCALL drawQuery(void *object, const Guid &iid, void **result) {
   if (!result)
@@ -262,8 +276,13 @@ HRESULT OV_STDCALL drawSetDisplayMode(void *object, u32 width, u32 height, u32, 
   return setDisplayMode(object, width, height);
 }
 
-HRESULT OV_STDCALL drawSetDisplayMode1(void *object, u32 width, u32 height, u32) {
-  return setDisplayMode(object, width, height);
+HRESULT OV_STDCALL drawSetDisplayMode1(void *object, u32 width, u32 height, u32 bpp) {
+  if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+    return E_INVALIDARG;
+  const HRESULT result = setDisplayMode(object, width, height);
+  if (result == S_OK)
+    drawFace(object)->object->bpp = bpp;
+  return result;
 }
 
 HRESULT OV_STDCALL drawGetCaps(void *, void *driver, void *hel) {
@@ -733,6 +752,160 @@ HRESULT OV_STDCALL drawSetCooperativeLevel(void *, void *, u32) { return S_OK; }
 
 HRESULT OV_STDCALL drawTestCooperativeLevel(void *) { return S_OK; }
 
+PixelFormat displayFormat(u32 bpp) {
+  switch (bpp) {
+  case 8: return PixelFormat::PAL8;
+  case 16: return PixelFormat::RGB565;
+  case 24: return PixelFormat::RGB888;
+  default: return PixelFormat::ARGB8888;
+  }
+}
+
+HRESULT OV_STDCALL drawCompact1(void *) { return S_OK; }
+
+HRESULT OV_STDCALL drawEnumDisplayModes1(void *, u32 flags, abi::SurfaceDesc *filter, void *context,
+                                         HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc *, void *)) {
+  if (!callback)
+    return E_INVALIDARG;
+  const int modes[][2] = {{640, 480}, {800, 600}, {1024, 768}};
+  for (const auto &mode : modes) {
+    if (filter && filter->size >= 16) {
+      if ((filter->flags & abi::DDSD_WIDTH) && filter->width != static_cast<u32>(mode[0]))
+        continue;
+      if ((filter->flags & abi::DDSD_HEIGHT) && filter->height != static_cast<u32>(mode[1]))
+        continue;
+    }
+    Surface dummy(mode[0], mode[1], PixelFormat::RGB888);
+    abi::SurfaceDesc desc{};
+    fillSurfaceDesc1(desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+    if (flags & abi::DDEDM_REFRESHRATES) {
+      desc.flags |= abi::DDSD_REFRESHRATE;
+      desc.refreshRate = 60;
+    }
+    if (callback(&desc, context) != S_OK)
+      break;
+  }
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetCaps1(void *, abi::Caps3 *driver, abi::Caps3 *hel) {
+  constexpr u32 vidMem = 256u * 1024u * 1024u;
+  constexpr u32 caps = abi::DDCAPS_3D | abi::DDCAPS_BLT | abi::DDCAPS_BLTSTRETCH |
+                       abi::DDCAPS_COLORKEY | abi::DDCAPS_ALPHA | abi::DDCAPS_BLTCOLORFILL |
+                       abi::DDCAPS_CANBLTSYSMEM | abi::DDCAPS_GDI | abi::DDCAPS_READSCANLINE;
+  for (abi::Caps3 *out : {driver, hel}) {
+    if (!out)
+      continue;
+    const u32 size = out->size;
+    if (size < sizeof(abi::Caps3))
+      return E_INVALIDARG;
+    std::memset(out, 0, sizeof(*out));
+    out->size = size;
+    out->caps = caps;
+    out->colorKeyCaps = abi::DDCKEYCAPS_SRCBLT | abi::DDCKEYCAPS_DESTBLT;
+    out->fxCaps = abi::DDFXCAPS_BLTALPHA | abi::DDFXCAPS_BLTSTRETCHX | abi::DDFXCAPS_BLTSTRETCHY;
+    out->fxAlphaCaps = abi::DDFXCAPS_BLTALPHA;
+    out->palCaps = abi::DDPCAPS_8BIT | abi::DDPCAPS_4BIT | abi::DDPCAPS_1BIT |
+                   abi::DDPCAPS_2BIT | abi::DDPCAPS_ALLOW256;
+    out->zBufferBitDepths = abi::DDBD_16 | abi::DDBD_24 | abi::DDBD_32;
+    out->vidMemTotal = vidMem;
+    out->vidMemFree = vidMem;
+    out->surfaceCaps = abi::DDSCAPS_OFFSCREENPLAIN | abi::DDSCAPS_TEXTURE |
+                       abi::DDSCAPS_3DDEVICE | abi::DDSCAPS_PRIMARYSURFACE |
+                       abi::DDSCAPS_BACKBUFFER | abi::DDSCAPS_FLIP | abi::DDSCAPS_COMPLEX |
+                       abi::DDSCAPS_ZBUFFER | abi::DDSCAPS_PALETTE;
+    out->rops[0] = ~0u;
+  }
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetDisplayMode1(void *object, abi::SurfaceDesc *desc) {
+  if (!desc || desc->size < sizeof(*desc))
+    return E_INVALIDARG;
+  DrawObject *draw = drawFace(object)->object;
+  Surface dummy(draw->width, draw->height, displayFormat(draw->bpp));
+  fillSurfaceDesc1(*desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetFourCCCodes1(void *, u32 *count, u32 *codes) {
+  (void)codes;
+  if (!count)
+    return E_INVALIDARG;
+  *count = 0;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetGDISurface1(void *object, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  DrawObject *draw = drawFace(object)->object;
+  if (!draw->primary)
+    return E_FAIL;
+  *result = &draw->primary->face;
+  surfaceAddRef(*result);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetMonitorFrequency1(void *, u32 *frequency) {
+  if (!frequency)
+    return E_INVALIDARG;
+  *frequency = 60;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetScanLine1(void *, u32 *line) {
+  if (!line)
+    return E_INVALIDARG;
+  *line = 0;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawGetVerticalBlankStatus1(void *, BOOL *status) {
+  if (!status)
+    return E_INVALIDARG;
+  *status = 0;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawInitialize1(void *, ov::Guid *) { return abi::DDERR_ALREADYINITIALIZED; }
+
+HRESULT OV_STDCALL drawRestoreDisplayMode1(void *object) {
+  DrawObject *draw = drawFace(object)->object;
+  draw->width = 640;
+  draw->height = 480;
+  draw->bpp = 32;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawSetCooperativeLevel1(void *, void *window, u32 flags) {
+  const bool normal = (flags & abi::DDSCL_NORMAL) != 0;
+  if (normal && (flags & abi::DDSCL_EXCLUSIVE))
+    return E_INVALIDARG;
+  if (!normal && !window)
+    return E_INVALIDARG;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawWaitForVerticalBlank1(void *, u32 flags, void *event) {
+  constexpr u32 supported = abi::DDWAITVB_BLOCKBEGIN | abi::DDWAITVB_BLOCKBEGINEVENT |
+                            abi::DDWAITVB_BLOCKEND;
+  if (!flags || (flags & ~supported))
+    return E_INVALIDARG;
+  if ((flags & abi::DDWAITVB_BLOCKBEGINEVENT) && !event)
+    return E_INVALIDARG;
+  // The software shim has no scanout; a vertical blank is always available.
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawFlipToGDISurface1(void *object) {
+  DrawObject *draw = drawFace(object)->object;
+  if (!draw->primary)
+    return E_FAIL;
+  return surfaceFlip(&draw->primary->face, nullptr, 0);
+}
+
 } // namespace
 
 void initVtables() {
@@ -749,13 +922,27 @@ void initVtables() {
     set<4>(*table, drawCreateClipper);
     set<5>(*table, drawCreatePalette);
     set<6>(*table, drawCreateSurface);
-    set<8>(*table, drawEnumDisplayModes);
-    set<11>(*table, drawGetCaps);
-    set<12>(*table, drawGetDisplayMode);
-    set<20>(*table, drawSetCooperativeLevel);
   }
+  set<3>(DrawObject::vtbl1, drawCompact1);
+  set<8>(DrawObject::vtbl1, drawEnumDisplayModes1);
+  set<8>(DrawObject::vtbl7, drawEnumDisplayModes);
+  set<10>(DrawObject::vtbl1, drawFlipToGDISurface1);
+  set<11>(DrawObject::vtbl1, drawGetCaps1);
+  set<11>(DrawObject::vtbl7, drawGetCaps);
+  set<12>(DrawObject::vtbl1, drawGetDisplayMode1);
+  set<12>(DrawObject::vtbl7, drawGetDisplayMode);
+  set<13>(DrawObject::vtbl1, drawGetFourCCCodes1);
+  set<14>(DrawObject::vtbl1, drawGetGDISurface1);
+  set<15>(DrawObject::vtbl1, drawGetMonitorFrequency1);
+  set<16>(DrawObject::vtbl1, drawGetScanLine1);
+  set<17>(DrawObject::vtbl1, drawGetVerticalBlankStatus1);
+  set<18>(DrawObject::vtbl1, drawInitialize1);
+  set<19>(DrawObject::vtbl1, drawRestoreDisplayMode1);
+  set<20>(DrawObject::vtbl1, drawSetCooperativeLevel1);
+  set<20>(DrawObject::vtbl7, drawSetCooperativeLevel);
   set<21>(DrawObject::vtbl1, drawSetDisplayMode1);
   set<21>(DrawObject::vtbl7, drawSetDisplayMode);
+  set<22>(DrawObject::vtbl1, drawWaitForVerticalBlank1);
   set<23>(DrawObject::vtbl7, drawGetAvailableVidMem);
   set<26>(DrawObject::vtbl7, drawTestCooperativeLevel);
 
