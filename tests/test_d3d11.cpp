@@ -27,6 +27,14 @@ using ov::u32;
 using ov::u64;
 namespace A = ov::abi11;
 
+// SDK-literal private-data tags: MinGW-w64 d3dcommon.h WKPDID_D3DDebugObjectName,
+// d3d11.h D3D11_DECODER_PROFILE_MPEG2_VLD and D3D11_DECODER_PROFILE_MPEG1_VLD.
+constexpr ov::Guid kDebugNameTag = {0x429b8c22, 0x9188, 0x4b0c, {0x87, 0x42, 0xac, 0xb0, 0xbf, 0x85, 0xc2, 0x00}};
+constexpr ov::Guid kDecoderTag = {0xee27417f, 0x5e28, 0x4e65, {0xbe, 0xea, 0x1d, 0x26, 0xb5, 0x08, 0xad, 0xc9}};
+constexpr ov::Guid kAbsentTag = {0x6f3ec719, 0x3735, 0x42cc, {0x80, 0x63, 0x65, 0xcc, 0x3c, 0xb3, 0x66, 0x16}};
+static_assert(kDebugNameTag.data1 == 0x429b8c22 && kDecoderTag.data1 == 0xee27417f &&
+              kAbsentTag.data1 == 0x6f3ec719, "SDK private-data GUID literals");
+
 enum class TestMode { ForceFallback, SoftwareBackend, HardwareBackend, RealFallback, InitFailure };
 
 TestMode g_mode = TestMode::HardwareBackend;
@@ -194,6 +202,31 @@ void injectBackend(TestMode mode) {
 
 void useProductionBackend() { ov::d3d11::setBackendSelectorForTests(nullptr); }
 
+ov::ULONG OV_STDCALL fakeAddRef(void *object);
+ov::ULONG OV_STDCALL fakeRelease(void *object);
+
+// Minimal IUnknown-shaped interface: SetPrivateDataInterface calls slots 1/2.
+struct FakeUnknown {
+  using Fn = void (*)();
+  Fn *vtbl;
+  ov::ULONG refs = 1;
+  Fn table[3];
+
+  FakeUnknown() : vtbl(table) {
+    table[0] = nullptr;
+    table[1] = reinterpret_cast<Fn>(&fakeAddRef);
+    table[2] = reinterpret_cast<Fn>(&fakeRelease);
+  }
+};
+
+ov::ULONG OV_STDCALL fakeAddRef(void *object) {
+  return ++static_cast<FakeUnknown *>(object)->refs;
+}
+
+ov::ULONG OV_STDCALL fakeRelease(void *object) {
+  return --static_cast<FakeUnknown *>(object)->refs;
+}
+
 template <typename Signature> Signature method(void *face, size_t index) {
   auto **table = *reinterpret_cast<void ***>(face);
   return reinterpret_cast<Signature>(table[index]);
@@ -324,6 +357,9 @@ using GetScissors = void (*)(void *, u32 *, ov::Rect *);
 using ClearState = void (*)(void *);
 using Stub2 = ov::HRESULT (*)(void *, void *, void *);
 using Stub3 = ov::HRESULT (*)(void *, void *, void *, void *);
+using SetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, u32, const void *);
+using GetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, u32 *, void *);
+using SetPrivateDataInterface = ov::HRESULT (*)(void *, const ov::Guid &, const void *);
 using SwapPresent = ov::HRESULT (*)(void *, u32, u32);
 using SwapGetBuffer = ov::HRESULT (*)(void *, u32, const ov::Guid &, void **);
 
@@ -573,12 +609,188 @@ void testHardwareResourcesAndState() {
   assert(method<Ref>(device, 2)(device) == 0);
 }
 
+struct PrivateSlots {
+  void *face;
+  size_t getSlot;
+  size_t setSlot;
+  size_t interfaceSlot;
+};
+
+void checkPrivateDataSlots(const PrivateSlots &slots) {
+  const auto set = method<SetPrivateData>(slots.face, slots.setSlot);
+  const auto get = method<GetPrivateData>(slots.face, slots.getSlot);
+  const auto setInterface = method<SetPrivateDataInterface>(slots.face, slots.interfaceSlot);
+
+  const u8 payload[] = {0xde, 0xad, 0x00, 0xbe, 0xef, 0x42};
+  assert(set(slots.face, kDebugNameTag, sizeof(payload), payload) == ov::S_OK);
+
+  u32 size = 0;
+  assert(get(slots.face, kDebugNameTag, &size, nullptr) == ov::S_OK && size == sizeof(payload));
+
+  u8 shortBuffer[8] = {};
+  u32 shortSize = 2;
+  assert(get(slots.face, kDebugNameTag, &shortSize, shortBuffer) == ov::E_FAIL);
+  assert(shortBuffer[0] == 0 && shortSize == 2); // no partial copy
+
+  u8 result[8] = {};
+  size = sizeof(result);
+  assert(get(slots.face, kDebugNameTag, &size, result) == ov::S_OK);
+  assert(size == sizeof(payload) && std::memcmp(result, payload, sizeof(payload)) == 0);
+  assert(result[sizeof(payload)] == 0); // exact stored size reported
+
+  const u32 other = 0x12345678;
+  assert(set(slots.face, kDecoderTag, sizeof(other), &other) == ov::S_OK);
+  u32 otherResult = 0;
+  size = sizeof(otherResult);
+  assert(get(slots.face, kDecoderTag, &size, &otherResult) == ov::S_OK);
+  assert(size == sizeof(other) && otherResult == other);
+  size = sizeof(result);
+  assert(get(slots.face, kDebugNameTag, &size, result) == ov::S_OK);
+  assert(size == sizeof(payload) && std::memcmp(result, payload, sizeof(payload)) == 0);
+
+  size = 0xffffffffu;
+  assert(get(slots.face, kAbsentTag, &size, nullptr) == ov::E_FAIL && size == 0);
+  assert(set(slots.face, kDebugNameTag, sizeof(payload), nullptr) == ov::E_INVALIDARG);
+  assert(get(slots.face, kDebugNameTag, nullptr, result) == ov::E_INVALIDARG);
+  assert(set(slots.face, kDebugNameTag, 0, nullptr) == ov::S_OK);
+  assert(get(slots.face, kDebugNameTag, &size, nullptr) == ov::E_FAIL);
+
+  FakeUnknown unknown;
+  assert(setInterface(slots.face, kDecoderTag, &unknown) == ov::S_OK);
+  assert(unknown.refs == 2);
+  void *readBack = nullptr;
+  size = sizeof(readBack);
+  assert(get(slots.face, kDecoderTag, &size, &readBack) == ov::S_OK);
+  assert(size == sizeof(readBack) && readBack == &unknown && unknown.refs == 2);
+  assert(setInterface(slots.face, kDecoderTag, nullptr) == ov::S_OK);
+  assert(unknown.refs == 1);
+  assert(get(slots.face, kDecoderTag, &size, nullptr) == ov::E_FAIL);
+}
+
+void testPrivateData() {
+  injectBackend(TestMode::HardwareBackend);
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
+                               A::D3D11_SDK_VERSION, &device, &level, &context) == ov::S_OK);
+
+  A::BufferDesc bufferDesc{};
+  bufferDesc.byteWidth = 64;
+  bufferDesc.bindFlags = A::D3D11_BIND_VERTEX_BUFFER | 0x2;
+  void *buffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &bufferDesc, nullptr, &buffer) == ov::S_OK);
+
+  A::Texture2DDesc textureDesc{};
+  textureDesc.width = 32;
+  textureDesc.height = 32;
+  textureDesc.mipLevels = 1;
+  textureDesc.arraySize = 1;
+  textureDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  textureDesc.sampleDesc.count = 1;
+  textureDesc.bindFlags = A::D3D11_BIND_RENDER_TARGET | A::D3D11_BIND_SHADER_RESOURCE;
+  void *texture = nullptr;
+  assert(method<CreateTexture>(device, 5)(device, &textureDesc, nullptr, &texture) == ov::S_OK);
+  void *rtv = nullptr;
+  void *srv = nullptr;
+  assert(method<CreateView>(device, 9)(device, texture, nullptr, &rtv) == ov::S_OK);
+  assert(method<CreateView>(device, 7)(device, texture, nullptr, &srv) == ov::S_OK);
+  A::Texture2DDesc depthTextureDesc = textureDesc;
+  depthTextureDesc.bindFlags = 0x40;
+  void *depthTexture = nullptr;
+  assert(method<CreateTexture>(device, 5)(device, &depthTextureDesc, nullptr, &depthTexture) == ov::S_OK);
+  void *dsv = nullptr;
+  assert(method<CreateView>(device, 10)(device, depthTexture, nullptr, &dsv) == ov::S_OK);
+
+  BlendDesc blend{};
+  void *blendState = nullptr;
+  assert(method<CreateBlend>(device, 20)(device, &blend, &blendState) == ov::S_OK);
+  DepthStencilDesc depth{};
+  void *depthState = nullptr;
+  assert(method<CreateDepth>(device, 21)(device, &depth, &depthState) == ov::S_OK);
+  RasterizerDesc raster{};
+  void *rasterState = nullptr;
+  assert(method<CreateRaster>(device, 22)(device, &raster, &rasterState) == ov::S_OK);
+  SamplerDesc sampler{};
+  void *samplerState = nullptr;
+  assert(method<CreateSampler>(device, 23)(device, &sampler, &samplerState) == ov::S_OK);
+  InputElementDesc elements[] = {{"POSITION", 0, 0, 0, 0, 0, 0}};
+  void *layout = nullptr;
+  assert(method<CreateInput>(device, 11)(device, elements, 1, nullptr, 0, &layout) == ov::S_OK);
+  const u8 code[] = {1, 2, 3, 4};
+  void *vs = nullptr;
+  void *ps = nullptr;
+  assert(method<CreateShader>(device, 12)(device, code, sizeof(code), nullptr, &vs) == ov::S_OK);
+  assert(method<CreateShader>(device, 15)(device, code, sizeof(code), nullptr, &ps) == ov::S_OK);
+  u32 queryType = 0;
+  void *query = nullptr;
+  assert(method<CreateQuery>(device, 24)(device, &queryType, &query) == ov::S_OK);
+
+  const PrivateSlots all[] = {
+      {device, 34, 35, 36},     {context, 4, 5, 6},       {buffer, 4, 5, 6},
+      {texture, 4, 5, 6},       {rtv, 4, 5, 6},           {srv, 4, 5, 6},
+      {dsv, 4, 5, 6},           {blendState, 4, 5, 6},    {depthState, 4, 5, 6},
+      {rasterState, 4, 5, 6},   {samplerState, 4, 5, 6},  {layout, 4, 5, 6},
+      {vs, 4, 5, 6},            {ps, 4, 5, 6},            {query, 4, 5, 6},
+  };
+  for (const PrivateSlots &slots : all)
+    checkPrivateDataSlots(slots);
+
+  const u8 devicePayload[] = {1, 2};
+  const u8 bufferPayload[] = {3, 4, 5};
+  assert(method<SetPrivateData>(device, 35)(device, kDebugNameTag, sizeof(devicePayload),
+                                             devicePayload) == ov::S_OK);
+  assert(method<SetPrivateData>(buffer, 5)(buffer, kDebugNameTag, sizeof(bufferPayload),
+                                            bufferPayload) == ov::S_OK);
+  u8 result[4] = {};
+  u32 size = sizeof(result);
+  assert(method<GetPrivateData>(device, 34)(device, kDebugNameTag, &size, result) == ov::S_OK);
+  assert(size == sizeof(devicePayload) && std::memcmp(result, devicePayload, sizeof(devicePayload)) == 0);
+  size = sizeof(result);
+  assert(method<GetPrivateData>(buffer, 4)(buffer, kDebugNameTag, &size, result) == ov::S_OK);
+  assert(size == sizeof(bufferPayload) && std::memcmp(result, bufferPayload, sizeof(bufferPayload)) == 0);
+
+  void *lifetimeBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &bufferDesc, nullptr, &lifetimeBuffer) == ov::S_OK);
+  FakeUnknown first;
+  FakeUnknown second;
+  const auto setInterface = method<SetPrivateDataInterface>(lifetimeBuffer, 6);
+  assert(setInterface(lifetimeBuffer, kDecoderTag, &first) == ov::S_OK && first.refs == 2);
+  assert(setInterface(lifetimeBuffer, kDecoderTag, &second) == ov::S_OK);
+  assert(first.refs == 1 && second.refs == 2);
+  assert(setInterface(lifetimeBuffer, kDecoderTag, nullptr) == ov::S_OK && second.refs == 1);
+  assert(setInterface(lifetimeBuffer, kDecoderTag, &first) == ov::S_OK && first.refs == 2);
+  assert(method<Ref>(lifetimeBuffer, 2)(lifetimeBuffer) == 0 && first.refs == 1);
+
+  assert(method<Ref>(query, 2)(query) == 0);
+  assert(method<Ref>(ps, 2)(ps) == 0);
+  assert(method<Ref>(vs, 2)(vs) == 0);
+  assert(method<Ref>(layout, 2)(layout) == 0);
+  assert(method<Ref>(samplerState, 2)(samplerState) == 0);
+  assert(method<Ref>(rasterState, 2)(rasterState) == 0);
+  assert(method<Ref>(depthState, 2)(depthState) == 0);
+  assert(method<Ref>(blendState, 2)(blendState) == 0);
+  assert(method<Ref>(dsv, 2)(dsv) == 0);
+  assert(method<Ref>(depthTexture, 2)(depthTexture) == 0);
+  assert(method<Ref>(srv, 2)(srv) == 0);
+  assert(method<Ref>(rtv, 2)(rtv) == 0);
+  assert(method<Ref>(texture, 2)(texture) == 0);
+  assert(method<Ref>(buffer, 2)(buffer) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
 void testSwapChainSdkVtableOrder(void *swap, void *device) {
   // SDK IDXGISwapChainVtbl order (dxgi.h): 0-2 IUnknown, 3-6 IDXGIObject,
   // 7 IDXGIDeviceSubObject::GetDevice, 8 Present, 9 GetBuffer, 12 GetDesc.
   constexpr size_t kSetPrivateData = 3;
+  constexpr size_t kSetPrivateDataInterface = 4;
+  constexpr size_t kGetPrivateData = 5;
   constexpr size_t kGetDevice = 7;
   using SetPrivateDataFn = ov::HRESULT (*)(void *, const ov::Guid &, u32, const void *);
+  using SetPrivateDataInterfaceFn = ov::HRESULT (*)(void *, const ov::Guid &, const void *);
+  using GetPrivateDataFn = ov::HRESULT (*)(void *, const ov::Guid &, u32 *, void *);
   using GetDeviceFn = ov::HRESULT (*)(void *, const ov::Guid &, void **);
 
   auto **table = *reinterpret_cast<void ***>(swap);
@@ -587,9 +799,30 @@ void testSwapChainSdkVtableOrder(void *swap, void *device) {
   const ov::ULONG refsAfterAdd = method<Ref>(device, 1)(device);
   assert(method<Ref>(device, 2)(device) == refsAfterAdd - 1);
 
-  const auto *name = reinterpret_cast<const ov::Guid *>(0x1000);
-  const void *data = reinterpret_cast<const void *>(0x2000);
-  assert(method<SetPrivateDataFn>(swap, kSetPrivateData)(swap, *name, 4, data) == ov::E_NOTIMPL);
+  const u8 payload[] = {0x5a, 0xa5, 0x11};
+  assert(method<SetPrivateDataFn>(swap, kSetPrivateData)(swap, kDebugNameTag, sizeof(payload),
+                                                         payload) == ov::S_OK);
+  u32 size = 0;
+  assert(method<GetPrivateDataFn>(swap, kGetPrivateData)(swap, kDebugNameTag, &size, nullptr) ==
+             ov::S_OK &&
+         size == sizeof(payload));
+  u8 readBack[sizeof(payload)] = {};
+  assert(method<GetPrivateDataFn>(swap, kGetPrivateData)(swap, kDebugNameTag, &size, readBack) ==
+         ov::S_OK);
+  assert(size == sizeof(payload) && std::memcmp(readBack, payload, sizeof(payload)) == 0);
+
+  FakeUnknown unknown;
+  assert(method<SetPrivateDataInterfaceFn>(swap, kSetPrivateDataInterface)(swap, kDecoderTag,
+                                                                          &unknown) == ov::S_OK);
+  assert(unknown.refs == 2);
+  void *held = nullptr;
+  size = sizeof(held);
+  assert(method<GetPrivateDataFn>(swap, kGetPrivateData)(swap, kDecoderTag, &size, &held) ==
+         ov::S_OK);
+  assert(size == sizeof(held) && held == &unknown && unknown.refs == 2);
+  assert(method<SetPrivateDataInterfaceFn>(swap, kSetPrivateDataInterface)(swap, kDecoderTag,
+                                                                          nullptr) == ov::S_OK);
+  assert(unknown.refs == 1);
 
   void *fromDevice = nullptr;
   assert(method<GetDeviceFn>(swap, kGetDevice)(swap, A::IID_ID3D11Device, &fromDevice) == ov::S_OK);
@@ -1007,6 +1240,7 @@ void testProductionFactorySelection() {
 int main() {
   testAbiAndExports();
   testHardwareResourcesAndState();
+  testPrivateData(); // CPU-side shim store, not backend/driver private data
   testHardwarePresentPath();
   testSoftwareFallbackPixels();
   testSoftwarePresentPathWithFake();
