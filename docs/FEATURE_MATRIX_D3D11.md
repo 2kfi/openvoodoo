@@ -9,31 +9,35 @@ below.
 
 ## Backend selection and presentation
 
-- `ov::createBestBackend` is called normally for non-software driver types. A
-  selected Vulkan backend is owned by the shim. In this headless build the
-  placeholder Vulkan backend is unavailable, so the real factory selects its
-  software backend; D3D11 keeps the in-shim software backend in that case because
-  legacy `Map(READ)` needs its CPU render-target mirror. Tests call the real
-  factory directly and assert the reported rejection reason.
-- `D3D_DRIVER_TYPE_SOFTWARE` selects the in-shim `SoftwareBackend`, which
-  implements `ov::Backend` on top of `Rasterizer`/`Surface`. An unusable factory
-  result uses the same local fallback.
-- `ov::d3d11::setBackendSelectorForTests` is an explicit test-only hook in
-  `src/d3d11.cpp`. It overrides backend selection without redefining any `ov::*`
-  factory; a null selector is restored for production behavior, and a selector
-  returning `nullptr` forces the in-shim fallback.
-- `D3D11CreateDeviceAndSwapChain` calls `Backend::initialize` with the swapchain
-  size. Clear and draw always go through `ov::Backend`.
-- Backend-owned path (`localPath == false`, used for selected Vulkan backends and
-  for the real software backend injected by the test hook):
+- For non-software driver types, production calls
+  `ov::createBestBackend(&selected, &reason)` at device creation. The returned
+  backend owns buffers, textures, state, clear, draw and present whenever its
+  `initialize` succeeds. A null factory result or a failed `initialize` is the
+  only production fallback to the in-shim `SoftwareBackend`.
+- `D3D_DRIVER_TYPE_SOFTWARE` still selects the in-shim `SoftwareBackend`, which
+  implements `ov::Backend` on top of `Rasterizer`/`Surface`.
+- On this ICD-less host the factory selects `BackendKind::Software` and reports
+  a Vulkan rejection reason. Tests assert the `Vulkan` substring and the
+  selected kind without hard-coding VkResult values. No hardware present path is
+  claimed here.
+- `ov::d3d11::setBackendSelectorForTests` remains the only test-only override.
+  It does not redefine any `ov::*` factory. A null selector restores production
+  behavior; a selector returning `nullptr` forces the in-shim fallback.
+- `D3D11CreateDeviceAndSwapChain` re-calls `Backend::initialize` with the
+  swapchain size and falls back to the in-shim backend if that call fails.
+- Backend-owned Vulkan path (`localPath == false`, `kind() == Vulkan`):
   `IDXGISwapChain::Present` calls `Backend::present()` only. It does not call
   `frontSurface()`, swap `Surface` objects or copy pixels through `ov::Surface`.
-  Such a backend may return null from `frontSurface()`; the shim does not require
-  a CPU mirror.
+  Such a backend may have no CPU memory; `Map(READ)` on the swapchain backbuffer
+  is not available on this path.
+- Backend-owned software path (a real factory software fallback or a real
+  software backend injected by the test hook): `Present` calls
+  `Backend::present()` first, then advances the CPU mirror. `Backend` exposes no
+  pixel-readback method, so clear/draw commands are replayed into an in-shim
+  software mirror; this keeps legacy `Map(READ)` pixels without replacing the
+  selected backend or its present path.
 - Local software path (`localPath == true`): `Present` swaps the backend's
-  `Surface` with the swapchain's front `Surface` (the historical behavior). This
-  applies to the software driver and the in-shim fallback, not to the
-  backend-owned present path.
+  `Surface` with the swapchain's front `Surface` (the historical behavior).
 - The `Backend` contract has no render-target binding method. An RTV created
   for the swapchain backbuffer targets the backend's current output. Offscreen
   RTVs are emulated only in the software fallback by clearing the local
@@ -45,6 +49,7 @@ below.
 | --- | --- |
 | Buffers | CPU byte vector plus `Backend::createBuffer`/`updateBuffer` handle. `Map(WRITE_DISCARD)`, `Map(WRITE)` and `UpdateSubresource` sync the handle on unmap/call. |
 | Textures | Single ARGB8888 2D texture, mip 0, array size 1, sample count 1; `Backend::createTexture`/`updateTexture`. |
+| `Map(READ)` on the swapchain backbuffer | Explicit CPU mirror: local software backends expose their render surface; a selected software backend's commands are replayed into an in-shim mirror because `Backend` has no readback API. Tests check red clear, drawn triangle center, and the post-`Present` front buffer. Unavailable for Vulkan backends with no CPU memory. |
 | RTV / SRV / DSV | Views hold the resource and its backend handle; SRV binds `BackendState.texture` through `PSSetShaderResources`. |
 | Blend state | `D3D11_BLEND_DESC` -> `BackendState.blend` (alpha, additive, multiply, none). Blend factor and per-target masks are not applied. |
 | Depth-stencil state | `DepthEnable` / `DepthWriteMask` -> `BackendState.depthTest` / `depthWrite`. Stencil ops are not applied. |
