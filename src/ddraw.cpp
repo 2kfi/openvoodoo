@@ -1,12 +1,25 @@
 #include "ov/compat/win32_abi.h"
 #include "ov/compat/com_stubs.h"
+#include "ov/backend.h"
 #include "ov/surface.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
+
+// The backend implementation is supplied by a separate translation unit. Weak
+// references keep this compat layer linkable when that unit is not present.
+namespace ov {
+std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason)
+    __attribute__((weak));
+std::unique_ptr<Backend> createBackend(BackendKind kind) __attribute__((weak));
+const char *backendKindName(BackendKind kind) __attribute__((weak));
+} // namespace ov
 
 namespace ov {
 namespace ddraw {
@@ -15,14 +28,62 @@ using Vtbl = compat::DrawVtbl;
 using compat::fillStubs;
 using compat::set;
 
+// Tests can inject a backend before the real factories are consulted.
+std::unique_ptr<Backend> createInjectedBackend(BackendKind *selected, const char **reason)
+    __attribute__((weak));
+
 struct SurfaceObject;
 struct DrawObject;
 struct PaletteObject;
 struct ClipperObject;
+struct DrawState;
+
+constexpr u32 DDBLT_KEYDESTOVERRIDE = 0x00004000;
+constexpr u32 DDOVER_KEYDEST = 0x00000400;
+constexpr u32 DDOVER_KEYDESTOVERRIDE = 0x00000800;
+constexpr u32 DDOVER_KEYSRC = 0x00001000;
+constexpr u32 DDOVER_KEYSRCOVERRIDE = 0x00002000;
+constexpr u32 DDENUMSURFACES_MATCH = 0x00000002;
+constexpr u32 DDENUMSURFACES_NOMATCH = 0x00000004;
+constexpr u32 DDENUMSURFACES_CANBECREATED = 0x00000008;
+constexpr u32 DDGBS_CANBLT = 0x00000001;
+constexpr u32 DDGBS_ISBLTDONE = 0x00000002;
+constexpr u32 DDGFS_CANFLIP = 0x00000001;
+constexpr u32 DDGFS_ISFLIPDONE = 0x00000002;
+constexpr u32 DDSCAPS_OVERLAY = 0x00000080;
+constexpr u32 DDSCAPS_FRONTBUFFER = 0x00000020;
+constexpr HRESULT DDERR_NOTLOCKED = static_cast<HRESULT>(0x88760248u);
+
+constexpr Guid IID_IDirectDrawSurface = {0x6c14db81, 0xa733, 0x11ce, {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
+constexpr Guid IID_IDirectDrawSurface2 = {0x57805885, 0x6eec, 0x11cf, {0x94, 0x41, 0xa8, 0x23, 0x03, 0xc1, 0x0e, 0x27}};
+constexpr Guid IID_IDirectDrawSurface3 = {0xda044e00, 0x69b2, 0x11d0, {0xa1, 0xd5, 0x00, 0xaa, 0x00, 0xb8, 0xdf, 0xbb}};
+constexpr Guid IID_IDirectDrawSurface4 = {0x0b2b8630, 0xad35, 0x11d0, {0x8e, 0xa6, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b}};
+constexpr Guid IID_IDirectDrawPalette = {0x6c14db84, 0xa733, 0x11ce, {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
+constexpr Guid IID_IDirectDrawClipper = {0x6c14db85, 0xa733, 0x11ce, {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
 
 struct DrawFace {
   const Vtbl *vtbl;
   DrawObject *object;
+};
+
+struct DrawState {
+  std::shared_ptr<Backend> backend;
+  BackendKind kind = BackendKind::Software;
+  const char *reason = nullptr;
+  bool backendInitialized = false;
+  bool hardwareUsable = false;
+  u64 quadBuffer = 0;
+  int width = 640;
+  int height = 480;
+  u32 bpp = 32;
+  DrawObject *drawObject = nullptr;
+  std::vector<std::weak_ptr<SurfaceObject>> surfaces;
+  std::unordered_map<void *, std::weak_ptr<SurfaceObject>> dcs;
+
+  ~DrawState() {
+    if (backend && quadBuffer)
+      backend->destroyResource(quadBuffer);
+  }
 };
 
 struct DrawObject {
@@ -37,9 +98,7 @@ struct DrawObject {
   DrawFace face4;
   DrawFace face7;
   ULONG refs = 1;
-  int width = 640;
-  int height = 480;
-  u32 bpp = 32;
+  std::shared_ptr<DrawState> state;
   std::shared_ptr<SurfaceObject> primary;
 };
 
@@ -61,11 +120,14 @@ struct ClipperFace {
   ClipperObject *object;
 };
 
-struct ClipperObject {
+struct ClipperObject : std::enable_shared_from_this<ClipperObject> {
   static Vtbl vtbl;
   ClipperFace face;
   ULONG refs = 1;
   void *window = nullptr;
+  bool hasClip = false;
+  Rect clip{};
+  std::shared_ptr<ClipperObject> keeper;
 };
 
 struct SurfaceFace {
@@ -95,7 +157,25 @@ struct SurfaceObject {
   int overlayX = 0;
   int overlayY = 0;
   bool overlayVisible = false;
+  int overlayZ = 0;
+  Rect overlaySrc{};
+  Rect overlayDst{};
+  u32 overlayFlags = 0;
+  bool hasOverlaySrc = false;
+  bool hasOverlayDst = false;
+  std::shared_ptr<ClipperObject> clipper;
+  std::weak_ptr<DrawState> state;
+  std::shared_ptr<Backend> backend;
+  u64 texture = 0;
+  bool textureValid = false;
+  bool locked = false;
+  Rect lockedRect{};
   std::shared_ptr<SurfaceObject> keeper;
+
+  ~SurfaceObject() {
+    if (backend && textureValid)
+      backend->destroyResource(texture);
+  }
 };
 
 namespace {
@@ -104,6 +184,8 @@ SurfaceFace *surfaceFace(void *object) { return static_cast<SurfaceFace *>(objec
 DrawFace *drawFace(void *object) { return static_cast<DrawFace *>(object); }
 PaletteFace *paletteFace(void *object) { return static_cast<PaletteFace *>(object); }
 ClipperFace *clipperFace(void *object) { return static_cast<ClipperFace *>(object); }
+
+PixelFormat displayFormat(u32 bpp);
 
 Rect fullRect(const Surface &surface) { return {0, 0, surface.width(), surface.height()}; }
 
@@ -196,14 +278,244 @@ void fillSurfaceDesc1(abi::SurfaceDesc &desc, const Surface &surface, u32 extraC
   fillPixelFormat(desc.pixelFormat, surface.format());
 }
 
-std::shared_ptr<SurfaceObject> makeSurface(int width, int height, PixelFormat format) {
+u32 surfaceCaps(const SurfaceObject *surface) {
+  u32 caps = abi::DDSCAPS_TEXTURE;
+  if (surface->primary) {
+    caps |= abi::DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER;
+    if (surface->backBuffer)
+      caps |= abi::DDSCAPS_FLIP | abi::DDSCAPS_COMPLEX;
+  } else if (surface->backBuffer) {
+    caps |= abi::DDSCAPS_BACKBUFFER;
+  } else {
+    caps |= abi::DDSCAPS_OFFSCREENPLAIN;
+  }
+  if (surface->overlayVisible)
+    caps |= DDSCAPS_OVERLAY;
+  return caps;
+}
+
+bool backendReady(const DrawState &state) {
+  return state.backend && state.backendInitialized && state.backend->available();
+}
+
+bool hardwareReady(const DrawState &state) {
+  return backendReady(state) && state.hardwareUsable && state.kind != BackendKind::Software;
+}
+
+u32 visibleOverlays(const std::shared_ptr<DrawState> &state) {
+  if (!state)
+    return 0;
+  u32 count = 0;
+  for (const auto &weak : state->surfaces) {
+    auto surface = weak.lock();
+    if (surface && surface->overlayVisible)
+      ++count;
+  }
+  return count;
+}
+
+u32 driverCaps(const std::shared_ptr<DrawState> &state) {
+  (void)state;
+  // Keep the legacy advertised bit set stable; backend status is reported by
+  // the device description so old callers do not see new capability bits.
+  return abi::DDCAPS_3D | abi::DDCAPS_BLT | abi::DDCAPS_BLTSTRETCH | abi::DDCAPS_COLORKEY |
+         abi::DDCAPS_ALPHA | abi::DDCAPS_BLTCOLORFILL | abi::DDCAPS_CANBLTSYSMEM;
+}
+
+void uploadSurface(SurfaceObject *surface) {
+  if (surface && surface->textureValid && surface->backend)
+    surface->backend->updateTexture(surface->texture, surface->surface.width(),
+                                    surface->surface.height(), surface->surface.pixels());
+}
+
+const char *kindName(BackendKind kind) {
+  if (&backendKindName)
+    return backendKindName(kind);
+  return kind == BackendKind::Vulkan ? "Vulkan" : "Software";
+}
+
+std::array<BackendVertex, 4> fullQuad() {
+  std::array<BackendVertex, 4> quad{};
+  quad[0] = {{-1, -1, 0, 1}, {0, 0, 1, 0}, {255, 255, 255, 255}, 0, 1};
+  quad[1] = {{1, -1, 0, 1}, {0, 0, 1, 0}, {255, 255, 255, 255}, 1, 1};
+  quad[2] = {{-1, 1, 0, 1}, {0, 0, 1, 0}, {255, 255, 255, 255}, 0, 0};
+  quad[3] = {{1, 1, 0, 1}, {0, 0, 1, 0}, {255, 255, 255, 255}, 1, 0};
+  return quad;
+}
+
+std::array<BackendVertex, 4> quadFor(const Rect &src, const Surface &texture, const Rect &dst,
+                                     int displayWidth, int displayHeight) {
+  const float u0 = static_cast<float>(src.left) / static_cast<float>(texture.width());
+  const float u1 = static_cast<float>(src.right) / static_cast<float>(texture.width());
+  const float v0 = static_cast<float>(src.top) / static_cast<float>(texture.height());
+  const float v1 = static_cast<float>(src.bottom) / static_cast<float>(texture.height());
+  const float left = static_cast<float>(dst.left) * 2.0f / static_cast<float>(displayWidth) - 1.0f;
+  const float right = static_cast<float>(dst.right) * 2.0f / static_cast<float>(displayWidth) - 1.0f;
+  const float top = 1.0f - static_cast<float>(dst.top) * 2.0f / static_cast<float>(displayHeight);
+  const float bottom = 1.0f - static_cast<float>(dst.bottom) * 2.0f / static_cast<float>(displayHeight);
+  std::array<BackendVertex, 4> quad{};
+  quad[0] = {{left, top, 0, 1}, {0, 0, 1, 0}, {255, 255, 255, 255}, u0, v0};
+  quad[1] = {{right, top, 0, 1}, {0, 0, 1, 0}, {255, 255, 255, 255}, u1, v0};
+  quad[2] = {{left, bottom, 0, 1}, {0, 0, 1, 0}, {255, 255, 255, 255}, u0, v1};
+  quad[3] = {{right, bottom, 0, 1}, {0, 0, 1, 0}, {255, 255, 255, 255}, u1, v1};
+  return quad;
+}
+
+bool presentFromTexture(DrawState &state, SurfaceObject *surface, const Rect &src, const Rect &dst) {
+  if (!backendReady(state) || !surface || !surface->textureValid)
+    return false;
+  Backend &backend = *state.backend;
+  BackendState saved{};
+  if (backend.saveState(&saved) != Status::Ok)
+    return false;
+  BackendState next = saved;
+  next.texture = surface->texture;
+  next.filter = TextureFilter::Nearest;
+  next.wrap = WrapMode::Clamp;
+  next.blend = BlendMode::None;
+  next.depthTest = false;
+  next.depthWrite = false;
+  next.viewport = next.scissor = {0, 0, state.width, state.height};
+  if (backend.restoreState(next) != Status::Ok) {
+    backend.restoreState(saved);
+    return false;
+  }
+  auto quad = quadFor(src, surface->surface, dst, state.width, state.height);
+  const Status drawn = backend.draw(BackendPrimitive::TriangleStrip,
+                                    state.quadBuffer ? nullptr : quad.data(), 4, state.quadBuffer);
+  const Status shown = drawn == Status::Ok ? backend.present() : Status::RuntimeError;
+  backend.restoreState(saved);
+  if (shown != Status::Ok) {
+    state.backendInitialized = false;
+    state.hardwareUsable = false;
+    state.reason = "backend draw or present failed";
+  }
+  return shown == Status::Ok;
+}
+
+void blitPixels(Surface &dst, const Surface &src, const Rect &srcRect, const Rect &dstRect,
+                bool stretch, bool alphaBlend, u8 globalAlpha, bool useSourceKey,
+                const abi::ColorKey &sourceKey, bool useDestKey, const abi::ColorKey &destKey) {
+  const int dstW = dstRect.right - dstRect.left;
+  const int dstH = dstRect.bottom - dstRect.top;
+  const int srcW = srcRect.right - srcRect.left;
+  const int srcH = srcRect.bottom - srcRect.top;
+  if (dstW <= 0 || dstH <= 0 || srcW <= 0 || srcH <= 0)
+    return;
+  for (int y = 0; y < dstH; ++y) {
+    const int sy = srcRect.top + (stretch ? y * srcH / dstH : y);
+    if (sy < 0 || sy >= src.height())
+      continue;
+    for (int x = 0; x < dstW; ++x) {
+      const int sx = srcRect.left + (stretch ? x * srcW / dstW : x);
+      if (sx < 0 || sx >= src.width())
+        continue;
+      const u32 pixel = src.raw(sx, sy);
+      if (useSourceKey && pixel >= sourceKey.low && pixel <= sourceKey.high)
+        continue;
+      const int dx = dstRect.left + x;
+      const int dy = dstRect.top + y;
+      if (dx < 0 || dx >= dst.width() || dy < 0 || dy >= dst.height())
+        continue;
+      if (useDestKey) {
+        const u32 target = dst.raw(dx, dy);
+        if (target < destKey.low || target > destKey.high)
+          continue;
+      }
+      Color color = src.get(sx, sy);
+      if (alphaBlend && globalAlpha < 255)
+        color.a = static_cast<u8>(color.a * globalAlpha / 255);
+      dst.set(dx, dy, color, alphaBlend);
+    }
+  }
+}
+
+void compositeOverlays(DrawState &state, SurfaceObject &primary);
+
+void presentSurfaceChange(SurfaceObject *surface) {
+  uploadSurface(surface);
+  if (surface && surface->primary) {
+    if (auto state = surface->state.lock())
+      compositeOverlays(*state, *surface);
+  }
+}
+
+void compositeBlit(Surface &dst, const Surface &src, const Rect &srcRect, const Rect &dstRect,
+                   bool useSourceKey, const abi::ColorKey &sourceKey, bool useDestKey,
+                   const abi::ColorKey &destKey) {
+  blitPixels(dst, src, srcRect, dstRect, true, false, 255, useSourceKey, sourceKey, useDestKey,
+             destKey);
+}
+
+void compositeOverlays(DrawState &state, SurfaceObject &primary) {
+  std::vector<std::shared_ptr<SurfaceObject>> overlays;
+  for (const auto &weak : state.surfaces) {
+    auto overlay = weak.lock();
+    if (overlay && overlay->overlayVisible && overlay.get() != &primary)
+      overlays.push_back(overlay);
+  }
+  std::stable_sort(overlays.begin(), overlays.end(),
+                   [](const auto &a, const auto &b) { return a->overlayZ < b->overlayZ; });
+  for (const auto &overlay : overlays) {
+    const Rect source = overlay->hasOverlaySrc ? overlay->overlaySrc : fullRect(overlay->surface);
+    Rect target = overlay->hasOverlayDst ? overlay->overlayDst
+                                         : Rect{overlay->overlayX, overlay->overlayY,
+                                                overlay->overlayX + (source.right - source.left),
+                                                overlay->overlayY + (source.bottom - source.top)};
+    target = clipRect(target, primary.surface);
+    compositeBlit(primary.surface, overlay->surface, source, target,
+                  overlay->hasSourceOverlayKey, overlay->sourceOverlayKey,
+                  overlay->hasDestOverlayKey, overlay->destOverlayKey);
+  }
+  uploadSurface(&primary);
+  presentFromTexture(state, &primary, fullRect(primary.surface), fullRect(primary.surface));
+}
+
+std::shared_ptr<SurfaceObject> makeSurface(int width, int height, PixelFormat format,
+                                           const std::shared_ptr<DrawState> &state) {
   auto surface = std::make_shared<SurfaceObject>();
   surface->surface.create(width, height, format);
   surface->face = {&SurfaceObject::vtbl, surface.get()};
+  surface->state = state;
+  if (state) {
+    surface->backend = state->backend;
+    if (backendReady(*state) && surface->backend) {
+      u64 handle = 0;
+      if (surface->backend->createTexture(width, height, format, surface->surface.pixels(),
+                                          &handle) == Status::Ok) {
+        surface->texture = handle;
+        surface->textureValid = true;
+      }
+    }
+    state->surfaces.push_back(surface);
+  }
   return surface;
 }
 
+Rect applyClipper(const SurfaceObject *surface, const Rect &rect) {
+  if (!surface->clipper || !surface->clipper->hasClip)
+    return rect;
+  return {std::max(rect.left, surface->clipper->clip.left),
+          std::max(rect.top, surface->clipper->clip.top),
+          std::min(rect.right, surface->clipper->clip.right),
+          std::min(rect.bottom, surface->clipper->clip.bottom)};
+}
+
+HRESULT blitInto(SurfaceObject *dst, SurfaceObject *src, const Rect &source, const Rect &destination,
+                 const BlitFlags &blit) {
+  blitPixels(dst->surface, src->surface, source, destination, blit.stretch, blit.alphaBlend,
+             blit.globalAlpha, blit.sourceColorKey, {blit.colorKey, blit.colorKey},
+             blit.destColorKey, {blit.colorKey, blit.colorKey});
+  presentSurfaceChange(dst);
+  return S_OK;
+}
+
 ULONG OV_STDCALL drawAddRef(void *object);
+ULONG OV_STDCALL surfaceAddRef(void *object);
+ULONG OV_STDCALL surfaceRelease(void *object);
+ULONG OV_STDCALL clipperAddRef(void *object);
+ULONG OV_STDCALL clipperRelease(void *object);
+HRESULT OV_STDCALL surfaceGetDesc(void *object, abi::SurfaceDesc2 *desc);
 HRESULT OV_STDCALL surfaceFlip(void *object, void *target, u32 flags);
 
 HRESULT OV_STDCALL drawQuery(void *object, const Guid &iid, void **result) {
@@ -231,8 +543,11 @@ ULONG OV_STDCALL drawAddRef(void *object) { return ++drawFace(object)->object->r
 ULONG OV_STDCALL drawRelease(void *object) {
   DrawObject *draw = drawFace(object)->object;
   const ULONG refs = --draw->refs;
-  if (refs == 0)
+  if (refs == 0) {
+    if (draw->state)
+      draw->state->drawObject = nullptr;
     delete draw;
+  }
   return refs;
 }
 
@@ -243,12 +558,16 @@ HRESULT OV_STDCALL drawCreateSurface(void *object, abi::SurfaceDesc2 *desc, void
     return E_INVALIDARG;
   *result = nullptr;
   DrawObject *draw = drawFace(object)->object;
-  const int width = (desc->flags & abi::DDSD_WIDTH) ? static_cast<int>(desc->width) : draw->width;
-  const int height = (desc->flags & abi::DDSD_HEIGHT) ? static_cast<int>(desc->height) : draw->height;
+  if (!draw->state)
+    return E_FAIL;
+  const int width = (desc->flags & abi::DDSD_WIDTH) ? static_cast<int>(desc->width)
+                                                    : draw->state->width;
+  const int height = (desc->flags & abi::DDSD_HEIGHT) ? static_cast<int>(desc->height)
+                                                      : draw->state->height;
   if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
     return E_INVALIDARG;
   const PixelFormat format = pixelFormatFromDesc(*desc);
-  auto surface = makeSurface(width, height, format);
+  auto surface = makeSurface(width, height, format, draw->state);
   const u32 backBuffers = (desc->flags & abi::DDSD_BACKBUFFERCOUNT)
                               ? std::min(desc->backBufferCount, 4u)
                               : 0;
@@ -257,8 +576,10 @@ HRESULT OV_STDCALL drawCreateSurface(void *object, abi::SurfaceDesc2 *desc, void
       return E_FAIL;
     draw->primary = surface;
     surface->primary = true;
-    for (u32 i = 0; i < backBuffers; ++i)
-      surface->backBuffer = makeSurface(width, height, format);
+    for (u32 i = 0; i < backBuffers; ++i) {
+      surface->backBuffer = makeSurface(width, height, format, draw->state);
+      surface->backBuffer->keeper = surface->backBuffer;
+    }
   }
   surface->keeper = surface;
   surface->face = {&SurfaceObject::vtbl, surface.get()};
@@ -266,11 +587,75 @@ HRESULT OV_STDCALL drawCreateSurface(void *object, abi::SurfaceDesc2 *desc, void
   return S_OK;
 }
 
+template <typename Desc, typename Callback>
+HRESULT enumSurfacesImpl(DrawState &state, u32 flags, u32 requestedCaps, void *context,
+                         Callback callback) {
+  if (!callback)
+    return E_INVALIDARG;
+  if (flags & DDENUMSURFACES_CANBECREATED)
+    return S_OK;
+  for (const auto &weak : state.surfaces) {
+    auto surface = weak.lock();
+    if (!surface)
+      continue;
+    const u32 caps = surfaceCaps(surface.get());
+    if ((flags & DDENUMSURFACES_MATCH) && (caps & requestedCaps) != requestedCaps)
+      continue;
+    if ((flags & DDENUMSURFACES_NOMATCH) && (caps & requestedCaps) != 0)
+      continue;
+    Desc desc{};
+    if constexpr (std::is_same_v<Desc, abi::SurfaceDesc>)
+      fillSurfaceDesc1(desc, surface->surface, surfaceCaps(surface.get()));
+    else
+      fillSurfaceDesc(desc, surface->surface, surfaceCaps(surface.get()));
+    if (callback(&desc, context) != S_OK)
+      break;
+  }
+  return S_OK;
+}
+
+HRESULT OV_STDCALL drawDuplicateSurface(void *object, void *srcObject, void **result) {
+  if (!srcObject || !result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  abi::SurfaceDesc2 desc{};
+  desc.size = sizeof(desc);
+  const HRESULT described = surfaceGetDesc(srcObject, &desc);
+  if (described != S_OK)
+    return described;
+  const HRESULT created = drawCreateSurface(object, &desc, result, nullptr);
+  if (created != S_OK)
+    return created;
+  SurfaceObject *source = surfaceFace(srcObject)->object;
+  SurfaceObject *duplicate = surfaceFace(*result)->object;
+  BlitFlags blit;
+  blit.stretch = true;
+  return blitInto(duplicate, source, fullRect(source->surface), fullRect(duplicate->surface), blit);
+}
+
+HRESULT OV_STDCALL drawEnumSurfaces1(void *object, u32 flags, abi::SurfaceDesc *filter,
+                                     void *context,
+                                     HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc *, void *)) {
+  if (!filter)
+    return E_INVALIDARG;
+  return enumSurfacesImpl<abi::SurfaceDesc>(*drawFace(object)->object->state, flags, filter->caps,
+                                            context, callback);
+}
+
+HRESULT OV_STDCALL drawEnumSurfaces(void *object, u32 flags, abi::SurfaceDesc2 *filter,
+                                    void *context,
+                                    HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc2 *, void *)) {
+  if (!filter)
+    return E_INVALIDARG;
+  return enumSurfacesImpl<abi::SurfaceDesc2>(*drawFace(object)->object->state, flags,
+                                             filter->caps.caps, context, callback);
+}
+
 HRESULT OV_STDCALL drawGetDisplayMode(void *object, abi::SurfaceDesc2 *desc) {
   if (!desc)
     return E_INVALIDARG;
   DrawObject *draw = drawFace(object)->object;
-  Surface dummy(draw->width, draw->height, PixelFormat::RGB888);
+  Surface dummy(draw->state->width, draw->state->height, PixelFormat::RGB888);
   fillSurfaceDesc(*desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
   return S_OK;
 }
@@ -279,8 +664,14 @@ HRESULT setDisplayMode(void *object, u32 width, u32 height) {
   DrawObject *draw = drawFace(object)->object;
   if (width == 0 || height == 0)
     return E_INVALIDARG;
-  draw->width = static_cast<int>(width);
-  draw->height = static_cast<int>(height);
+  draw->state->width = static_cast<int>(width);
+  draw->state->height = static_cast<int>(height);
+  if (draw->state->backendInitialized && draw->state->backend) {
+    BackendDesc desc{draw->state->width, draw->state->height,
+                     displayFormat(draw->state->bpp)};
+    if (draw->state->backend->initialize(desc) != Status::Ok)
+      draw->state->backendInitialized = false;
+  }
   return S_OK;
 }
 
@@ -293,15 +684,14 @@ HRESULT OV_STDCALL drawSetDisplayMode1(void *object, u32 width, u32 height, u32 
     return E_INVALIDARG;
   const HRESULT result = setDisplayMode(object, width, height);
   if (result == S_OK)
-    drawFace(object)->object->bpp = bpp;
+    drawFace(object)->object->state->bpp = bpp;
   return result;
 }
 
-HRESULT OV_STDCALL drawGetCaps(void *, void *driver, void *hel) {
+HRESULT OV_STDCALL drawGetCaps(void *object, void *driver, void *hel) {
   constexpr u32 vidMem = 256u * 1024u * 1024u;
-  constexpr u32 caps = abi::DDCAPS_3D | abi::DDCAPS_BLT | abi::DDCAPS_BLTSTRETCH |
-                       abi::DDCAPS_COLORKEY | abi::DDCAPS_ALPHA | abi::DDCAPS_BLTCOLORFILL |
-                       abi::DDCAPS_CANBLTSYSMEM;
+  const u32 caps = driverCaps(drawFace(object)->object->state);
+  const u32 overlays = visibleOverlays(drawFace(object)->object->state);
   for (void *memory : {driver, hel}) {
     if (!memory)
       continue;
@@ -320,6 +710,8 @@ HRESULT OV_STDCALL drawGetCaps(void *, void *driver, void *hel) {
     out->zBufferBitDepths = abi::DDBD_16 | abi::DDBD_24 | abi::DDBD_32;
     out->vidMemTotal = vidMem;
     out->vidMemFree = vidMem;
+    out->maxVisibleOverlays = 8;
+    out->currVisibleOverlays = overlays;
     out->surfaceCaps.caps = abi::DDSCAPS_OFFSCREENPLAIN | abi::DDSCAPS_TEXTURE |
                             abi::DDSCAPS_3DDEVICE | abi::DDSCAPS_PRIMARYSURFACE |
                             abi::DDSCAPS_BACKBUFFER | abi::DDSCAPS_FLIP | abi::DDSCAPS_COMPLEX |
@@ -360,29 +752,42 @@ HRESULT OV_STDCALL drawCreateClipper(void *, u32, void **result, void *) {
   if (!result)
     return E_INVALIDARG;
   *result = nullptr;
-  auto clipper = std::make_unique<ClipperObject>();
-  ClipperObject *raw = clipper.release();
-  raw->face = {&ClipperObject::vtbl, raw};
-  *result = &raw->face;
+  auto clipper = std::make_shared<ClipperObject>();
+  clipper->keeper = clipper;
+  clipper->face = {&ClipperObject::vtbl, clipper.get()};
+  *result = &clipper->face;
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawEnumDisplayModes(void *, u32, abi::SurfaceDesc2 *, void *context,
-                                        HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc2 *, void *)) {
+HRESULT OV_STDCALL drawEnumDisplayModes(void *object, u32 flags, abi::SurfaceDesc2 *desc,
+                                         void *context,
+                                         HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc2 *, void *)) {
+  (void)object;
   if (!callback)
     return S_OK;
   const int modes[][2] = {{640, 480}, {800, 600}, {1024, 768}};
   for (const auto &mode : modes) {
+    if (desc) {
+      if ((desc->flags & abi::DDSD_WIDTH) && desc->width != static_cast<u32>(mode[0]))
+        continue;
+      if ((desc->flags & abi::DDSD_HEIGHT) && desc->height != static_cast<u32>(mode[1]))
+        continue;
+    }
     Surface dummy(mode[0], mode[1], PixelFormat::RGB888);
-    abi::SurfaceDesc2 desc{};
-    fillSurfaceDesc(desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
-    if (callback(&desc, context) != S_OK)
+    abi::SurfaceDesc2 result{};
+    fillSurfaceDesc(result, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+    if (flags & abi::DDEDM_REFRESHRATES) {
+      result.flags |= abi::DDSD_REFRESHRATE;
+      result.refreshRate = 60;
+    }
+    if (callback(&result, context) != S_OK)
       break;
   }
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawGetAvailableVidMem(void *, void *, u32 *total, u32 *free) {
+HRESULT OV_STDCALL drawGetAvailableVidMem(void *object, void *, u32 *total, u32 *free) {
+  (void)object;
   if (total)
     *total = 256u * 1024u * 1024u;
   if (free)
@@ -390,30 +795,49 @@ HRESULT OV_STDCALL drawGetAvailableVidMem(void *, void *, u32 *total, u32 *free)
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawGetSurfaceFromDC(void *, void *, void **surface) {
+HRESULT OV_STDCALL drawGetSurfaceFromDC(void *object, void *dc, void **surface) {
   if (!surface)
     return E_INVALIDARG;
   *surface = nullptr;
-  return E_NOTIMPL;
+  auto state = drawFace(object)->object->state;
+  if (!state || !dc)
+    return E_NOTIMPL;
+  const auto it = state->dcs.find(dc);
+  if (it == state->dcs.end())
+    return E_FAIL;
+  auto owner = it->second.lock();
+  if (!owner) {
+    state->dcs.erase(it);
+    return E_FAIL;
+  }
+  *surface = &owner->face;
+  surfaceAddRef(*surface);
+  return S_OK;
 }
 
 HRESULT OV_STDCALL drawRestoreAllSurfaces(void *) { return S_OK; }
 
-HRESULT OV_STDCALL drawGetDeviceIdentifier4(void *, abi::DeviceIdentifier *id, u32) {
+HRESULT OV_STDCALL drawGetDeviceIdentifier4(void *object, abi::DeviceIdentifier *id, u32) {
   if (!id)
     return E_INVALIDARG;
   std::memset(id, 0, sizeof(*id));
+  auto state = drawFace(object)->object->state;
   std::strncpy(id->driver, "opencode-ddraw", sizeof(id->driver) - 1);
-  std::strncpy(id->description, "OpenVoodoo DirectDraw", sizeof(id->description) - 1);
+  std::string description = std::string("OpenVoodoo DirectDraw (") + kindName(state->kind) +
+                            (hardwareReady(*state) ? ", accelerated" : ", software mirror") + ")";
+  std::strncpy(id->description, description.c_str(), sizeof(id->description) - 1);
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawGetDeviceIdentifier7(void *, abi::DeviceIdentifier2 *id, u32) {
+HRESULT OV_STDCALL drawGetDeviceIdentifier7(void *object, abi::DeviceIdentifier2 *id, u32) {
   if (!id)
     return E_INVALIDARG;
   std::memset(id, 0, sizeof(*id));
+  auto state = drawFace(object)->object->state;
   std::strncpy(id->driver, "opencode-ddraw", sizeof(id->driver) - 1);
-  std::strncpy(id->description, "OpenVoodoo DirectDraw", sizeof(id->description) - 1);
+  std::string description = std::string("OpenVoodoo DirectDraw (") + kindName(state->kind) +
+                            (hardwareReady(*state) ? ", accelerated" : ", software mirror") + ")";
+  std::strncpy(id->description, description.c_str(), sizeof(id->description) - 1);
   return S_OK;
 }
 
@@ -423,7 +847,11 @@ HRESULT OV_STDCALL surfaceQuery(void *object, const Guid &iid, void **result) {
   if (!result)
     return E_INVALIDARG;
   SurfaceObject *surface = surfaceFace(object)->object;
-  *result = (iid == IID_IUnknown || iid == IID_IDirectDrawSurface7) ? &surface->face : nullptr;
+  *result = (iid == IID_IUnknown || iid == IID_IDirectDrawSurface ||
+             iid == IID_IDirectDrawSurface2 || iid == IID_IDirectDrawSurface3 ||
+             iid == IID_IDirectDrawSurface4 || iid == IID_IDirectDrawSurface7)
+                ? &surface->face
+                : nullptr;
   if (*result)
     surfaceAddRef(object);
   return *result ? S_OK : E_NOINTERFACE;
@@ -440,10 +868,11 @@ ULONG OV_STDCALL surfaceRelease(void *object) {
 }
 
 HRESULT OV_STDCALL surfaceBlt(void *object, Rect *dstRect, void *srcObject, Rect *srcRect, u32 flags,
-                              abi::BltFx *fx) {
+                               abi::BltFx *fx) {
   SurfaceObject *dst = surfaceFace(object)->object;
-  const Rect destination = dstRect ? Rect{dstRect->left, dstRect->top, dstRect->right, dstRect->bottom}
-                                   : fullRect(dst->surface);
+  const Rect destination = applyClipper(dst, dstRect ? Rect{dstRect->left, dstRect->top,
+                                                            dstRect->right, dstRect->bottom}
+                                                     : fullRect(dst->surface));
   if (flags & abi::DDBLT_COLORFILL) {
     const u32 color = fx ? fx->value[20] : 0;
     if (dst->surface.format() == PixelFormat::PAL8) {
@@ -454,6 +883,7 @@ HRESULT OV_STDCALL surfaceBlt(void *object, Rect *dstRect, void *srcObject, Rect
     } else {
       dst->surface.fill(destination, makeColor(color));
     }
+    presentSurfaceChange(dst);
     return S_OK;
   }
   if (!srcObject)
@@ -461,26 +891,25 @@ HRESULT OV_STDCALL surfaceBlt(void *object, Rect *dstRect, void *srcObject, Rect
   SurfaceObject *src = surfaceFace(srcObject)->object;
   const Rect source = srcRect ? Rect{srcRect->left, srcRect->top, srcRect->right, srcRect->bottom}
                               : fullRect(src->surface);
-  BlitFlags blit;
-  blit.stretch = true;
-  blit.sourceColorKey = (flags & abi::DDBLT_KEYSRC) != 0;
-  blit.destColorKey = (flags & abi::DDBLT_KEYDEST) != 0;
-  if (flags & abi::DDBLT_KEYSRCOVERRIDE) {
-    blit.sourceColorKey = true;
-    blit.colorKey = fx ? fx->value[23] : 0;
-  } else if (dst->hasSourceKey) {
-    blit.sourceColorKey = true;
-    blit.colorKey = dst->sourceKey.low;
-  }
-  if (flags & abi::DDBLT_ALPHASRCCONSTOVERRIDE) {
-    blit.alphaBlend = true;
-    blit.globalAlpha = static_cast<u8>(fx ? std::min(fx->value[19], 255u) : 255);
-  }
-  return dst->surface.blit(src->surface, source, destination, blit) ? S_OK : E_INVALIDARG;
+  const bool sourceKey = (flags & (abi::DDBLT_KEYSRC | abi::DDBLT_KEYSRCOVERRIDE)) != 0;
+  const bool destKey = (flags & (abi::DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE)) != 0;
+  const abi::ColorKey srcKeyValue =
+      (flags & abi::DDBLT_KEYSRCOVERRIDE) && fx ? abi::ColorKey{fx->value[23], fx->value[24]}
+                                               : src->sourceKey;
+  const abi::ColorKey dstKeyValue =
+      (flags & DDBLT_KEYDESTOVERRIDE) && fx ? abi::ColorKey{fx->value[21], fx->value[22]}
+                                           : dst->destKey;
+  const bool alpha = (flags & abi::DDBLT_ALPHASRCCONSTOVERRIDE) != 0;
+  const u8 globalAlpha =
+      alpha && fx ? static_cast<u8>(std::min(fx->value[19], 255u)) : static_cast<u8>(255);
+  blitPixels(dst->surface, src->surface, source, destination, true, alpha, globalAlpha, sourceKey,
+             srcKeyValue, destKey, dstKeyValue);
+  presentSurfaceChange(dst);
+  return S_OK;
 }
 
 HRESULT OV_STDCALL surfaceBltFast(void *object, u32 x, u32 y, void *srcObject, Rect *srcRect,
-                                  u32 flags) {
+                                   u32 flags) {
   if (!srcObject)
     return E_INVALIDARG;
   SurfaceObject *dst = surfaceFace(object)->object;
@@ -489,16 +918,15 @@ HRESULT OV_STDCALL surfaceBltFast(void *object, u32 x, u32 y, void *srcObject, R
                               : fullRect(src->surface);
   const int width = source.right - source.left;
   const int height = source.bottom - source.top;
-  BlitFlags blit;
-  blit.sourceColorKey = (flags & abi::DDBLTFAST_SRCCOLORKEY) != 0;
-  blit.destColorKey = (flags & abi::DDBLTFAST_DESTCOLORKEY) != 0;
-  blit.colorKey = blit.sourceColorKey && src->hasSourceKey ? src->sourceKey.low : src->destKey.low;
-  const bool ok =
-      dst->surface.blit(src->surface, source,
-                        {static_cast<int>(x), static_cast<int>(y), static_cast<int>(x) + width,
-                         static_cast<int>(y) + height},
-                        blit);
-  return ok ? S_OK : E_INVALIDARG;
+  const bool sourceKey = (flags & abi::DDBLTFAST_SRCCOLORKEY) != 0;
+  const bool destKey = (flags & abi::DDBLTFAST_DESTCOLORKEY) != 0;
+  const Rect destination = applyClipper(dst, {static_cast<int>(x), static_cast<int>(y),
+                                               static_cast<int>(x) + width,
+                                               static_cast<int>(y) + height});
+  blitPixels(dst->surface, src->surface, source, destination, false, false, 255, sourceKey,
+             src->sourceKey, destKey, dst->destKey);
+  presentSurfaceChange(dst);
+  return S_OK;
 }
 
 HRESULT OV_STDCALL surfaceFlip(void *object, void *, u32) {
@@ -506,6 +934,12 @@ HRESULT OV_STDCALL surfaceFlip(void *object, void *, u32) {
   if (!surface->backBuffer)
     return E_NOTIMPL;
   std::swap(surface->surface, surface->backBuffer->surface);
+  std::swap(surface->texture, surface->backBuffer->texture);
+  std::swap(surface->textureValid, surface->backBuffer->textureValid);
+  uploadSurface(surface);
+  uploadSurface(surface->backBuffer.get());
+  if (surface->primary)
+    presentSurfaceChange(surface);
   return S_OK;
 }
 
@@ -520,14 +954,18 @@ HRESULT OV_STDCALL surfaceGetAttached(void *object, abi::Caps2 *caps, void **res
     surfaceAddRef(*result);
     return S_OK;
   }
+  if ((caps->caps & DDSCAPS_FRONTBUFFER) && surface->primary) {
+    *result = &surface->face;
+    surfaceAddRef(*result);
+    return S_OK;
+  }
   return E_NOTIMPL;
 }
 
 HRESULT OV_STDCALL surfaceGetCaps(void *object, abi::Caps2 *caps) {
-  (void)object;
   if (!caps)
     return E_INVALIDARG;
-  caps->caps = abi::DDSCAPS_OFFSCREENPLAIN | abi::DDSCAPS_TEXTURE;
+  caps->caps = surfaceCaps(surfaceFace(object)->object);
   caps->caps2 = caps->caps3 = caps->caps4 = 0;
   return S_OK;
 }
@@ -556,7 +994,7 @@ HRESULT OV_STDCALL surfaceGetColorKey(void *object, u32 flags, abi::ColorKey *ke
 }
 
 HRESULT OV_STDCALL surfaceSetColorKey(void *object, u32 flags, abi::ColorKey *key) {
-  if (!key)
+  if (!key || key->low > key->high)
     return E_INVALIDARG;
   SurfaceObject *surface = surfaceFace(object)->object;
   if (flags & abi::DDCKEY_SRCBLT) {
@@ -575,6 +1013,9 @@ HRESULT OV_STDCALL surfaceSetColorKey(void *object, u32 flags, abi::ColorKey *ke
     surface->destOverlayKey = *key;
     surface->hasDestOverlayKey = true;
   }
+  if (!(flags & (abi::DDCKEY_SRCBLT | abi::DDCKEY_DESTBLT | abi::DDCKEY_SRCOVERLAY |
+                 abi::DDCKEY_DESTOVERLAY)))
+    return E_INVALIDARG;
   return S_OK;
 }
 
@@ -591,14 +1032,26 @@ HRESULT OV_STDCALL surfaceSetOverlayPosition(void *object, abi::LONG x, abi::LON
   SurfaceObject *surface = surfaceFace(object)->object;
   surface->overlayX = x;
   surface->overlayY = y;
+  surface->hasOverlayDst = false;
   return S_OK;
 }
 
 HRESULT OV_STDCALL surfaceUpdateOverlay(void *object, Rect *srcRect, void *, Rect *dstRect, u32 flags,
                                         void *) {
   SurfaceObject *surface = surfaceFace(object)->object;
-  (void)srcRect;
-  (void)dstRect;
+  if (srcRect) {
+    surface->overlaySrc = *srcRect;
+    surface->hasOverlaySrc = true;
+  }
+  if (dstRect) {
+    surface->overlayDst = *dstRect;
+    surface->hasOverlayDst = true;
+  }
+  if (flags & (DDOVER_KEYSRC | DDOVER_KEYSRCOVERRIDE))
+    surface->hasSourceOverlayKey = true;
+  if (flags & (DDOVER_KEYDEST | DDOVER_KEYDESTOVERRIDE))
+    surface->hasDestOverlayKey = true;
+  surface->overlayFlags = flags;
   if (flags & abi::DDOVER_SHOW)
     surface->overlayVisible = true;
   if (flags & abi::DDOVER_HIDE)
@@ -606,18 +1059,35 @@ HRESULT OV_STDCALL surfaceUpdateOverlay(void *object, Rect *srcRect, void *, Rec
   return S_OK;
 }
 
-HRESULT OV_STDCALL surfaceAddOverlayDirtyRect(void *, Rect *) { return S_OK; }
-HRESULT OV_STDCALL surfaceUpdateOverlayDisplay(void *) { return S_OK; }
-HRESULT OV_STDCALL surfaceUpdateOverlayZOrder(void *, u32, void *) { return S_OK; }
+HRESULT OV_STDCALL surfaceAddOverlayDirtyRect(void *, Rect *rect) {
+  return rect ? S_OK : E_INVALIDARG;
+}
+
+HRESULT OV_STDCALL surfaceUpdateOverlayDisplay(void *object, u32 flags) {
+  (void)flags;
+  SurfaceObject *surface = surfaceFace(object)->object;
+  if (!surface->primary)
+    return S_OK;
+  if (auto state = surface->state.lock())
+    compositeOverlays(*state, *surface);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceUpdateOverlayZOrder(void *object, u32, void *reference) {
+  SurfaceObject *surface = surfaceFace(object)->object;
+  surface->overlayZ = reference ? surfaceFace(reference)->object->overlayZ + 1 : 0;
+  return S_OK;
+}
 
 HRESULT OV_STDCALL surfaceGetPalette(void *object, void **result) {
   if (!result)
     return E_INVALIDARG;
+  *result = nullptr;
   SurfaceObject *surface = surfaceFace(object)->object;
   if (!surface->palette)
     return E_FAIL;
   *result = &surface->palette->face;
-  ++surface->palette->refs;
+  surface->palette->refs++;
   return S_OK;
 }
 
@@ -628,6 +1098,7 @@ HRESULT OV_STDCALL surfaceSetPalette(void *object, void *paletteObject) {
   PaletteObject *palette = paletteFace(paletteObject)->object;
   surface->palette = palette->shared_from_this();
   surface->surface.palette = std::make_shared<Palette>(palette->palette);
+  uploadSurface(surface);
   return S_OK;
 }
 
@@ -642,9 +1113,22 @@ HRESULT OV_STDCALL surfaceGetDesc(void *object, abi::SurfaceDesc2 *desc) {
   if (!desc)
     return E_INVALIDARG;
   SurfaceObject *surface = surfaceFace(object)->object;
-  fillSurfaceDesc(*desc, surface->surface,
-                  surface->primary ? abi::DDSCAPS_PRIMARYSURFACE : 0);
+  const u32 descSize = desc->size ? desc->size : static_cast<u32>(sizeof(abi::SurfaceDesc2));
+  if (descSize == sizeof(abi::SurfaceDesc)) {
+    abi::SurfaceDesc legacy{};
+    fillSurfaceDesc1(legacy, surface->surface, surfaceCaps(surface));
+    legacy.surface = surface->surface.pixels();
+    std::memcpy(desc, &legacy, sizeof(legacy));
+    return S_OK;
+  }
+  if (descSize < sizeof(abi::SurfaceDesc2))
+    return E_INVALIDARG;
+  fillSurfaceDesc(*desc, surface->surface, surfaceCaps(surface));
   desc->surface = surface->surface.pixels();
+  if (surface->backBuffer) {
+    desc->flags |= abi::DDSD_BACKBUFFERCOUNT;
+    desc->backBufferCount = 1;
+  }
   return S_OK;
 }
 
@@ -652,12 +1136,172 @@ HRESULT OV_STDCALL surfaceLock(void *object, Rect *rect, abi::SurfaceDesc2 *desc
   if (!desc)
     return E_INVALIDARG;
   SurfaceObject *surface = surfaceFace(object)->object;
-  fillSurfaceDesc(*desc, surface->surface);
   Surface &target = surface->surface;
   const Rect area = rect ? clipRect(*rect, target) : fullRect(target);
+  surface->locked = true;
+  surface->lockedRect = area;
+  const u32 descSize = desc->size ? desc->size : static_cast<u32>(sizeof(abi::SurfaceDesc2));
+  if (descSize == sizeof(abi::SurfaceDesc)) {
+    abi::SurfaceDesc legacy{};
+    fillSurfaceDesc1(legacy, target, surfaceCaps(surface));
+    legacy.surface = area.left < area.right && area.top < area.bottom
+                         ? target.row(area.top) + static_cast<size_t>(area.left) *
+                                                      bytesPerPixel(target.format())
+                         : nullptr;
+    std::memcpy(desc, &legacy, sizeof(legacy));
+    return S_OK;
+  }
+  if (descSize < sizeof(abi::SurfaceDesc2))
+    return E_INVALIDARG;
+  fillSurfaceDesc(*desc, target, surfaceCaps(surface));
   desc->surface = area.left < area.right && area.top < area.bottom
-                      ? target.row(area.top) + static_cast<size_t>(area.left) * bytesPerPixel(target.format())
+                      ? target.row(area.top) + static_cast<size_t>(area.left) *
+                                                   bytesPerPixel(target.format())
                       : nullptr;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceUnlock(void *object, Rect *rect) {
+  SurfaceObject *surface = surfaceFace(object)->object;
+  if (!surface->locked)
+    return DDERR_NOTLOCKED;
+  if (rect)
+    *rect = surface->lockedRect;
+  surface->locked = false;
+  uploadSurface(surface);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceGetDC(void *object, void **dc) {
+  if (!dc)
+    return E_INVALIDARG;
+  SurfaceObject *surface = surfaceFace(object)->object;
+  *dc = &surface->face;
+  if (auto state = surface->state.lock())
+    state->dcs[*dc] = surface->keeper;
+  surfaceAddRef(object);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceReleaseDC(void *object, void *dc) {
+  if (auto state = surfaceFace(object)->object->state.lock()) {
+    const auto it = state->dcs.find(dc);
+    if (it != state->dcs.end())
+      state->dcs.erase(it);
+  }
+  return surfaceRelease(object);
+}
+
+HRESULT OV_STDCALL surfaceGetClipper(void *object, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  SurfaceObject *surface = surfaceFace(object)->object;
+  if (!surface->clipper)
+    return E_FAIL;
+  *result = &surface->clipper->face;
+  clipperAddRef(*result);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceSetClipper(void *object, void *clipperObject) {
+  SurfaceObject *surface = surfaceFace(object)->object;
+  if (!clipperObject) {
+    if (surface->clipper) {
+      auto previous = surface->clipper;
+      surface->clipper.reset();
+      clipperRelease(&previous->face);
+    }
+    return S_OK;
+  }
+  auto clipper = clipperFace(clipperObject)->object->shared_from_this();
+  if (surface->clipper)
+    clipperRelease(&surface->clipper->face);
+  surface->clipper = clipper;
+  clipperAddRef(clipperObject);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceGetBltStatus(void *, u32 flags) {
+  if (!flags || (flags & ~(DDGBS_CANBLT | DDGBS_ISBLTDONE)))
+    return E_INVALIDARG;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceGetFlipStatus(void *, u32 flags) {
+  if (!flags || (flags & ~(DDGFS_CANFLIP | DDGFS_ISFLIPDONE)))
+    return E_INVALIDARG;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceGetDDInterface(void *object, void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  auto state = surfaceFace(object)->object->state.lock();
+  if (!state || !state->drawObject)
+    return E_FAIL;
+  *result = &state->drawObject->face1;
+  drawAddRef(*result);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfacePageLock(void *, u32) { return S_OK; }
+HRESULT OV_STDCALL surfacePageUnlock(void *, u32) { return S_OK; }
+
+HRESULT OV_STDCALL surfaceAddAttached(void *object, void *attachment) {
+  if (!attachment)
+    return E_INVALIDARG;
+  SurfaceObject *surface = surfaceFace(object)->object;
+  SurfaceObject *other = surfaceFace(attachment)->object;
+  if (surface->backBuffer || other->primary)
+    return E_FAIL;
+  surface->backBuffer = other->keeper;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceDeleteAttached(void *object, u32, void *attachment) {
+  if (!attachment)
+    return E_INVALIDARG;
+  SurfaceObject *surface = surfaceFace(object)->object;
+  if (surface->backBuffer && surfaceFace(attachment)->object == surface->backBuffer.get()) {
+    surface->backBuffer.reset();
+    return S_OK;
+  }
+  return E_FAIL;
+}
+
+HRESULT OV_STDCALL surfaceEnumAttached(void *object, void *context,
+                                       HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc2 *, void *)) {
+  if (!callback)
+    return E_INVALIDARG;
+  SurfaceObject *surface = surfaceFace(object)->object;
+  if (surface->backBuffer) {
+    abi::SurfaceDesc2 desc{};
+    fillSurfaceDesc(desc, surface->backBuffer->surface, abi::DDSCAPS_BACKBUFFER);
+    if (callback(&desc, context) != S_OK)
+      return S_OK;
+  }
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceEnumOverlayZOrders(void *object, u32, void *context,
+                                             HRESULT(OV_STDCALL *callback)(abi::SurfaceDesc2 *,
+                                                                           void *)) {
+  if (!callback)
+    return E_INVALIDARG;
+  auto state = surfaceFace(object)->object->state.lock();
+  if (!state)
+    return S_OK;
+  for (const auto &weak : state->surfaces) {
+    auto surface = weak.lock();
+    if (!surface || !surface->overlayVisible)
+      continue;
+    abi::SurfaceDesc2 desc{};
+    fillSurfaceDesc(desc, surface->surface, DDSCAPS_OVERLAY);
+    if (callback(&desc, context) != S_OK)
+      break;
+  }
   return S_OK;
 }
 
@@ -711,7 +1355,7 @@ HRESULT OV_STDCALL paletteQuery(void *object, const Guid &iid, void **result) {
   if (!result)
     return E_INVALIDARG;
   PaletteObject *palette = paletteFace(object)->object;
-  *result = (iid == IID_IUnknown) ? &palette->face : nullptr;
+  *result = (iid == IID_IUnknown || iid == IID_IDirectDrawPalette) ? &palette->face : nullptr;
   if (*result)
     paletteAddRef(object);
   return *result ? S_OK : E_NOINTERFACE;
@@ -759,7 +1403,7 @@ HRESULT OV_STDCALL clipperQuery(void *object, const Guid &iid, void **result) {
   if (!result)
     return E_INVALIDARG;
   ClipperObject *clipper = clipperFace(object)->object;
-  *result = (iid == IID_IUnknown) ? &clipper->face : nullptr;
+  *result = (iid == IID_IUnknown || iid == IID_IDirectDrawClipper) ? &clipper->face : nullptr;
   if (*result)
     clipperAddRef(object);
   return *result ? S_OK : E_NOINTERFACE;
@@ -771,7 +1415,7 @@ ULONG OV_STDCALL clipperRelease(void *object) {
   ClipperObject *clipper = clipperFace(object)->object;
   const ULONG refs = --clipper->refs;
   if (refs == 0)
-    delete clipper;
+    clipper->keeper.reset();
   return refs;
 }
 
@@ -827,11 +1471,11 @@ HRESULT OV_STDCALL drawEnumDisplayModes1(void *, u32 flags, abi::SurfaceDesc *fi
   return S_OK;
 }
 
-HRESULT OV_STDCALL drawGetCaps1(void *, abi::Caps3 *driver, abi::Caps3 *hel) {
+HRESULT OV_STDCALL drawGetCaps1(void *object, abi::Caps3 *driver, abi::Caps3 *hel) {
   constexpr u32 vidMem = 256u * 1024u * 1024u;
-  constexpr u32 caps = abi::DDCAPS_3D | abi::DDCAPS_BLT | abi::DDCAPS_BLTSTRETCH |
-                       abi::DDCAPS_COLORKEY | abi::DDCAPS_ALPHA | abi::DDCAPS_BLTCOLORFILL |
-                       abi::DDCAPS_CANBLTSYSMEM | abi::DDCAPS_GDI | abi::DDCAPS_READSCANLINE;
+  const u32 caps = driverCaps(drawFace(object)->object->state) | abi::DDCAPS_GDI |
+                   abi::DDCAPS_READSCANLINE;
+  const u32 overlays = visibleOverlays(drawFace(object)->object->state);
   for (abi::Caps3 *out : {driver, hel}) {
     if (!out)
       continue;
@@ -849,6 +1493,8 @@ HRESULT OV_STDCALL drawGetCaps1(void *, abi::Caps3 *driver, abi::Caps3 *hel) {
     out->zBufferBitDepths = abi::DDBD_16 | abi::DDBD_24 | abi::DDBD_32;
     out->vidMemTotal = vidMem;
     out->vidMemFree = vidMem;
+    out->maxVisibleOverlays = 8;
+    out->currVisibleOverlays = overlays;
     out->surfaceCaps = abi::DDSCAPS_OFFSCREENPLAIN | abi::DDSCAPS_TEXTURE |
                        abi::DDSCAPS_3DDEVICE | abi::DDSCAPS_PRIMARYSURFACE |
                        abi::DDSCAPS_BACKBUFFER | abi::DDSCAPS_FLIP | abi::DDSCAPS_COMPLEX |
@@ -862,7 +1508,7 @@ HRESULT OV_STDCALL drawGetDisplayMode1(void *object, abi::SurfaceDesc *desc) {
   if (!desc || desc->size < sizeof(*desc))
     return E_INVALIDARG;
   DrawObject *draw = drawFace(object)->object;
-  Surface dummy(draw->width, draw->height, displayFormat(draw->bpp));
+  Surface dummy(draw->state->width, draw->state->height, displayFormat(draw->state->bpp));
   fillSurfaceDesc1(*desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
   return S_OK;
 }
@@ -912,9 +1558,9 @@ HRESULT OV_STDCALL drawInitialize1(void *, ov::Guid *) { return abi::DDERR_ALREA
 
 HRESULT OV_STDCALL drawRestoreDisplayMode1(void *object) {
   DrawObject *draw = drawFace(object)->object;
-  draw->width = 640;
-  draw->height = 480;
-  draw->bpp = 32;
+  draw->state->width = 640;
+  draw->state->height = 480;
+  draw->state->bpp = 32;
   return S_OK;
 }
 
@@ -968,29 +1614,42 @@ void initVtables() {
     set<0>(*table, drawQuery);
     set<1>(*table, drawAddRef);
     set<2>(*table, drawRelease);
+    set<3>(*table, drawCompact1);
     set<4>(*table, drawCreateClipper);
     set<5>(*table, drawCreatePalette);
     set<6>(*table, drawCreateSurface);
+    set<7>(*table, drawDuplicateSurface);
+    set<10>(*table, drawFlipToGDISurface1);
+    set<13>(*table, drawGetFourCCCodes1);
+    set<14>(*table, drawGetGDISurface1);
+    set<15>(*table, drawGetMonitorFrequency1);
+    set<16>(*table, drawGetScanLine1);
+    set<17>(*table, drawGetVerticalBlankStatus1);
+    set<18>(*table, drawInitialize1);
+    set<19>(*table, drawRestoreDisplayMode1);
+    set<22>(*table, drawWaitForVerticalBlank1);
   }
-  set<3>(DrawObject::vtbl1, drawCompact1);
-  set<8>(DrawObject::vtbl1, drawEnumDisplayModes1);
-  set<8>(DrawObject::vtbl7, drawEnumDisplayModes);
+  for (Vtbl *table : {&DrawObject::vtbl1, &DrawObject::vtbl2, &DrawObject::vtbl3})
+    set<8>(*table, drawEnumDisplayModes1);
+  for (Vtbl *table : {&DrawObject::vtbl4, &DrawObject::vtbl7})
+    set<8>(*table, drawEnumDisplayModes);
+  for (Vtbl *table : {&DrawObject::vtbl1, &DrawObject::vtbl2, &DrawObject::vtbl3})
+    set<9>(*table, drawEnumSurfaces1);
+  for (Vtbl *table : {&DrawObject::vtbl4, &DrawObject::vtbl7})
+    set<9>(*table, drawEnumSurfaces);
   set<10>(DrawObject::vtbl1, drawFlipToGDISurface1);
   set<11>(DrawObject::vtbl1, drawGetCaps1);
   for (Vtbl *table : {&DrawObject::vtbl2, &DrawObject::vtbl3, &DrawObject::vtbl4,
                       &DrawObject::vtbl7})
     set<11>(*table, drawGetCaps);
-  set<12>(DrawObject::vtbl1, drawGetDisplayMode1);
-  set<12>(DrawObject::vtbl7, drawGetDisplayMode);
-  set<13>(DrawObject::vtbl1, drawGetFourCCCodes1);
-  set<14>(DrawObject::vtbl1, drawGetGDISurface1);
-  set<15>(DrawObject::vtbl1, drawGetMonitorFrequency1);
-  set<16>(DrawObject::vtbl1, drawGetScanLine1);
-  set<17>(DrawObject::vtbl1, drawGetVerticalBlankStatus1);
-  set<18>(DrawObject::vtbl1, drawInitialize1);
-  set<19>(DrawObject::vtbl1, drawRestoreDisplayMode1);
-  set<20>(DrawObject::vtbl1, drawSetCooperativeLevel1);
-  set<20>(DrawObject::vtbl7, drawSetCooperativeLevel);
+  for (Vtbl *table : {&DrawObject::vtbl1, &DrawObject::vtbl2, &DrawObject::vtbl3})
+    set<12>(*table, drawGetDisplayMode1);
+  for (Vtbl *table : {&DrawObject::vtbl4, &DrawObject::vtbl7})
+    set<12>(*table, drawGetDisplayMode);
+  for (Vtbl *table : {&DrawObject::vtbl1, &DrawObject::vtbl2, &DrawObject::vtbl3})
+    set<20>(*table, drawSetCooperativeLevel1);
+  for (Vtbl *table : {&DrawObject::vtbl4, &DrawObject::vtbl7})
+    set<20>(*table, drawSetCooperativeLevel);
   set<21>(DrawObject::vtbl1, drawSetDisplayMode1);
   for (Vtbl *table : {&DrawObject::vtbl2, &DrawObject::vtbl3, &DrawObject::vtbl4,
                       &DrawObject::vtbl7})
@@ -1015,26 +1674,40 @@ void initVtables() {
   set<0>(SurfaceObject::vtbl, surfaceQuery);
   set<1>(SurfaceObject::vtbl, surfaceAddRef);
   set<2>(SurfaceObject::vtbl, surfaceRelease);
+  set<3>(SurfaceObject::vtbl, surfaceAddAttached);
   set<4>(SurfaceObject::vtbl, surfaceAddOverlayDirtyRect);
   set<5>(SurfaceObject::vtbl, surfaceBlt);
   set<7>(SurfaceObject::vtbl, surfaceBltFast);
+  set<8>(SurfaceObject::vtbl, surfaceDeleteAttached);
+  set<9>(SurfaceObject::vtbl, surfaceEnumAttached);
+  set<10>(SurfaceObject::vtbl, surfaceEnumOverlayZOrders);
   set<11>(SurfaceObject::vtbl, surfaceFlip);
   set<12>(SurfaceObject::vtbl, surfaceGetAttached);
+  set<13>(SurfaceObject::vtbl, surfaceGetBltStatus);
   set<14>(SurfaceObject::vtbl, surfaceGetCaps);
+  set<15>(SurfaceObject::vtbl, surfaceGetClipper);
   set<16>(SurfaceObject::vtbl, surfaceGetColorKey);
+  set<17>(SurfaceObject::vtbl, surfaceGetDC);
+  set<18>(SurfaceObject::vtbl, surfaceGetFlipStatus);
   set<19>(SurfaceObject::vtbl, surfaceGetOverlayPosition);
   set<20>(SurfaceObject::vtbl, surfaceGetPalette);
   set<21>(SurfaceObject::vtbl, surfaceGetPixelFormat);
   set<22>(SurfaceObject::vtbl, surfaceGetDesc);
   set<24>(SurfaceObject::vtbl, surfaceIsLost);
   set<25>(SurfaceObject::vtbl, surfaceLock);
+  set<26>(SurfaceObject::vtbl, surfaceReleaseDC);
   set<27>(SurfaceObject::vtbl, surfaceRestore);
+  set<28>(SurfaceObject::vtbl, surfaceSetClipper);
   set<29>(SurfaceObject::vtbl, surfaceSetColorKey);
   set<30>(SurfaceObject::vtbl, surfaceSetOverlayPosition);
   set<31>(SurfaceObject::vtbl, surfaceSetPalette);
+  set<32>(SurfaceObject::vtbl, surfaceUnlock);
   set<33>(SurfaceObject::vtbl, surfaceUpdateOverlay);
   set<34>(SurfaceObject::vtbl, surfaceUpdateOverlayDisplay);
   set<35>(SurfaceObject::vtbl, surfaceUpdateOverlayZOrder);
+  set<36>(SurfaceObject::vtbl, surfaceGetDDInterface);
+  set<37>(SurfaceObject::vtbl, surfacePageLock);
+  set<38>(SurfaceObject::vtbl, surfacePageUnlock);
   set<40>(SurfaceObject::vtbl, surfaceSetPrivateData);
   set<41>(SurfaceObject::vtbl, surfaceGetPrivateData);
   set<45>(SurfaceObject::vtbl, surfaceSetPriority);
@@ -1074,6 +1747,51 @@ namespace {
 ov::ddraw::DrawObject *createDrawObject() {
   ov::ddraw::initVtables();
   auto *draw = new ov::ddraw::DrawObject();
+  auto state = std::make_shared<ov::ddraw::DrawState>();
+  const ov::BackendDesc desc{state->width, state->height, ov::PixelFormat::ARGB8888};
+  auto tryBackend = [&](std::unique_ptr<ov::Backend> candidate, ov::BackendKind candidateKind,
+                        const char *candidateReason) {
+    if (!candidate)
+      return false;
+    if (candidate->initialize(desc) != ov::Status::Ok || !candidate->available()) {
+      const char *failure = candidate->unavailableReason();
+      state->reason = failure ? failure : candidateReason;
+      return false;
+    }
+    state->backend = std::move(candidate);
+    state->kind = candidateKind;
+    state->backendInitialized = true;
+    state->hardwareUsable = candidateKind != ov::BackendKind::Software;
+    if (!state->hardwareUsable)
+      state->reason = candidateReason;
+    return true;
+  };
+  const char *reason = nullptr;
+  if (&ov::ddraw::createInjectedBackend) {
+    ov::BackendKind injectedKind = ov::BackendKind::Software;
+    const char *injectedReason = nullptr;
+    auto injected = ov::ddraw::createInjectedBackend(&injectedKind, &injectedReason);
+    tryBackend(std::move(injected), injectedKind, injectedReason);
+  }
+  if (!state->backendInitialized && &ov::createBestBackend) {
+    ov::BackendKind selected = ov::BackendKind::Software;
+    reason = nullptr;
+    auto preferred = ov::createBestBackend(&selected, &reason);
+    tryBackend(std::move(preferred), selected, reason);
+  }
+  if (!state->backendInitialized && &ov::createBackend) {
+    auto fallback = ov::createBackend(ov::BackendKind::Software);
+    tryBackend(std::move(fallback), ov::BackendKind::Software, reason ? reason : "software fallback");
+  }
+  if (state->backendInitialized && state->backend) {
+    auto quad = ov::ddraw::fullQuad();
+    ov::u64 buffer = 0;
+    if (state->backend->createBuffer(quad.data(), quad.size() * sizeof(ov::BackendVertex),
+                                     &buffer) == ov::Status::Ok)
+      state->quadBuffer = buffer;
+  }
+  state->drawObject = draw;
+  draw->state = state;
   draw->face1 = {&ov::ddraw::DrawObject::vtbl1, draw};
   draw->face2 = {&ov::ddraw::DrawObject::vtbl2, draw};
   draw->face3 = {&ov::ddraw::DrawObject::vtbl3, draw};
@@ -1128,8 +1846,9 @@ extern "C" OV_EXPORT ov::HRESULT OV_STDCALL DirectDrawCreateClipper(ov::u32 flag
   if (!result)
     return ov::E_INVALIDARG;
   ov::ddraw::initVtables();
-  auto *clipper = new ov::ddraw::ClipperObject();
-  clipper->face = {&ov::ddraw::ClipperObject::vtbl, clipper};
+  auto clipper = std::make_shared<ov::ddraw::ClipperObject>();
+  clipper->keeper = clipper;
+  clipper->face = {&ov::ddraw::ClipperObject::vtbl, clipper.get()};
   *result = &clipper->face;
 
   return ov::S_OK;
