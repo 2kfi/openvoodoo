@@ -63,6 +63,21 @@ target_link_libraries(ov_d3d11_tests PRIVATE openvoodoo ov_core)
 target_compile_options(ov_d3d11_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME d3d11 COMMAND ov_d3d11_tests)
 
+add_executable(ov_d3d7_tests tests/test_d3d7.cpp)
+target_link_libraries(ov_d3d7_tests PRIVATE openvoodoo ov_core)
+target_compile_options(ov_d3d7_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME d3d7 COMMAND ov_d3d7_tests)
+
+add_executable(ov_d3d8_tests tests/test_d3d8.cpp)
+target_link_libraries(ov_d3d8_tests PRIVATE openvoodoo ov_core)
+target_compile_options(ov_d3d8_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME d3d8 COMMAND ov_d3d8_tests)
+
+add_executable(ov_d3d9_tests tests/test_d3d9.cpp)
+target_link_libraries(ov_d3d9_tests PRIVATE openvoodoo ov_core)
+target_compile_options(ov_d3d9_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME d3d9 COMMAND ov_d3d9_tests)
+
 add_executable(ov_ddraw_tests tests/test_ddraw.cpp)
 target_link_libraries(ov_ddraw_tests PRIVATE openvoodoo ov_core)
 target_compile_options(ov_ddraw_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
