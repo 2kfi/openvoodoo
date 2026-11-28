@@ -38,6 +38,37 @@ struct Caps2 {
   u32 caps4;
 };
 
+// Common prefix shared by DDCAPS_DX3/5/6/7; safe to fill for any version.
+struct Caps {
+  u32 size;
+  u32 caps;
+  u32 caps2;
+  u32 colorKeyCaps;
+  u32 fxCaps;
+  u32 fxAlphaCaps;
+  u32 palCaps;
+  u32 stereoCaps;
+  u32 alphaBltConstBitDepths;
+  u32 alphaBltPixelBitDepths;
+  u32 alphaBltSurfaceBitDepths;
+  u32 alphaOverlayConstBitDepths;
+  u32 alphaOverlayPixelBitDepths;
+  u32 alphaOverlaySurfaceBitDepths;
+  u32 zBufferBitDepths;
+  u32 vidMemTotal;
+  u32 vidMemFree;
+  u32 maxVisibleOverlays;
+  u32 currVisibleOverlays;
+  u32 numFourCCCodes;
+  u32 alignBoundarySrc;
+  u32 alignSizeSrc;
+  u32 alignBoundaryDest;
+  u32 alignSizeDest;
+  u32 alignStrideAlign;
+  u32 rops[8];
+  Caps2 surfaceCaps;
+};
+
 struct PixelFormat {
   u32 size;
   u32 flags;
@@ -127,9 +158,30 @@ constexpr u32 DDBLTFAST_DESTCOLORKEY = 0x00000002;
 
 constexpr u32 DDCKEY_SRCBLT = 0x00000008;
 constexpr u32 DDCKEY_DESTBLT = 0x00000002;
+constexpr u32 DDCKEY_SRCOVERLAY = 0x00000010;
+constexpr u32 DDCKEY_DESTOVERLAY = 0x00000004;
+constexpr u32 DDOVER_HIDE = 0x00000200;
+constexpr u32 DDOVER_SHOW = 0x00004000;
 
 constexpr u32 DDSCL_NORMAL = 0x00000008;
 constexpr u32 DDSCL_FULLSCREEN = 0x00000001;
+
+constexpr u32 DDCAPS_3D = 0x00000001;
+constexpr u32 DDCAPS_BLT = 0x00000040;
+constexpr u32 DDCAPS_BLTSTRETCH = 0x00000200;
+constexpr u32 DDCAPS_COLORKEY = 0x00400000;
+constexpr u32 DDCAPS_ALPHA = 0x00800000;
+constexpr u32 DDCAPS_NOHARDWARE = 0x02000000;
+constexpr u32 DDCAPS_BLTCOLORFILL = 0x04000000;
+constexpr u32 DDCAPS_CANBLTSYSMEM = 0x80000000;
+constexpr u32 DDCKEYCAPS_SRCBLT = 0x00000200;
+constexpr u32 DDCKEYCAPS_DESTBLT = 0x00000001;
+constexpr u32 DDFXCAPS_BLTALPHA = 0x00000001;
+constexpr u32 DDFXCAPS_BLTSTRETCHX = 0x00004000;
+constexpr u32 DDFXCAPS_BLTSTRETCHY = 0x00010000;
+constexpr u32 DDBD_16 = 0x00000400;
+constexpr u32 DDBD_24 = 0x00000200;
+constexpr u32 DDBD_32 = 0x00000100;
 
 } // namespace abi
 

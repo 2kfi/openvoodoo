@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <unordered_map>
 
 namespace ov {
 namespace d3d {
@@ -52,6 +53,12 @@ struct BufferObject {
   std::shared_ptr<BufferObject> keeper;
 };
 
+struct SavedState {
+  DWORD states[512];
+  DWORD stageStates[16][33];
+  DWORD fvf;
+};
+
 struct DeviceObject {
   static Vtbl vtbl7;
   static Vtbl vtbl8;
@@ -68,6 +75,9 @@ struct DeviceObject {
   DWORD stageStates[16][33] = {};
   DWORD fvf = 0;
   UINT stride = 0;
+  std::unordered_map<DWORD, SavedState> stateBlocks;
+  DWORD nextStateBlock = 1;
+  bool recording = false;
   DeviceObject() : target(640, 480, PixelFormat::ARGB8888), raster(target) {}
 };
 
@@ -415,6 +425,69 @@ HRESULT OV_STDCALL deviceGetTextureStageState(void *face, DWORD stage, DWORD sta
   return S_OK;
 }
 
+void captureState(const DeviceObject *device, SavedState &out) {
+  std::memcpy(out.states, device->states, sizeof(out.states));
+  std::memcpy(out.stageStates, device->stageStates, sizeof(out.stageStates));
+  out.fvf = device->fvf;
+}
+
+void applyState(DeviceObject *device, const SavedState &in) {
+  std::memcpy(device->states, in.states, sizeof(device->states));
+  std::memcpy(device->stageStates, in.stageStates, sizeof(device->stageStates));
+  device->fvf = in.fvf;
+}
+
+HRESULT OV_STDCALL deviceBeginStateBlock(void *face) {
+  asDevice(face)->recording = true;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceEndStateBlock(void *face, DWORD *handle) {
+  if (!handle)
+    return E_INVALIDARG;
+  *handle = 0;
+  DeviceObject *device = asDevice(face);
+  if (!device->recording)
+    return E_FAIL;
+  const DWORD id = device->nextStateBlock++;
+  captureState(device, device->stateBlocks[id]);
+  device->recording = false;
+  *handle = id;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceCreateStateBlock(void *face, DWORD, DWORD *handle) {
+  if (!handle)
+    return E_INVALIDARG;
+  DeviceObject *device = asDevice(face);
+  const DWORD id = device->nextStateBlock++;
+  captureState(device, device->stateBlocks[id]);
+  *handle = id;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceApplyStateBlock(void *face, DWORD handle) {
+  DeviceObject *device = asDevice(face);
+  const auto it = device->stateBlocks.find(handle);
+  if (it == device->stateBlocks.end())
+    return E_INVALIDARG;
+  applyState(device, it->second);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceCaptureStateBlock(void *face, DWORD handle) {
+  DeviceObject *device = asDevice(face);
+  const auto it = device->stateBlocks.find(handle);
+  if (it == device->stateBlocks.end())
+    return E_INVALIDARG;
+  captureState(device, it->second);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceDeleteStateBlock(void *face, DWORD handle) {
+  return asDevice(face)->stateBlocks.erase(handle) ? S_OK : E_INVALIDARG;
+}
+
 HRESULT setStreamSource(void *face, void *stream, UINT stride) {
   DeviceObject *device = asDevice(face);
   device->stream.reset();
@@ -532,6 +605,50 @@ HRESULT OV_STDCALL deviceDrawPrimitive7(void *face, DWORD primitiveType, DWORD f
   return drawVertices(device, data, 0, primitiveType, count, fvf, available)
              ? S_OK
              : abi::D3DERR_INVALIDCALL;
+}
+
+HRESULT OV_STDCALL deviceDrawPrimitiveVB(void *face, DWORD primitiveType, void *vbFace,
+                                         DWORD startVertex, DWORD count, DWORD) {
+  if (!vbFace || !count)
+    return abi::D3DERR_INVALIDCALL;
+  BufferObject *buffer = asBuffer(vbFace);
+  const size_t stride = fvfStride(buffer->fvf);
+  if (stride == 0 || startVertex > buffer->bytes.size() / stride)
+    return abi::D3DERR_INVALIDCALL;
+  const size_t offset = static_cast<size_t>(startVertex) * stride;
+  return drawVertices(asDevice(face), buffer->bytes.data() + offset, stride, primitiveType, count,
+                      buffer->fvf, buffer->bytes.size() - offset)
+             ? S_OK
+             : abi::D3DERR_INVALIDCALL;
+}
+
+HRESULT OV_STDCALL deviceDrawIndexedPrimitiveVB(void *face, DWORD primitiveType, void *vbFace,
+                                                DWORD startVertex, DWORD count, u16 *indices,
+                                                DWORD indexCount, DWORD) {
+  if (!vbFace || !indices || !indexCount)
+    return abi::D3DERR_INVALIDCALL;
+  BufferObject *buffer = asBuffer(vbFace);
+  const size_t stride = fvfStride(buffer->fvf);
+  if (stride == 0)
+    return abi::D3DERR_INVALIDCALL;
+  const size_t total = buffer->bytes.size() / stride;
+  if (startVertex > total || count > total - startVertex)
+    return abi::D3DERR_INVALIDCALL;
+  const u8 *base = buffer->bytes.data() + static_cast<size_t>(startVertex) * stride;
+  std::vector<Vertex> vertices;
+  vertices.reserve(indexCount);
+  for (DWORD i = 0; i < indexCount; ++i) {
+    if (indices[i] >= count)
+      return abi::D3DERR_INVALIDCALL;
+    vertices.push_back(decodeFvfVertex(base + static_cast<size_t>(indices[i]) * stride, buffer->fvf));
+  }
+  DeviceObject *device = asDevice(face);
+  if (primitiveType == abi::D3DPT_POINTLIST || primitiveType == abi::D3DPT_LINELIST ||
+      primitiveType == abi::D3DPT_LINESTRIP)
+    device->raster.drawLines(vertices.data(), vertices.size());
+  else
+    device->raster.drawTriangles(vertices.data(), vertices.size());
+  return S_OK;
 }
 
 HRESULT OV_STDCALL deviceDrawPrimitive(void *face, DWORD primitiveType, DWORD startVertex,
@@ -903,9 +1020,17 @@ void initVtables() {
   set<15>(DeviceObject::vtbl7, deviceGetViewport);
   set<20>(DeviceObject::vtbl7, deviceSetRenderState);
   set<21>(DeviceObject::vtbl7, deviceGetRenderState);
+  set<22>(DeviceObject::vtbl7, deviceBeginStateBlock);
+  set<23>(DeviceObject::vtbl7, deviceEndStateBlock);
   set<25>(DeviceObject::vtbl7, deviceDrawPrimitive7);
+  set<31>(DeviceObject::vtbl7, deviceDrawPrimitiveVB);
+  set<32>(DeviceObject::vtbl7, deviceDrawIndexedPrimitiveVB);
   set<34>(DeviceObject::vtbl7, deviceGetTexture);
   set<35>(DeviceObject::vtbl7, deviceSetTexture);
+  set<39>(DeviceObject::vtbl7, deviceApplyStateBlock);
+  set<40>(DeviceObject::vtbl7, deviceCaptureStateBlock);
+  set<41>(DeviceObject::vtbl7, deviceDeleteStateBlock);
+  set<42>(DeviceObject::vtbl7, deviceCreateStateBlock);
   set<6>(DeviceObject::vtbl8, deviceGetD3D);
   set<7>(DeviceObject::vtbl8, deviceGetCaps);
   set<8>(DeviceObject::vtbl8, deviceDisplayMode);

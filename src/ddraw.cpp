@@ -81,6 +81,13 @@ struct SurfaceObject {
   u32 priority = 0;
   u32 lod = 0;
   bool primary = false;
+  abi::ColorKey sourceOverlayKey{};
+  abi::ColorKey destOverlayKey{};
+  bool hasSourceOverlayKey = false;
+  bool hasDestOverlayKey = false;
+  int overlayX = 0;
+  int overlayY = 0;
+  bool overlayVisible = false;
   std::shared_ptr<SurfaceObject> keeper;
 };
 
@@ -260,11 +267,33 @@ HRESULT OV_STDCALL drawSetDisplayMode1(void *object, u32 width, u32 height, u32)
 }
 
 HRESULT OV_STDCALL drawGetCaps(void *, void *driver, void *hel) {
-  for (void *caps : {driver, hel}) {
-    if (!caps)
+  constexpr u32 vidMem = 256u * 1024u * 1024u;
+  constexpr u32 caps = abi::DDCAPS_3D | abi::DDCAPS_BLT | abi::DDCAPS_BLTSTRETCH |
+                       abi::DDCAPS_COLORKEY | abi::DDCAPS_ALPHA | abi::DDCAPS_BLTCOLORFILL |
+                       abi::DDCAPS_CANBLTSYSMEM;
+  for (void *memory : {driver, hel}) {
+    if (!memory)
       continue;
-    const u32 size = std::min(*static_cast<u32 *>(caps), 1024u);
-    std::memset(caps, 0, size);
+    auto *out = static_cast<abi::Caps *>(memory);
+    const u32 size = out->size;
+    std::memset(out, 0, std::min(size, 1024u));
+    out->size = size;
+    if (size < sizeof(abi::Caps))
+      continue;
+    out->caps = caps;
+    out->colorKeyCaps = abi::DDCKEYCAPS_SRCBLT | abi::DDCKEYCAPS_DESTBLT;
+    out->fxCaps = abi::DDFXCAPS_BLTALPHA | abi::DDFXCAPS_BLTSTRETCHX | abi::DDFXCAPS_BLTSTRETCHY;
+    out->fxAlphaCaps = abi::DDFXCAPS_BLTALPHA;
+    out->palCaps = abi::DDPCAPS_8BIT | abi::DDPCAPS_4BIT | abi::DDPCAPS_1BIT |
+                   abi::DDPCAPS_2BIT | abi::DDPCAPS_ALLOW256;
+    out->zBufferBitDepths = abi::DDBD_16 | abi::DDBD_24 | abi::DDBD_32;
+    out->vidMemTotal = vidMem;
+    out->vidMemFree = vidMem;
+    out->surfaceCaps.caps = abi::DDSCAPS_OFFSCREENPLAIN | abi::DDSCAPS_TEXTURE |
+                            abi::DDSCAPS_3DDEVICE | abi::DDSCAPS_PRIMARYSURFACE |
+                            abi::DDSCAPS_BACKBUFFER | abi::DDSCAPS_FLIP | abi::DDSCAPS_COMPLEX |
+                            abi::DDSCAPS_ZBUFFER | abi::DDSCAPS_PALETTE;
+    out->rops[0] = ~0u;
   }
   return S_OK;
 }
@@ -457,6 +486,14 @@ HRESULT OV_STDCALL surfaceGetColorKey(void *object, u32 flags, abi::ColorKey *ke
     *key = surface->destKey;
     return surface->hasDestKey ? S_OK : E_FAIL;
   }
+  if (flags & abi::DDCKEY_SRCOVERLAY) {
+    *key = surface->sourceOverlayKey;
+    return surface->hasSourceOverlayKey ? S_OK : E_FAIL;
+  }
+  if (flags & abi::DDCKEY_DESTOVERLAY) {
+    *key = surface->destOverlayKey;
+    return surface->hasDestOverlayKey ? S_OK : E_FAIL;
+  }
   return E_INVALIDARG;
 }
 
@@ -472,8 +509,48 @@ HRESULT OV_STDCALL surfaceSetColorKey(void *object, u32 flags, abi::ColorKey *ke
     surface->destKey = *key;
     surface->hasDestKey = true;
   }
+  if (flags & abi::DDCKEY_SRCOVERLAY) {
+    surface->sourceOverlayKey = *key;
+    surface->hasSourceOverlayKey = true;
+  }
+  if (flags & abi::DDCKEY_DESTOVERLAY) {
+    surface->destOverlayKey = *key;
+    surface->hasDestOverlayKey = true;
+  }
   return S_OK;
 }
+
+HRESULT OV_STDCALL surfaceGetOverlayPosition(void *object, abi::LONG *x, abi::LONG *y) {
+  if (!x || !y)
+    return E_INVALIDARG;
+  SurfaceObject *surface = surfaceFace(object)->object;
+  *x = surface->overlayX;
+  *y = surface->overlayY;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceSetOverlayPosition(void *object, abi::LONG x, abi::LONG y) {
+  SurfaceObject *surface = surfaceFace(object)->object;
+  surface->overlayX = x;
+  surface->overlayY = y;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceUpdateOverlay(void *object, Rect *srcRect, void *, Rect *dstRect, u32 flags,
+                                        void *) {
+  SurfaceObject *surface = surfaceFace(object)->object;
+  (void)srcRect;
+  (void)dstRect;
+  if (flags & abi::DDOVER_SHOW)
+    surface->overlayVisible = true;
+  if (flags & abi::DDOVER_HIDE)
+    surface->overlayVisible = false;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL surfaceAddOverlayDirtyRect(void *, Rect *) { return S_OK; }
+HRESULT OV_STDCALL surfaceUpdateOverlayDisplay(void *) { return S_OK; }
+HRESULT OV_STDCALL surfaceUpdateOverlayZOrder(void *, u32, void *) { return S_OK; }
 
 HRESULT OV_STDCALL surfaceGetPalette(void *object, void **result) {
   if (!result)
@@ -689,12 +766,14 @@ void initVtables() {
   set<0>(SurfaceObject::vtbl, surfaceQuery);
   set<1>(SurfaceObject::vtbl, surfaceAddRef);
   set<2>(SurfaceObject::vtbl, surfaceRelease);
+  set<4>(SurfaceObject::vtbl, surfaceAddOverlayDirtyRect);
   set<5>(SurfaceObject::vtbl, surfaceBlt);
   set<7>(SurfaceObject::vtbl, surfaceBltFast);
   set<11>(SurfaceObject::vtbl, surfaceFlip);
   set<12>(SurfaceObject::vtbl, surfaceGetAttached);
   set<14>(SurfaceObject::vtbl, surfaceGetCaps);
   set<16>(SurfaceObject::vtbl, surfaceGetColorKey);
+  set<19>(SurfaceObject::vtbl, surfaceGetOverlayPosition);
   set<20>(SurfaceObject::vtbl, surfaceGetPalette);
   set<21>(SurfaceObject::vtbl, surfaceGetPixelFormat);
   set<22>(SurfaceObject::vtbl, surfaceGetDesc);
@@ -702,7 +781,11 @@ void initVtables() {
   set<25>(SurfaceObject::vtbl, surfaceLock);
   set<27>(SurfaceObject::vtbl, surfaceRestore);
   set<29>(SurfaceObject::vtbl, surfaceSetColorKey);
+  set<30>(SurfaceObject::vtbl, surfaceSetOverlayPosition);
   set<31>(SurfaceObject::vtbl, surfaceSetPalette);
+  set<33>(SurfaceObject::vtbl, surfaceUpdateOverlay);
+  set<34>(SurfaceObject::vtbl, surfaceUpdateOverlayDisplay);
+  set<35>(SurfaceObject::vtbl, surfaceUpdateOverlayZOrder);
   set<40>(SurfaceObject::vtbl, surfaceSetPrivateData);
   set<41>(SurfaceObject::vtbl, surfaceGetPrivateData);
   set<45>(SurfaceObject::vtbl, surfaceSetPriority);

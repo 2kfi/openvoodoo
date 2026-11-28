@@ -480,6 +480,184 @@ void testD3dAbi() {
   CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
 }
 
+void testD3d7VertexBuffer() {
+  using Create7 = ov::HRESULT (*)(void *, void *, void *, void **);
+  using CreateVB7 = ov::HRESULT (*)(void *, void *, void **, ov::DWORD);
+  using Lock7 = ov::HRESULT (*)(void *, ov::DWORD, void **, ov::DWORD *);
+  using Unlock7 = ov::HRESULT (*)(void *);
+  using DrawVB = ov::HRESULT (*)(void *, ov::DWORD, void *, ov::DWORD, ov::DWORD, ov::DWORD);
+  using DrawIndexedVB = ov::HRESULT (*)(void *, ov::DWORD, void *, ov::DWORD, ov::DWORD, ov::u16 *,
+                                        ov::DWORD, ov::DWORD);
+  using Release = ov::ULONG (*)(void *);
+
+  struct VBDesc7 {
+    ov::u32 size;
+    ov::u32 caps;
+    ov::u32 fvf;
+    ov::u32 numVertices;
+  };
+
+  void *d3d7 = ov::Direct3DCreate7(0);
+  CHECK(d3d7 != nullptr);
+  void *device7 = nullptr;
+  CHECK(method<Create7>(d3d7, 4)(d3d7, nullptr, nullptr, &device7) == ov::S_OK);
+
+  VBDesc7 desc{sizeof(VBDesc7), 0, ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE, 3};
+  void *vb = nullptr;
+  CHECK(method<CreateVB7>(d3d7, 5)(d3d7, &desc, &vb, 0) == ov::S_OK);
+  void *bytes = nullptr;
+  CHECK(method<Lock7>(vb, 3)(vb, 0, &bytes, nullptr) == ov::S_OK);
+  const float triangle[12] = {-1, -1, 0, 0xffff0000, 1, -1, 0, 0xffff0000, 0, 1, 0, 0xffff0000};
+  std::memcpy(bytes, triangle, sizeof(triangle));
+  CHECK(method<Unlock7>(vb, 4)(vb) == ov::S_OK);
+
+  CHECK(method<DrawVB>(device7, 31)(device7, ov::abi::D3DPT_TRIANGLELIST, vb, 0, 3, 0) == ov::S_OK);
+  CHECK(method<DrawVB>(device7, 31)(device7, ov::abi::D3DPT_TRIANGLELIST, vb, 2, 3, 0) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  ov::u16 indices[3] = {0, 1, 2};
+  CHECK(method<DrawIndexedVB>(device7, 32)(device7, ov::abi::D3DPT_TRIANGLELIST, vb, 0, 3, indices,
+                                           3, 0) == ov::S_OK);
+  ov::u16 badIndices[3] = {0, 1, 9};
+  CHECK(method<DrawIndexedVB>(device7, 32)(device7, ov::abi::D3DPT_TRIANGLELIST, vb, 0, 3,
+                                           badIndices, 3, 0) == ov::abi::D3DERR_INVALIDCALL);
+
+  CHECK(method<Release>(vb, 2)(vb) == 0);
+  CHECK(method<Release>(device7, 2)(device7) == 0);
+  CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
+}
+
+void testD3d7StateBlocks() {
+  using Create7 = ov::HRESULT (*)(void *, void *, void *, void **);
+  using SetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD);
+  using GetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD *);
+  using BeginStateBlock = ov::HRESULT (*)(void *);
+  using EndStateBlock = ov::HRESULT (*)(void *, ov::DWORD *);
+  using ApplyStateBlock = ov::HRESULT (*)(void *, ov::DWORD);
+  using CaptureStateBlock = ov::HRESULT (*)(void *, ov::DWORD);
+  using DeleteStateBlock = ov::HRESULT (*)(void *, ov::DWORD);
+  using CreateStateBlock = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD *);
+  using Release = ov::ULONG (*)(void *);
+
+  void *d3d7 = ov::Direct3DCreate7(0);
+  CHECK(d3d7 != nullptr);
+  void *device7 = nullptr;
+  CHECK(method<Create7>(d3d7, 4)(d3d7, nullptr, nullptr, &device7) == ov::S_OK);
+
+  ov::DWORD value = 0;
+  const ov::DWORD state = ov::abi::D3DRS_ZENABLE;
+  CHECK(method<SetRenderState>(device7, 20)(device7, state, 7) == ov::S_OK);
+  CHECK(method<GetRenderState>(device7, 21)(device7, state, &value) == ov::S_OK);
+  CHECK(value == 7);
+
+  CHECK(method<BeginStateBlock>(device7, 22)(device7) == ov::S_OK);
+  CHECK(method<SetRenderState>(device7, 20)(device7, state, 9) == ov::S_OK);
+  ov::DWORD handle = 0;
+  CHECK(method<EndStateBlock>(device7, 23)(device7, &handle) == ov::S_OK);
+  CHECK(handle != 0);
+  ov::DWORD invalidHandle = 123;
+  CHECK(method<EndStateBlock>(device7, 23)(device7, &invalidHandle) == ov::E_FAIL);
+  CHECK(invalidHandle == 0);
+  CHECK(method<SetRenderState>(device7, 20)(device7, state, 3) == ov::S_OK);
+  CHECK(method<ApplyStateBlock>(device7, 39)(device7, handle) == ov::S_OK);
+  CHECK(method<GetRenderState>(device7, 21)(device7, state, &value) == ov::S_OK);
+  CHECK(value == 9);
+
+  CHECK(method<SetRenderState>(device7, 20)(device7, state, 5) == ov::S_OK);
+  CHECK(method<CaptureStateBlock>(device7, 40)(device7, handle) == ov::S_OK);
+  CHECK(method<SetRenderState>(device7, 20)(device7, state, 1) == ov::S_OK);
+  CHECK(method<ApplyStateBlock>(device7, 39)(device7, handle) == ov::S_OK);
+  CHECK(method<GetRenderState>(device7, 21)(device7, state, &value) == ov::S_OK);
+  CHECK(value == 5);
+
+  ov::DWORD other = 0;
+  CHECK(method<CreateStateBlock>(device7, 42)(device7, 0, &other) == ov::S_OK);
+  CHECK(other != handle);
+  CHECK(method<ApplyStateBlock>(device7, 39)(device7, 9999) == ov::E_INVALIDARG);
+  CHECK(method<DeleteStateBlock>(device7, 41)(device7, handle) == ov::S_OK);
+  CHECK(method<DeleteStateBlock>(device7, 41)(device7, handle) == ov::E_INVALIDARG);
+  CHECK(method<ApplyStateBlock>(device7, 39)(device7, handle) == ov::E_INVALIDARG);
+
+  CHECK(method<Release>(device7, 2)(device7) == 0);
+  CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
+}
+
+void testDrawCaps() {
+  using GetCaps = ov::HRESULT (*)(void *, void *, void *);
+  using Release = ov::ULONG (*)(void *);
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+
+  ov::abi::Caps driver{};
+  ov::abi::Caps hel{};
+  driver.size = sizeof(driver);
+  hel.size = sizeof(hel);
+  CHECK(method<GetCaps>(draw, 11)(draw, &driver, &hel) == ov::S_OK);
+  CHECK(driver.size == sizeof(driver) && hel.size == sizeof(hel));
+  const ov::u32 expected = ov::abi::DDCAPS_3D | ov::abi::DDCAPS_BLT |
+                           ov::abi::DDCAPS_BLTSTRETCH | ov::abi::DDCAPS_COLORKEY |
+                           ov::abi::DDCAPS_ALPHA | ov::abi::DDCAPS_BLTCOLORFILL |
+                           ov::abi::DDCAPS_CANBLTSYSMEM;
+  CHECK(driver.caps == expected && hel.caps == expected);
+  CHECK(driver.colorKeyCaps == (ov::abi::DDCKEYCAPS_SRCBLT | ov::abi::DDCKEYCAPS_DESTBLT));
+  CHECK(driver.vidMemTotal == 256u * 1024u * 1024u && driver.vidMemTotal == driver.vidMemFree);
+  CHECK((driver.surfaceCaps.caps & ov::abi::DDSCAPS_PRIMARYSURFACE) != 0);
+  CHECK((hel.surfaceCaps.caps & ov::abi::DDSCAPS_3DDEVICE) != 0);
+  CHECK(driver.rops[0] == ~0u);
+
+  ov::abi::Caps small{};
+  small.size = 16;
+  CHECK(method<GetCaps>(draw, 11)(draw, &small, nullptr) == ov::S_OK);
+  CHECK(small.size == 16 && small.caps == 0);
+
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testDrawOverlay() {
+  using CreateSurface = ov::HRESULT (*)(void *, ov::abi::SurfaceDesc2 *, void **, void *);
+  using SetColorKey = ov::HRESULT (*)(void *, ov::u32, ov::abi::ColorKey *);
+  using GetColorKey = ov::HRESULT (*)(void *, ov::u32, ov::abi::ColorKey *);
+  using SetOverlayPosition = ov::HRESULT (*)(void *, ov::abi::LONG, ov::abi::LONG);
+  using GetOverlayPosition = ov::HRESULT (*)(void *, ov::abi::LONG *, ov::abi::LONG *);
+  using UpdateOverlay = ov::HRESULT (*)(void *, ov::Rect *, void *, ov::Rect *, ov::u32, void *);
+  using Release = ov::ULONG (*)(void *);
+
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  ov::abi::SurfaceDesc2 desc{};
+  desc.size = sizeof(desc);
+  desc.flags = ov::abi::DDSD_CAPS | ov::abi::DDSD_WIDTH | ov::abi::DDSD_HEIGHT |
+               ov::abi::DDSD_PIXELFORMAT;
+  desc.width = 64;
+  desc.height = 64;
+  desc.caps.caps = ov::abi::DDSCAPS_OFFSCREENPLAIN;
+  desc.pixelFormat.size = sizeof(desc.pixelFormat);
+  desc.pixelFormat.flags = ov::abi::DDPF_RGB;
+  desc.pixelFormat.bitCount = 32;
+  void *overlay = nullptr;
+  CHECK(method<CreateSurface>(draw, 6)(draw, &desc, &overlay, nullptr) == ov::S_OK);
+
+  ov::abi::ColorKey key{11, 22};
+  CHECK(method<SetColorKey>(overlay, 29)(overlay, ov::abi::DDCKEY_SRCOVERLAY, &key) == ov::S_OK);
+  ov::abi::ColorKey readBack{};
+  CHECK(method<GetColorKey>(overlay, 16)(overlay, ov::abi::DDCKEY_SRCOVERLAY, &readBack) == ov::S_OK);
+  CHECK(readBack.low == 11 && readBack.high == 22);
+
+  CHECK(method<SetOverlayPosition>(overlay, 30)(overlay, 12, 34) == ov::S_OK);
+  ov::abi::LONG x = -1;
+  ov::abi::LONG y = -1;
+  CHECK(method<GetOverlayPosition>(overlay, 19)(overlay, &x, &y) == ov::S_OK);
+  CHECK(x == 12 && y == 34);
+
+  ov::Rect src{0, 0, 16, 16};
+  ov::Rect dst{8, 8, 24, 24};
+  CHECK(method<UpdateOverlay>(overlay, 33)(overlay, &src, nullptr, &dst, ov::abi::DDOVER_SHOW,
+                                           nullptr) == ov::S_OK);
+  CHECK(method<UpdateOverlay>(overlay, 33)(overlay, nullptr, nullptr, nullptr, ov::abi::DDOVER_HIDE,
+                                           nullptr) == ov::S_OK);
+  CHECK(method<Release>(overlay, 2)(overlay) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
 void testDrawV1Abi() {
   using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
   using SetDisplayMode1 = ov::HRESULT (*)(void *, ov::u32, ov::u32, ov::u32);
@@ -566,9 +744,13 @@ int main() {
   testRasterizer();
   testConfig();
   testDrawAbi();
+  testDrawCaps();
+  testDrawOverlay();
   testDrawV1Abi();
   testCapi();
   testD3dAbi();
+  testD3d7VertexBuffer();
+  testD3d7StateBlocks();
   testGlideAbi();
   if (failures != 0) {
     std::fprintf(stderr, "%d checks failed\n", failures);
