@@ -57,6 +57,14 @@ constexpr u32 D3DPT_TRIANGLELIST = 4;
 constexpr u32 D3DPT_TRIANGLESTRIP = 5;
 constexpr u32 D3DPT_TRIANGLEFAN = 6;
 
+constexpr u32 D3DLIGHT_POINT = 1;
+constexpr u32 D3DLIGHT_SPOT = 2;
+constexpr u32 D3DLIGHT_DIRECTIONAL = 3;
+constexpr u32 D3DCLIPSTATUS_STATUS = 1;
+constexpr u32 D3DCLIPSTATUS_EXTENTS2 = 2;
+constexpr u32 D3DCLIPSTATUS_EXTENTS3 = 4;
+constexpr u32 D3DDP_MAXTEXCOORD = 8;
+
 constexpr HRESULT D3DERR_INVALIDCALL = static_cast<HRESULT>(0x8876086cu);
 constexpr HRESULT D3DERR_NOTAVAILABLE = static_cast<HRESULT>(0x8876086au);
 
@@ -122,6 +130,67 @@ struct D3DSurfaceDesc9 {
 struct D3DLockedRect {
   LONG pitch;
   void *bits;
+};
+
+struct D3DColorValue {
+  float r;
+  float g;
+  float b;
+  float a;
+};
+
+struct D3DVector {
+  float x;
+  float y;
+  float z;
+};
+
+struct D3DMaterial7 {
+  D3DColorValue diffuse;
+  D3DColorValue ambient;
+  D3DColorValue specular;
+  D3DColorValue emissive;
+  float power;
+};
+
+struct D3DLight7 {
+  u32 type;
+  D3DColorValue diffuse;
+  D3DColorValue specular;
+  D3DColorValue ambient;
+  D3DVector position;
+  D3DVector direction;
+  float range;
+  float falloff;
+  float attenuation0;
+  float attenuation1;
+  float attenuation2;
+  float theta;
+  float phi;
+};
+
+struct D3DClipStatus {
+  u32 flags;
+  u32 status;
+  float minx;
+  float maxx;
+  float miny;
+  float maxy;
+  float minz;
+  float maxz;
+};
+
+struct D3DDPPtrStride {
+  void *data;
+  u32 stride;
+};
+
+struct D3DDrawPrimitiveStridedData {
+  D3DDPPtrStride position;
+  D3DDPPtrStride normal;
+  D3DDPPtrStride diffuse;
+  D3DDPPtrStride specular;
+  D3DDPPtrStride textureCoords[D3DDP_MAXTEXCOORD];
 };
 
 } // namespace abi
