@@ -83,6 +83,7 @@ inline HRESULT privateDataSet(PrivateDataStore &store, const Guid &guid, UINT da
   }
   if (dataSize == 0) return E_INVALIDARG;
   const auto *src = static_cast<const u8 *>(data);
+  std::vector<u8> payload(src, src + dataSize); // copy before touching the stored entry
   PrivateDataEntry *e = store.find(guid);
   if (!e) {
     store.entries.push_back(PrivateDataEntry{});
@@ -92,7 +93,7 @@ inline HRESULT privateDataSet(PrivateDataStore &store, const Guid &guid, UINT da
     PrivateDataStore::releaseEntry(*e);
     e->guid = guid;
   }
-  e->bytes.assign(src, src + dataSize);
+  e->bytes.swap(payload);
   e->iface = nullptr;
   return S_OK;
 }
@@ -105,8 +106,9 @@ inline HRESULT privateDataSetInterface(PrivateDataStore &store, const Guid &guid
   using AddRefFn = ULONG(OV_STDCALL *)(void *);
   auto *unk = const_cast<void *>(iface);
   auto *vt = *reinterpret_cast<void ***>(unk);
-  reinterpret_cast<AddRefFn>(vt[1])(unk);
   PrivateDataEntry *e = store.find(guid);
+  if (!e) store.entries.reserve(store.entries.size() + 1); // keep push_back non-throwing after AddRef
+  reinterpret_cast<AddRefFn>(vt[1])(unk);
   if (!e) {
     store.entries.push_back(PrivateDataEntry{});
     e = &store.entries.back();
