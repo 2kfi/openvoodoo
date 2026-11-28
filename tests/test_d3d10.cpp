@@ -127,6 +127,16 @@ struct D3D10SamplerDesc {
   uint32_t filter=21,addressU=3,addressV=3,addressW=3; float mipLODBias=0; uint32_t maxAnisotropy=1, comparisonFunc=1;
   float borderColor[4]={0,0,0,0}; float minLOD=0, maxLOD=3.402823466e+38f;
 };
+// SDK union payloads reduced to the fields the shim stores: RTV/DSV 20 bytes, SRV 24 bytes.
+struct D3D10RenderTargetViewDesc {
+  uint32_t format=0, viewDimension=0, mipSlice=0, unused[2]={};
+};
+struct D3D10DepthStencilViewDesc {
+  uint32_t format=0, viewDimension=0, mipSlice=0, unused[2]={};
+};
+struct D3D10ShaderResourceViewDesc {
+  uint32_t format=0, viewDimension=0, mostDetailedMip=0, mipLevels=0, unused[2]={};
+};
 
 using Fn = void (*)();
 template <typename S> static S m(void *f, size_t i) {
@@ -185,6 +195,20 @@ static void test_guids_and_structs() {
   assert(offsetof(D3D10_TEXTURE2D_DESC, format) == 16);
   assert(offsetof(DXGI_SWAP_CHAIN_DESC, bufferDesc) == 0);
   assert(offsetof(DXGI_SWAP_CHAIN_DESC, outputWindow) == 48);
+  assert(sizeof(D3D10RenderTargetViewDesc) == 20);
+  assert(sizeof(D3D10DepthStencilViewDesc) == 20);
+  assert(sizeof(D3D10ShaderResourceViewDesc) == 24);
+  assert(offsetof(D3D10RenderTargetViewDesc, format) == 0);
+  assert(offsetof(D3D10RenderTargetViewDesc, viewDimension) == 4);
+  assert(offsetof(D3D10RenderTargetViewDesc, mipSlice) == 8);
+  assert(offsetof(D3D10ShaderResourceViewDesc, mipLevels) == 12);
+  assert(sizeof(D3D10BlendDesc) == 68);
+  assert(sizeof(D3D10DepthStencilDesc) == 52);
+  assert(sizeof(D3D10RasterizerDesc) == 40);
+  assert(sizeof(D3D10SamplerDesc) == 52);
+  assert(offsetof(D3D10DepthStencilDesc, frontFailOp) == 20);
+  assert(offsetof(D3D10DepthStencilDesc, backFailOp) == 36);
+  assert(offsetof(D3D10SamplerDesc, borderColor) == 28);
   std::printf("ok guids/structs\n");
 }
 
@@ -434,12 +458,15 @@ static void test_resource_lifecycle_and_state() {
   static_cast<u8*>(mt.data)[0] = 7;
   m<UnmapTex>(tex,11)(tex,0);
 
-  // RTV/DSV/SRV creation
+  // RTV/DSV/SRV creation with SDK-derived literal view descriptors.
   void *rtv=nullptr,*dsv=nullptr,*srv=nullptr;
   using CreateView = HRESULT(OV_STDCALL*)(void*,void*,void*,void**);
-  assert(m<CreateView>(device,76)(device,tex,nullptr,&rtv) == S_OK && rtv);
-  assert(m<CreateView>(device,77)(device,tex,nullptr,&dsv) == S_OK && dsv);
-  assert(m<CreateView>(device,75)(device,tex,nullptr,&srv) == S_OK && srv);
+  D3D10RenderTargetViewDesc rtvd{}; rtvd.format=28; rtvd.viewDimension=4; rtvd.mipSlice=3;
+  D3D10DepthStencilViewDesc dsvd{}; dsvd.format=40; dsvd.viewDimension=3; dsvd.mipSlice=5;
+  D3D10ShaderResourceViewDesc srvd{}; srvd.format=28; srvd.viewDimension=4; srvd.mostDetailedMip=2; srvd.mipLevels=7;
+  assert(m<CreateView>(device,76)(device,tex,&rtvd,&rtv) == S_OK && rtv);
+  assert(m<CreateView>(device,77)(device,tex,&dsvd,&dsv) == S_OK && dsv);
+  assert(m<CreateView>(device,75)(device,tex,&srvd,&srv) == S_OK && srv);
 
   // State objects with desc capture
   D3D10BlendDesc bdesc{}; bdesc.blendEnable[0]=1; bdesc.srcBlend=5; bdesc.destBlend=6; bdesc.renderTargetWriteMask[0]=0xF;
@@ -482,7 +509,53 @@ static void test_resource_lifecycle_and_state() {
   using ScGetDevice = HRESULT(OV_STDCALL*)(void*,const Guid&,void**);
   assert(m<ScGetDevice>(sc,7)(sc,IID_ID3D10Device,&scDevice) == S_OK && scDevice == device);
   m<ULONG(OV_STDCALL*)(void*)>(scDevice,2)(scDevice);
-  // Note: view/state GetDesc slots are arity-correct no-ops in this shim; no desc is written back.
+  using GetViewDesc = void(OV_STDCALL*)(void*,void*);
+  D3D10RenderTargetViewDesc gotRtv{};
+  m<GetViewDesc>(rtv,8)(rtv,&gotRtv);
+  assert(gotRtv.format == 28 && gotRtv.viewDimension == 4 && gotRtv.mipSlice == 3);
+  D3D10DepthStencilViewDesc gotDsv{};
+  m<GetViewDesc>(dsv,8)(dsv,&gotDsv);
+  assert(gotDsv.format == 40 && gotDsv.viewDimension == 3 && gotDsv.mipSlice == 5);
+  D3D10ShaderResourceViewDesc gotSrv{};
+  m<GetViewDesc>(srv,8)(srv,&gotSrv);
+  assert(gotSrv.format == 28 && gotSrv.viewDimension == 4 &&
+         gotSrv.mostDetailedMip == 2 && gotSrv.mipLevels == 7);
+  // Null creation desc reports the SDK Texture2D defaults for this 1-mip resource.
+  void *rtvDefault=nullptr, *srvDefault=nullptr;
+  assert(m<CreateView>(device,76)(device,tex,nullptr,&rtvDefault) == S_OK && rtvDefault);
+  assert(m<CreateView>(device,75)(device,tex,nullptr,&srvDefault) == S_OK && srvDefault);
+  D3D10RenderTargetViewDesc gotRtvDefault{};
+  m<GetViewDesc>(rtvDefault,8)(rtvDefault,&gotRtvDefault);
+  assert(gotRtvDefault.format == 28 && gotRtvDefault.viewDimension == 4 && gotRtvDefault.mipSlice == 0);
+  D3D10ShaderResourceViewDesc gotSrvDefault{};
+  m<GetViewDesc>(srvDefault,8)(srvDefault,&gotSrvDefault);
+  assert(gotSrvDefault.format == 28 && gotSrvDefault.viewDimension == 4 &&
+         gotSrvDefault.mostDetailedMip == 0 && gotSrvDefault.mipLevels == 1);
+
+  using GetStateDesc = void(OV_STDCALL*)(void*,void*);
+  D3D10BlendDesc gotB{};
+  m<GetStateDesc>(bs,7)(bs,&gotB);
+  assert(gotB.alphaToCoverage == 0 && gotB.blendEnable[0] == 1 && gotB.blendEnable[1] == 0);
+  assert(gotB.srcBlend == 5 && gotB.destBlend == 6 && gotB.blendOp == 1);
+  assert(gotB.srcBlendAlpha == 1 && gotB.destBlendAlpha == 0 && gotB.blendOpAlpha == 1);
+  assert(gotB.renderTargetWriteMask[0] == 0x0f && gotB.renderTargetWriteMask[7] == 0x0f);
+  D3D10DepthStencilDesc gotDS{};
+  m<GetStateDesc>(dss,7)(dss,&gotDS);
+  assert(gotDS.depthEnable == 1 && gotDS.depthWriteMask == 1 && gotDS.depthFunc == 2);
+  assert(gotDS.stencilEnable == 0 && gotDS.stencilReadMask == 0xff && gotDS.stencilWriteMask == 0xff);
+  assert(gotDS.frontFailOp == 1 && gotDS.frontFunc == 8 && gotDS.backPassOp == 1 && gotDS.backFunc == 8);
+  D3D10RasterizerDesc gotRS{};
+  m<GetStateDesc>(rss,7)(rss,&gotRS);
+  assert(gotRS.fillMode == 3 && gotRS.cullMode == 3 && gotRS.frontCounterClockwise == 0);
+  assert(gotRS.depthBias == 0 && gotRS.depthBiasClamp == 0.0f && gotRS.slopeScaledDepthBias == 0.0f);
+  assert(gotRS.depthClipEnable == 1 && gotRS.scissorEnable == 0 &&
+         gotRS.multisampleEnable == 0 && gotRS.antialiasedLineEnable == 0);
+  D3D10SamplerDesc gotSampler{};
+  m<GetStateDesc>(ss,7)(ss,&gotSampler);
+  assert(gotSampler.filter == 21 && gotSampler.addressU == 1 && gotSampler.addressV == 1 && gotSampler.addressW == 1);
+  assert(gotSampler.mipLODBias == 0.0f && gotSampler.maxAnisotropy == 1 && gotSampler.comparisonFunc == 1);
+  assert(gotSampler.borderColor[0] == 0.0f && gotSampler.borderColor[3] == 0.0f);
+  assert(gotSampler.minLOD == 0.0f && gotSampler.maxLOD == 3.402823466e+38f);
 
   // Bind state, then ClearState, then rebind - state capture/restore through backend is exercised by draw/clear.
   using SetBlend = void(OV_STDCALL*)(void*,void*,const float[4],UINT);
@@ -501,6 +574,7 @@ static void test_resource_lifecycle_and_state() {
   // Release in reverse-ish order
   auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
   rel(ss); rel(rss); rel(dss); rel(bs);
+  rel(srvDefault); rel(rtvDefault);
   rel(srv); rel(dsv); rel(rtv);
   rel(tex); rel(buf);
   rel(sc); rel(device);
