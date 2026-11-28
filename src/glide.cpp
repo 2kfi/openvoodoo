@@ -1,50 +1,436 @@
 #include "ov/compat/glide_abi.h"
+#include "ov/backend.h"
 #include "ov/rasterizer.h"
 #include "ov/surface.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <utility>
 #include <vector>
+
+// A hardware backend is optional: ov_core publishes the interface, but a build
+// need not link an implementation. The weak reference keeps that build working.
+namespace ov {
+std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason)
+    __attribute__((weak));
+} // namespace ov
 
 namespace {
 
-struct GlideState {
-  ov::Surface target{640, 480, ov::PixelFormat::ARGB8888};
-  std::unique_ptr<ov::Rasterizer> raster;
-  bool initialized = false;
-  bool vertexLayout[GR_VERTEX_OOW_TMU1_OFFSET + 1] = {};
-  FxI32 blendFunctions[4] = {GR_BLEND_ZERO, GR_BLEND_ZERO, GR_BLEND_ZERO, GR_BLEND_ZERO};
-  bool colorRGB = true;
-  // shortcut: alpha writes cannot be isolated by the rasterizer; the flag is stored but not applied
-  bool colorAlpha = true;
-  FxI32 cullMode = GR_CULL_DISABLE;
-  FxI32 depthMode = GR_DEPTHBUFFER_ZBUFFER;
-  FxI32 depthFunction = GR_CMP_LESS;
-  bool depthMask = true;
-  FxI32 alphaFunction = GR_CMP_ALWAYS;
-  GrAlpha_t alphaReference = 0;
-  GrColor_t fogColorValue = 0;
-  FxI32 fogMode = GR_FOG_DISABLE;
-  FxI32 textureFilter[2] = {GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR};
-  FxI32 textureClamp[2] = {GR_TEXTURECLAMP_WRAP, GR_TEXTURECLAMP_WRAP};
-  int swapInterval = 0;
+constexpr FxI32 kCmpLEqual = 3;
 
-  GlideState() : raster(new ov::Rasterizer(target)) {}
+constexpr FxU32 kTexFmtArgb1555 = 0;
+constexpr FxU32 kTexFmtArgb4444 = 1;
+constexpr FxU32 kTexFmtIndex8 = 3;
+constexpr FxU32 kTexFmtRgb565 = 4;
+constexpr FxU32 kTexFmtArgb8888 = 5;
+constexpr FxU32 kTexFmtAlIntensity88 = 6;
+
+constexpr FxU32 kLfbWriteRgb565 = 0;
+constexpr FxU32 kLfbWriteArgb1555 = 1;
+constexpr FxU32 kLfbWriteRgb888 = 2;
+constexpr FxU32 kLfbWriteArgb8888 = 3;
+
+constexpr int kMaxLayoutOffset = 255;
+constexpr size_t kFogEntries = 64;
+
+// Glide 3.x GrTexInfo layout: four bytes of LOD/aspect/format then a data pointer.
+struct GrTexInfoLocal {
+  FxU8 smallLod;
+  FxU8 largeLod;
+  FxU8 aspectRatio;
+  FxU8 format;
+  void *data;
 };
 
-GlideState &state() {
-  static GlideState instance;
-  return instance;
+// Glide GrLfbInfo_t layout used by grLfbLock/grLfbUnlock.
+struct GrLfbInfoLocal {
+  FxU32 strategy;
+  FxBool writable;
+  FxU32 width;
+  FxU32 height;
+  FxU32 stride;
+  void *lfbPtr;
+};
+
+struct Resource {
+  enum class Type { Texture, Buffer };
+  Type type = Type::Buffer;
+  std::shared_ptr<ov::Surface> texture;
+  std::vector<unsigned char> bytes;
+};
+
+ov::u8 toByte(float value) {
+  if (!std::isfinite(value))
+    return 0;
+  return static_cast<ov::u8>(std::min(255.0f, std::max(0.0f, value)));
 }
 
-std::mutex &stateMutex() {
-  static std::mutex mutex;
-  return mutex;
+ov::Color grColor(GrColor_t value, GrAlpha_t alpha) {
+  return {static_cast<ov::u8>(value >> 16), static_cast<ov::u8>(value >> 8),
+          static_cast<ov::u8>(value), alpha};
 }
+
+ov::Color decodeTexel(FxU32 format, const unsigned char *src, const std::array<FxU32, 256> &palette) {
+  auto q555 = [](unsigned v) { return static_cast<ov::u8>(v * 255 / 31); };
+  auto q565g = [](unsigned v) { return static_cast<ov::u8>(v * 255 / 63); };
+  auto q444 = [](unsigned v) { return static_cast<ov::u8>(v * 17); };
+  switch (format) {
+  case kTexFmtArgb8888:
+    return {src[2], src[1], src[0], src[3]};
+  case kTexFmtRgb565: {
+    const FxU16 v = static_cast<FxU16>(src[0] | (src[1] << 8));
+    return {q555(v >> 11), q565g((v >> 5) & 0x3f), q555(v & 0x1f), 255};
+  }
+  case kTexFmtArgb1555: {
+    const FxU16 v = static_cast<FxU16>(src[0] | (src[1] << 8));
+    return {q555((v >> 10) & 0x1f), q555((v >> 5) & 0x1f), q555(v & 0x1f),
+            static_cast<ov::u8>(v & 0x8000 ? 255 : 0)};
+  }
+  case kTexFmtArgb4444: {
+    const FxU16 v = static_cast<FxU16>(src[0] | (src[1] << 8));
+    return {q444((v >> 8) & 0xf), q444((v >> 4) & 0xf), q444(v & 0xf), q444(v >> 12)};
+  }
+  case kTexFmtIndex8: {
+    const FxU32 packed = palette[src[0]];
+    return {static_cast<ov::u8>(packed >> 16), static_cast<ov::u8>(packed >> 8),
+            static_cast<ov::u8>(packed), static_cast<ov::u8>(packed >> 24)};
+  }
+  case kTexFmtAlIntensity88:
+    return {src[1], src[1], src[1], src[0]};
+  default:
+    return {255, 0, 255, 255};
+  }
+}
+
+size_t bytesPerTexel(FxU32 format) {
+  switch (format) {
+  case kTexFmtRgb565:
+  case kTexFmtArgb1555:
+  case kTexFmtArgb4444:
+    return 2;
+  case kTexFmtIndex8:
+    return 1;
+  default:
+    return 4;
+  }
+}
+
+void writeLfbPixel(unsigned char *dst, FxU32 format, const ov::Color &c) {
+  switch (format) {
+  case kLfbWriteRgb565: {
+    const FxU16 v = static_cast<FxU16>(((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3));
+    dst[0] = static_cast<unsigned char>(v);
+    dst[1] = static_cast<unsigned char>(v >> 8);
+    break;
+  }
+  case kLfbWriteArgb1555: {
+    const FxU16 v = static_cast<FxU16>((c.a >= 128 ? 0x8000 : 0) | ((c.r >> 3) << 10) |
+                                       ((c.g >> 3) << 5) | (c.b >> 3));
+    dst[0] = static_cast<unsigned char>(v);
+    dst[1] = static_cast<unsigned char>(v >> 8);
+    break;
+  }
+  case kLfbWriteRgb888:
+    dst[0] = c.r;
+    dst[1] = c.g;
+    dst[2] = c.b;
+    break;
+  default:
+    dst[0] = c.b;
+    dst[1] = c.g;
+    dst[2] = c.r;
+    dst[3] = c.a;
+    break;
+  }
+}
+
+ov::Color readLfbPixel(const unsigned char *src, FxU32 format) {
+  switch (format) {
+  case kLfbWriteRgb565: {
+    const FxU16 v = static_cast<FxU16>(src[0] | (src[1] << 8));
+    return {static_cast<ov::u8>((v >> 11) * 255 / 31),
+            static_cast<ov::u8>(((v >> 5) & 0x3f) * 255 / 63),
+            static_cast<ov::u8>((v & 0x1f) * 255 / 31), 255};
+  }
+  case kLfbWriteArgb1555: {
+    const FxU16 v = static_cast<FxU16>(src[0] | (src[1] << 8));
+    return {static_cast<ov::u8>(((v >> 10) & 0x1f) * 255 / 31),
+            static_cast<ov::u8>(((v >> 5) & 0x1f) * 255 / 31),
+            static_cast<ov::u8>((v & 0x1f) * 255 / 31),
+            static_cast<ov::u8>(v & 0x8000 ? 255 : 0)};
+  }
+  case kLfbWriteRgb888:
+    return {src[0], src[1], src[2], 255};
+  default:
+    return {src[2], src[1], src[0], src[3]};
+  }
+}
+
+size_t bytesPerLfbPixel(FxU32 format) {
+  return format == kLfbWriteRgb565 || format == kLfbWriteArgb1555
+             ? 2
+             : (format == kLfbWriteRgb888 ? 3 : 4);
+}
+
+class SoftwareBackend final : public ov::Backend {
+public:
+  explicit SoftwareBackend(ov::Surface &surface) : surface_(surface), raster_(surface) {}
+
+  ov::BackendKind kind() const override { return ov::BackendKind::Software; }
+
+  ov::Status initialize(const ov::BackendDesc &desc) override {
+    if (desc.width <= 0 || desc.height <= 0)
+      return ov::Status::InvalidArgument;
+    if (surface_.width() != desc.width || surface_.height() != desc.height ||
+        surface_.format() != desc.format)
+      if (!surface_.create(desc.width, desc.height, desc.format))
+        return ov::Status::OutOfMemory;
+    raster_.resize();
+    return ov::Status::Ok;
+  }
+
+  bool available() const override { return surface_.valid(); }
+  const char *unavailableReason() const override { return nullptr; }
+
+  ov::Status createTexture(int width, int height, ov::PixelFormat format, const void *data,
+                           ov::u64 *handle) override {
+    if (!handle || width <= 0 || height <= 0 || width > 8192 || height > 8192)
+      return ov::Status::InvalidArgument;
+    auto texture = std::make_shared<ov::Surface>(width, height, format);
+    if (!texture->valid())
+      return ov::Status::OutOfMemory;
+    if (data) {
+      const size_t rowBytes = static_cast<size_t>(width) * ov::bytesPerPixel(format);
+      const auto *src = static_cast<const unsigned char *>(data);
+      for (int y = 0; y < height; ++y)
+        std::memcpy(texture->row(y), src + static_cast<size_t>(y) * rowBytes, rowBytes);
+    }
+    const ov::u64 id = nextHandle_++;
+    resources_.emplace(id, Resource{Resource::Type::Texture, std::move(texture), {}});
+    *handle = id;
+    return ov::Status::Ok;
+  }
+
+  ov::Status updateTexture(ov::u64 handle, int width, int height, const void *data) override {
+    auto it = resources_.find(handle);
+    if (it == resources_.end() || it->second.type != Resource::Type::Texture)
+      return ov::Status::InvalidArgument;
+    auto &texture = it->second.texture;
+    if (texture->width() != width || texture->height() != height)
+      if (!texture->create(width, height, texture->format()))
+        return ov::Status::OutOfMemory;
+    if (data) {
+      const size_t rowBytes = static_cast<size_t>(width) * ov::bytesPerPixel(texture->format());
+      const auto *src = static_cast<const unsigned char *>(data);
+      for (int y = 0; y < height; ++y)
+        std::memcpy(texture->row(y), src + static_cast<size_t>(y) * rowBytes, rowBytes);
+    }
+    return ov::Status::Ok;
+  }
+
+  ov::Status createBuffer(const void *data, size_t bytes, ov::u64 *handle) override {
+    if (!handle)
+      return ov::Status::InvalidArgument;
+    Resource resource;
+    resource.type = Resource::Type::Buffer;
+    if (data && bytes)
+      resource.bytes.assign(static_cast<const unsigned char *>(data),
+                            static_cast<const unsigned char *>(data) + bytes);
+    const ov::u64 id = nextHandle_++;
+    resources_.emplace(id, std::move(resource));
+    *handle = id;
+    return ov::Status::Ok;
+  }
+
+  ov::Status updateBuffer(ov::u64 handle, const void *data, size_t bytes) override {
+    auto it = resources_.find(handle);
+    if (it == resources_.end() || it->second.type != Resource::Type::Buffer || !data)
+      return ov::Status::InvalidArgument;
+    it->second.bytes.assign(static_cast<const unsigned char *>(data),
+                            static_cast<const unsigned char *>(data) + bytes);
+    return ov::Status::Ok;
+  }
+
+  ov::Status destroyResource(ov::u64 handle) override {
+    return resources_.erase(handle) ? ov::Status::Ok : ov::Status::InvalidArgument;
+  }
+
+  ov::Status saveState(ov::BackendState *state) const override {
+    if (!state)
+      return ov::Status::InvalidArgument;
+    ov::BackendState out;
+    out.world = world_;
+    out.view = view_;
+    out.projection = projection_;
+    out.viewport = raster_.viewport();
+    out.scissor = scissor_;
+    out.cull = cull_;
+    out.blend = blend_;
+    out.filter = filter_;
+    out.wrap = wrap_;
+    out.depthTest = depthTest_;
+    out.depthWrite = depthWrite_;
+    out.alphaTest = alphaTest_;
+    out.fogEnabled = fog_;
+    out.fogColor = fogColor_;
+    out.fogStart = fogStart_;
+    out.fogEnd = fogEnd_;
+    out.texture = texture_;
+    *state = out;
+    return ov::Status::Ok;
+  }
+
+  ov::Status restoreState(const ov::BackendState &state) override {
+    world_ = state.world;
+    view_ = state.view;
+    projection_ = state.projection;
+    raster_.setTransform(ov::TransformState::World, world_);
+    raster_.setTransform(ov::TransformState::View, view_);
+    raster_.setTransform(ov::TransformState::Projection, projection_);
+    raster_.setViewport(state.viewport);
+    scissor_ = state.scissor;
+    raster_.setScissor(scissor_);
+    cull_ = state.cull;
+    blend_ = state.blend;
+    filter_ = state.filter;
+    wrap_ = state.wrap;
+    depthTest_ = state.depthTest;
+    depthWrite_ = state.depthWrite;
+    alphaTest_ = state.alphaTest;
+    fog_ = state.fogEnabled;
+    fogColor_ = state.fogColor;
+    fogStart_ = state.fogStart;
+    fogEnd_ = state.fogEnd;
+    texture_ = state.texture;
+    raster_.setCullMode(cull_);
+    raster_.setBlendMode(blend_);
+    raster_.setTextureFilter(filter_);
+    raster_.setWrapMode(wrap_);
+    raster_.setDepthTest(depthTest_);
+    raster_.setDepthWrite(depthWrite_);
+    raster_.setAlphaTest(alphaTest_);
+    raster_.setFog(fog_, fogColor_, fogStart_, fogEnd_);
+    raster_.setTexture(textureHandleValid(texture_) ? resources_.at(texture_).texture.get()
+                                                    : nullptr);
+    return ov::Status::Ok;
+  }
+
+  ov::Status clear(const ov::Color &color, float depth) override {
+    raster_.clear(color, depth);
+    return ov::Status::Ok;
+  }
+
+  ov::Status draw(ov::BackendPrimitive primitive, const ov::BackendVertex *vertices, size_t count,
+                  ov::u64 vertexBuffer, const ov::u32 *indices, size_t indexCount) override {
+    const ov::BackendVertex *input = vertices;
+    size_t inputCount = count;
+    std::vector<ov::BackendVertex> gathered;
+    if (vertexBuffer) {
+      const auto it = resources_.find(vertexBuffer);
+      if (it == resources_.end() || it->second.type != Resource::Type::Buffer)
+        return ov::Status::InvalidArgument;
+      gathered.resize(it->second.bytes.size() / sizeof(ov::BackendVertex));
+      if (!gathered.empty())
+        std::memcpy(gathered.data(), it->second.bytes.data(),
+                    gathered.size() * sizeof(ov::BackendVertex));
+      input = gathered.data();
+      inputCount = gathered.size();
+    }
+    if (indices && indexCount) {
+      if (!input)
+        return ov::Status::InvalidArgument;
+      gathered.reserve(indexCount);
+      for (size_t i = 0; i < indexCount; ++i) {
+        if (indices[i] >= inputCount)
+          return ov::Status::InvalidArgument;
+        gathered.push_back(input[indices[i]]);
+      }
+      input = gathered.data();
+      inputCount = indexCount;
+    }
+    if (!input || inputCount == 0)
+      return ov::Status::InvalidArgument;
+
+    std::vector<ov::Vertex> converted;
+    converted.reserve(inputCount);
+    for (size_t i = 0; i < inputCount; ++i) {
+      const ov::BackendVertex &v = input[i];
+      converted.push_back({v.position, v.normal, v.diffuse, v.u, v.v});
+    }
+    switch (primitive) {
+    case ov::BackendPrimitive::PointList:
+      raster_.drawPoints(converted.data(), converted.size());
+      break;
+    case ov::BackendPrimitive::LineList:
+      raster_.drawLines(converted.data(), converted.size());
+      break;
+    case ov::BackendPrimitive::TriangleList:
+      raster_.drawTriangles(converted.data(), converted.size());
+      break;
+    case ov::BackendPrimitive::TriangleStrip:
+      for (size_t i = 0; i + 2 < converted.size(); ++i)
+        raster_.drawTriangles(&converted[i], 3);
+      break;
+    case ov::BackendPrimitive::TriangleFan:
+      for (size_t i = 1; i + 1 < converted.size(); ++i) {
+        const ov::Vertex fan[3] = {converted[0], converted[i], converted[i + 1]};
+        raster_.drawTriangles(fan, 3);
+      }
+      break;
+    }
+    return ov::Status::Ok;
+  }
+
+  ov::Status present() override {
+    raster_.flush();
+    return ov::Status::Ok;
+  }
+
+  ov::Surface *frontSurface() override { return &surface_; }
+  ov::Surface *backSurface() const { return &surface_; }
+
+private:
+  bool textureHandleValid(ov::u64 handle) const {
+    const auto it = resources_.find(handle);
+    return it != resources_.end() && it->second.type == Resource::Type::Texture && it->second.texture;
+  }
+
+  ov::Surface &surface_;
+  ov::Rasterizer raster_;
+  std::map<ov::u64, Resource> resources_;
+  ov::u64 nextHandle_ = 1;
+  ov::Mat4 world_ = ov::Mat4::identity();
+  ov::Mat4 view_ = ov::Mat4::identity();
+  ov::Mat4 projection_ = ov::Mat4::identity();
+  ov::Rect scissor_{0, 0, 0, 0};
+  ov::CullMode cull_ = ov::CullMode::None;
+  ov::BlendMode blend_ = ov::BlendMode::None;
+  ov::TextureFilter filter_ = ov::TextureFilter::Nearest;
+  ov::WrapMode wrap_ = ov::WrapMode::Clamp;
+  bool depthTest_ = false;
+  bool depthWrite_ = false;
+  ov::u8 alphaTest_ = 0;
+  bool fog_ = false;
+  ov::Color fogColor_{0, 0, 0, 255};
+  float fogStart_ = 0;
+  float fogEnd_ = 1;
+  ov::u64 texture_ = 0;
+};
+
+struct LayoutField {
+  bool overrideEnabled = false;
+  FxI32 offset = 0;
+};
 
 struct Size {
   int width;
@@ -69,190 +455,305 @@ Size resolutionSize(FxU32 res) {
   case 0xD: return {1280, 1024};
   case 0xE: return {1600, 1200};
   case 0xF: return {400, 300};
-  default:
+  default: {
     // shortcut: packed (width<<16|height) values work up to 8192 per axis; unknown enums fall back to 640x480
-    {
-      const int width = static_cast<int>(res >> 16);
-      const int height = static_cast<int>(res & 0xffffu);
-      if (width > 0 && height > 0 && width <= 8192 && height <= 8192)
-        return {width, height};
-      return {640, 480};
-    }
+    const int width = static_cast<int>(res >> 16);
+    const int height = static_cast<int>(res & 0xffffu);
+    if (width > 0 && height > 0 && width <= 8192 && height <= 8192)
+      return {width, height};
+    return {640, 480};
+  }
   }
 }
 
-ov::u8 toByte(float value) {
-  if (!std::isfinite(value))
-    return 0;
-  return static_cast<ov::u8>(std::min(255.0f, std::max(0.0f, value)));
+struct GlideState {
+  GlideState() {
+    fogTable.fill(255);
+    viewport = {0, 0, target.width(), target.height()};
+    scissor = viewport;
+  }
+
+  ov::Surface target{640, 480, ov::PixelFormat::ARGB8888};
+  std::unique_ptr<ov::Backend> backend;
+  ov::BackendKind backendKind = ov::BackendKind::Software;
+  std::string backendReason = "backend not initialized";
+  std::string lastError;
+  bool initialized = false;
+  ov::Rect viewport{0, 0, 0, 0};
+  ov::Rect scissor{0, 0, 0, 0};
+  std::array<LayoutField, GR_VERTEX_OOW_TMU1_OFFSET + 1> layout{};
+  FxI32 blendFunctions[4] = {GR_BLEND_ZERO, GR_BLEND_ZERO, GR_BLEND_ZERO, GR_BLEND_ZERO};
+  bool colorRGB = true;
+  // shortcut: alpha writes cannot be isolated by the rasterizer; the flag is stored but not applied
+  bool colorAlpha = true;
+  FxI32 cullMode = GR_CULL_DISABLE;
+  FxI32 depthMode = GR_DEPTHBUFFER_ZBUFFER;
+  FxI32 depthFunction = GR_CMP_LESS;
+  bool depthMask = true;
+  bool depthInvert = false;
+  FxI32 alphaFunction = GR_CMP_ALWAYS;
+  GrAlpha_t alphaReference = 0;
+  bool alphaInvert = false;
+  GrColor_t fogColorValue = 0;
+  FxI32 fogMode = GR_FOG_DISABLE;
+  float fogStateStart = 0.0f;
+  float fogStateEnd = 1.0f;
+  std::array<FxU8, kFogEntries> fogTable{};
+  bool fogTableSet = false;
+  FxI32 textureFilter[2] = {GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR};
+  FxI32 textureClamp[2] = {GR_TEXTURECLAMP_WRAP, GR_TEXTURECLAMP_WRAP};
+  FxU32 textureAddress[2] = {GR_NULL_HANDLE, GR_NULL_HANDLE};
+  ov::u64 textureHandle[2] = {0, 0};
+  int activeTmu = GR_TMU0;
+  std::map<FxU32, ov::u64> textureByAddress;
+  std::array<FxU32, 256> palette{};
+  bool multibase[2] = {FXFALSE, FXFALSE};
+  float lodBias[2] = {0.0f, 0.0f};
+  int swaps = 0;
+  int swapInterval = 0;
+  GrAlpha_t lfbAlpha = 255;
+  FxU16 lfbDepth = GR_ZDEPTHVALUE_FARTHEST;
+  bool locked = false;
+  GrBuffer_t lockedBuffer = GR_BUFFER_FRONTBUFFER;
+  FxU32 lockedFormat = kLfbWriteArgb8888;
+  GrLfbInfoLocal *lockedInfo = nullptr;
+  std::vector<unsigned char> lockedCopy;
+};
+
+GlideState &state() {
+  static GlideState instance;
+  return instance;
 }
 
-ov::Vertex toVertex(const GrVertex *v, const ov::Surface &target) {
-  ov::Vertex out;
-  const float width = static_cast<float>(target.width());
-  const float height = static_cast<float>(target.height());
-  out.position = {v->x / width * 2.0f - 1.0f, 1.0f - v->y / height * 2.0f, v->z, 1.0f};
-  out.diffuse = {toByte(v->r), toByte(v->g), toByte(v->b), toByte(v->a)};
-  out.u = v->tmuvtx[0].sow;
-  out.v = v->tmuvtx[0].tow;
+std::mutex &stateMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+void setErrorLocked(const char *message) { state().lastError = message; }
+
+ov::BlendMode blendMode(GlideState &s) {
+  const FxI32 src = s.blendFunctions[0];
+  const FxI32 dst = s.blendFunctions[1];
+  if (src == GR_BLEND_SRC_ALPHA && dst == GR_BLEND_ONE_MINUS_SRC_ALPHA)
+    return ov::BlendMode::Alpha;
+  if (src == GR_BLEND_ONE && dst == GR_BLEND_ONE)
+    return ov::BlendMode::Additive;
+  if (src == GR_BLEND_DST_COLOR && dst == GR_BLEND_ZERO)
+    return ov::BlendMode::Multiply;
+  if ((src == GR_BLEND_ZERO && (dst == GR_BLEND_ZERO || dst == GR_BLEND_ONE)) ||
+      (src == GR_BLEND_ONE && dst == GR_BLEND_ZERO))
+    return ov::BlendMode::None;
+  // shortcut: other factor pairs are not representable by the rasterizer and fall back to no blend
+  setErrorLocked("unsupported Glide blend factor pair; using no blending");
+  return ov::BlendMode::None;
+}
+
+void applyFogLocked(GlideState &s) {
+  float start = 0.0f;
+  float end = 1.0f;
+  if (s.fogTableSet) {
+    size_t first = kFogEntries;
+    size_t last = 0;
+    for (size_t i = 0; i < kFogEntries; ++i) {
+      if (s.fogTable[i] > 0)
+        first = std::min(first, i);
+      if (s.fogTable[i] < 255)
+        last = i;
+    }
+    if (first < kFogEntries)
+      start = static_cast<float>(first) / static_cast<float>(kFogEntries - 1);
+    end = last + 1 == kFogEntries ? 1.0f
+                                  : static_cast<float>(last + 1) / static_cast<float>(kFogEntries - 1);
+    if (end < start)
+      end = start;
+  }
+  s.fogStateStart = start;
+  s.fogStateEnd = end;
+}
+
+void syncBackendState(GlideState &s) {
+  if (!s.initialized || !s.backend)
+    return;
+  ov::BackendState stateToApply;
+  if (s.backend->saveState(&stateToApply) != ov::Status::Ok)
+    setErrorLocked("backend saveState failed; applying Glide state directly");
+
+  stateToApply.viewport = s.viewport;
+  stateToApply.scissor = s.scissor;
+  stateToApply.cull = s.cullMode == GR_CULL_NEGATIVE
+                          ? ov::CullMode::Clockwise
+                          : (s.cullMode == GR_CULL_POSITIVE ? ov::CullMode::CounterClockwise
+                                                            : ov::CullMode::None);
+  stateToApply.blend = blendMode(s);
+  const int tmu = s.activeTmu == GR_TMU1 ? 1 : 0;
+  stateToApply.filter = s.textureFilter[tmu] == GR_TEXTUREFILTER_POINT_SAMPLED
+                            ? ov::TextureFilter::Nearest
+                            : ov::TextureFilter::Bilinear;
+  stateToApply.wrap = s.textureClamp[tmu] == GR_TEXTURECLAMP_WRAP ? ov::WrapMode::Repeat
+                                                                  : ov::WrapMode::Clamp;
+  stateToApply.depthTest = s.depthMode != GR_DEPTHBUFFER_DISABLE &&
+                           s.depthFunction != GR_CMP_ALWAYS;
+  stateToApply.depthWrite = s.depthMode != GR_DEPTHBUFFER_DISABLE && s.depthMask;
+  int alphaThreshold = s.alphaFunction == GR_CMP_ALWAYS ? 0 : s.alphaReference;
+  if (s.alphaFunction == GR_CMP_GREATER && s.alphaReference < 255)
+    alphaThreshold = s.alphaReference + 1;
+  if (s.alphaFunction == GR_CMP_LESS && s.alphaReference > 0)
+    alphaThreshold = s.alphaReference - 1;
+  stateToApply.alphaTest = static_cast<ov::u8>(
+      s.alphaInvert ? 255 - alphaThreshold : alphaThreshold);
+  stateToApply.fogEnabled = s.fogMode != GR_FOG_DISABLE;
+  stateToApply.fogColor = grColor(s.fogColorValue, 255);
+  stateToApply.fogStart = s.fogStateStart;
+  stateToApply.fogEnd = s.fogStateEnd;
+  stateToApply.texture = s.textureHandle[tmu];
+
+  if (s.backend->restoreState(stateToApply) != ov::Status::Ok)
+    setErrorLocked("backend restoreState failed");
+}
+
+ov::BackendVertex readVertex(const void *ptr, const GlideState &s) {
+  ov::BackendVertex out;
+  auto word = [ptr](int index) {
+    FxU32 bits = 0;
+    const auto *bytes = static_cast<const unsigned char *>(ptr);
+    std::memcpy(&bits, bytes + static_cast<size_t>(index) * sizeof(FxU32), sizeof(bits));
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+  };
+  auto field = [&](int param) {
+    const LayoutField &layout = s.layout[static_cast<size_t>(param)];
+    const int offset = layout.overrideEnabled ? layout.offset : param;
+    if (offset < 0 || offset > kMaxLayoutOffset)
+      return 0.0f;
+    return word(offset);
+  };
+  auto enabled = [&](int param) { return s.layout[static_cast<size_t>(param)].overrideEnabled; };
+
+  const float width = static_cast<float>(s.target.width());
+  const float height = static_cast<float>(s.target.height());
+  out.position.x = field(GR_VERTEX_X_OFFSET) / width * 2.0f - 1.0f;
+  out.position.y = 1.0f - field(GR_VERTEX_Y_OFFSET) / height * 2.0f;
+  float depth = field(GR_VERTEX_Z_OFFSET);
+  if (s.depthMode == GR_DEPTHBUFFER_WBUFFER && enabled(GR_VERTEX_OOW_OFFSET)) {
+    const float oow = std::clamp(field(GR_VERTEX_OOW_OFFSET), 0.0f, 1.0f);
+    depth = 1.0f - oow;
+  }
+  if (s.depthInvert)
+    depth = 1.0f - depth;
+  out.position.z = 2.0f * std::clamp(depth, 0.0f, 1.0f) - 1.0f;
+  out.position.w = 1.0f;
+  out.diffuse = {toByte(field(GR_VERTEX_R_OFFSET)), toByte(field(GR_VERTEX_G_OFFSET)),
+                 toByte(field(GR_VERTEX_B_OFFSET)), toByte(field(GR_VERTEX_A_OFFSET))};
+  if (s.alphaInvert)
+    out.diffuse.a = static_cast<ov::u8>(255 - out.diffuse.a);
+
+  const int tmu = s.activeTmu == GR_TMU1 ? GR_TMU1 : GR_TMU0;
+  const int sowParam = tmu == GR_TMU0 ? GR_VERTEX_SOW_TMU0_OFFSET : GR_VERTEX_SOW_TMU1_OFFSET;
+  const int towParam = tmu == GR_TMU0 ? GR_VERTEX_TOW_TMU0_OFFSET : GR_VERTEX_TOW_TMU1_OFFSET;
+  const int oowParam = tmu == GR_TMU0 ? GR_VERTEX_OOW_TMU0_OFFSET : GR_VERTEX_OOW_TMU1_OFFSET;
+  float divisor = 1.0f;
+  if (enabled(oowParam)) {
+    const float oow = field(oowParam);
+    if (std::isfinite(oow) && std::abs(oow) > 1e-6f)
+      divisor = oow;
+  }
+  out.u = field(sowParam) / divisor;
+  out.v = field(towParam) / divisor;
   return out;
 }
 
-ov::Color grColor(GrColor_t value, GrAlpha_t alpha) {
-  return {static_cast<ov::u8>(value >> 16), static_cast<ov::u8>(value >> 8),
-          static_cast<ov::u8>(value), alpha};
-}
-
-void applyDepth(GlideState &s) {
-  const bool enabled = s.depthMode != GR_DEPTHBUFFER_DISABLE;
-  // shortcut: the rasterizer only compares "less"; unsupported functions fall back to less
-  s.raster->setDepthTest(enabled && s.depthFunction != GR_CMP_ALWAYS);
-  s.raster->setDepthWrite(enabled && s.depthMask);
-}
-
-void applyAlphaTest(GlideState &s) {
-  const bool enabled = s.alphaFunction == GR_CMP_GREATER || s.alphaFunction == GR_CMP_GEQUAL;
-  s.raster->setAlphaTest(enabled ? s.alphaReference : 0);
-}
-
-void applyFog(GlideState &s) {
-  s.raster->setFog(s.fogMode != GR_FOG_DISABLE, grColor(s.fogColorValue, 255), 0.0f, 1.0f);
-}
-
-void applyBlend(GlideState &s) {
-  const FxI32 source = s.blendFunctions[0];
-  const FxI32 dest = s.blendFunctions[1];
-  ov::BlendMode mode = ov::BlendMode::None;
-  if (source == GR_BLEND_SRC_ALPHA && dest == GR_BLEND_ONE_MINUS_SRC_ALPHA)
-    mode = ov::BlendMode::Alpha;
-  else if (source == GR_BLEND_ONE && dest == GR_BLEND_ONE)
-    mode = ov::BlendMode::Additive;
-  else if (source == GR_BLEND_DST_COLOR && dest == GR_BLEND_ZERO)
-    mode = ov::BlendMode::Multiply;
-  // shortcut: alpha blend factors share the rasterizer's single RGB blend mode
-  s.raster->setBlendMode(mode);
-}
-
-void applyCull(GlideState &s) {
-  ov::CullMode mode = ov::CullMode::None;
-  if (s.cullMode == GR_CULL_NEGATIVE)
-    mode = ov::CullMode::Clockwise;
-  else if (s.cullMode == GR_CULL_POSITIVE)
-    mode = ov::CullMode::CounterClockwise;
-  s.raster->setCullMode(mode);
-}
-
-void applyTextureState(GlideState &s, GrChipID_t tmu) {
-  if (tmu != GR_TMU0)
+void submitLocked(GlideState &s, ov::BackendPrimitive primitive,
+                  const std::vector<ov::BackendVertex> &vertices, ov::u64 vertexBuffer = 0) {
+  if (!s.initialized || !s.backend || !s.colorRGB || vertices.empty() ||
+      s.alphaFunction == GR_CMP_NEVER || s.depthFunction == GR_CMP_NEVER ||
+      (s.alphaFunction == GR_CMP_LESS && s.alphaReference == 0))
     return;
-  s.raster->setTextureFilter(s.textureFilter[0] == GR_TEXTUREFILTER_POINT_SAMPLED
-                                 ? ov::TextureFilter::Nearest
-                                 : ov::TextureFilter::Bilinear);
-  s.raster->setWrapMode(s.textureClamp[0] == GR_TEXTURECLAMP_WRAP ? ov::WrapMode::Repeat
-                                                                  : ov::WrapMode::Clamp);
+  syncBackendState(s);
+  const ov::BackendVertex *data = vertexBuffer ? nullptr : vertices.data();
+  const size_t count = vertexBuffer ? 0 : vertices.size();
+  if (s.backend->draw(primitive, data, count, vertexBuffer) != ov::Status::Ok)
+    setErrorLocked("backend draw failed");
 }
 
-void resetEffects(GlideState &s) {
+ov::BackendPrimitive primitiveFor(FxU32 mode) {
+  switch (mode) {
+  case GR_POINTS: return ov::BackendPrimitive::PointList;
+  case GR_LINES: return ov::BackendPrimitive::LineList;
+  case GR_TRIANGLES: return ov::BackendPrimitive::TriangleList;
+  case GR_TRIANGLE_STRIP: return ov::BackendPrimitive::TriangleStrip;
+  case GR_TRIANGLE_FAN:
+  case GR_POLYGON: return ov::BackendPrimitive::TriangleFan;
+  default: return ov::BackendPrimitive::PointList;
+  }
+}
+
+bool validPrimitive(FxU32 mode) {
+  return mode <= GR_TRIANGLES;
+}
+
+void drawVertexListLocked(GlideState &s, FxU32 mode, const std::vector<ov::BackendVertex> &vertices) {
+  if (!validPrimitive(mode) || vertices.empty())
+    return;
+  if (mode == GR_LINE_STRIP) {
+    for (size_t i = 0; i + 1 < vertices.size(); ++i)
+      submitLocked(s, ov::BackendPrimitive::LineList, {vertices[i], vertices[i + 1]});
+    return;
+  }
+  ov::u64 buffer = 0;
+  if (s.backend && s.initialized) {
+    if (s.backend->createBuffer(vertices.data(), vertices.size() * sizeof(ov::BackendVertex),
+                                &buffer) != ov::Status::Ok) {
+      setErrorLocked("backend createBuffer failed; submitting vertices directly");
+      buffer = 0;
+    }
+  }
+  submitLocked(s, primitiveFor(mode), vertices, buffer);
+  if (buffer && s.backend)
+    s.backend->destroyResource(buffer);
+}
+
+ov::Surface *cpuSurface(GlideState &s, GrBuffer_t buffer) {
+  if (!s.backend)
+    return nullptr;
+  if (auto *software = dynamic_cast<SoftwareBackend *>(s.backend.get()))
+    return software->backSurface();
+  // hardware back buffers are not CPU readable through Glide; only the front mirror is
+  return buffer == GR_BUFFER_FRONTBUFFER ? s.backend->frontSurface() : nullptr;
+}
+
+void resetEffectsLocked(GlideState &s) {
   s.colorRGB = s.colorAlpha = true;
   s.blendFunctions[0] = s.blendFunctions[1] = s.blendFunctions[2] = s.blendFunctions[3] =
       GR_BLEND_ZERO;
   s.cullMode = GR_CULL_DISABLE;
   s.depthMode = GR_DEPTHBUFFER_ZBUFFER;
   s.depthFunction = GR_CMP_LESS;
+  s.depthInvert = false;
   s.depthMask = true;
   s.alphaFunction = GR_CMP_ALWAYS;
   s.alphaReference = 0;
+  s.alphaInvert = false;
   s.fogColorValue = 0;
   s.fogMode = GR_FOG_DISABLE;
   s.textureFilter[0] = s.textureFilter[1] = GR_TEXTUREFILTER_BILINEAR;
   s.textureClamp[0] = s.textureClamp[1] = GR_TEXTURECLAMP_WRAP;
-  applyBlend(s);
-  applyCull(s);
-  applyDepth(s);
-  applyAlphaTest(s);
-  applyFog(s);
-  applyTextureState(s, GR_TMU0);
+  s.textureAddress[0] = s.textureAddress[1] = GR_NULL_HANDLE;
+  s.textureHandle[0] = s.textureHandle[1] = 0;
+  s.activeTmu = GR_TMU0;
+  s.lodBias[0] = s.lodBias[1] = 0.0f;
+  s.multibase[0] = s.multibase[1] = FXFALSE;
+  applyFogLocked(s);
+  syncBackendState(s);
 }
 
-void drawTriangleImpl(const void *a, const void *b, const void *c) {
-  GlideState &s = state();
-  if (!s.initialized || !s.colorRGB || !a || !b || !c)
-    return;
-  const ov::Vertex va = toVertex(static_cast<const GrVertex *>(a), s.target);
-  const ov::Vertex vb = toVertex(static_cast<const GrVertex *>(b), s.target);
-  const ov::Vertex vc = toVertex(static_cast<const GrVertex *>(c), s.target);
-  s.raster->drawTriangle(va, vb, vc);
-}
-
-void drawVertexList(FxU32 mode, const std::vector<ov::Vertex> &vertices) {
-  if (!state().colorRGB)
-    return;
-  ov::Rasterizer &raster = *state().raster;
-  switch (mode) {
-  case GR_POINTS:
-    raster.drawPoints(vertices.data(), vertices.size());
-    break;
-  case GR_LINES:
-    raster.drawLines(vertices.data(), vertices.size());
-    break;
-  case GR_LINE_STRIP:
-    for (size_t i = 0; i + 1 < vertices.size(); ++i)
-      raster.drawLines(&vertices[i], 2);
-    break;
-  case GR_TRIANGLES:
-    raster.drawTriangles(vertices.data(), vertices.size());
-    break;
-  case GR_TRIANGLE_STRIP:
-    for (size_t i = 0; i + 2 < vertices.size(); ++i)
-      raster.drawTriangles(&vertices[i], 3);
-    break;
-  case GR_TRIANGLE_FAN:
-  case GR_POLYGON:
-    for (size_t i = 1; i + 1 < vertices.size(); ++i) {
-      const ov::Vertex triangle[3] = {vertices[0], vertices[i], vertices[i + 1]};
-      raster.drawTriangles(triangle, 3);
-    }
-    break;
-  default:
-    break;
-  }
-}
-
-void drawVertexArrayImpl(FxU32 mode, FxU32 count, void *pointers) {
-  GlideState &s = state();
-  const size_t stride = sizeof(GrVertex *);
-  if (!s.initialized || !pointers || count == 0 ||
-      static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / stride)
-    return;
-  std::vector<ov::Vertex> vertices;
-  vertices.reserve(count);
-  const auto *bytes = static_cast<const unsigned char *>(pointers);
-  for (FxU32 i = 0; i < count; ++i) {
-    const GrVertex *vertex = nullptr;
-    std::memcpy(&vertex, bytes + static_cast<size_t>(i) * stride, sizeof(vertex));
-    if (!vertex)
-      return;
-    GrVertex copy;
-    std::memcpy(&copy, vertex, sizeof(copy));
-    vertices.push_back(toVertex(&copy, s.target));
-  }
-  drawVertexList(mode, vertices);
-}
-
-void drawLinearVertexArrayImpl(FxU32 mode, FxU32 count, void *data, FxU32 stride) {
-  GlideState &s = state();
-  if (!s.initialized || !data || count == 0 || stride < sizeof(GrVertex) ||
-      static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / stride)
-    return;
-  std::vector<ov::Vertex> vertices;
-  vertices.reserve(count);
-  const auto *bytes = static_cast<const unsigned char *>(data);
-  for (FxU32 i = 0; i < count; ++i) {
-    GrVertex vertex;
-    std::memcpy(&vertex, bytes + static_cast<size_t>(i) * stride, sizeof(vertex));
-    vertices.push_back(toVertex(&vertex, s.target));
-  }
-  drawVertexList(mode, vertices);
+FxU32 textureBytes(FxU8 smallLod, FxU8 largeLod, FxU8 aspect, FxU8 format) {
+  if (largeLod > 13 || smallLod > largeLod || aspect > 7)
+    return 0;
+  const FxU32 width = 1u << largeLod;
+  const FxU32 height = std::max(1u, width >> std::min<unsigned>(aspect, 4));
+  return width * height * static_cast<FxU32>(bytesPerTexel(format));
 }
 
 } // namespace
@@ -261,14 +762,49 @@ extern "C" {
 
 FxBool grGlideInit(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  resetEffects(state());
-  state().initialized = true;
+  GlideState &s = state();
+  s.backend.reset();
+  s.backendKind = ov::BackendKind::Software;
+  s.backendReason = "no hardware backend implementation is linked";
+  if (&ov::createBestBackend != nullptr) {
+    ov::BackendKind selected = ov::BackendKind::Software;
+    const char *reason = nullptr;
+    std::unique_ptr<ov::Backend> candidate = ov::createBestBackend(&selected, &reason);
+    if (reason)
+      s.backendReason = reason;
+    // Need the internal software backend for its CPU-visible LFB mirror; a
+    // factory-provided software backend keeps that mirror private.
+    if (candidate && selected != ov::BackendKind::Software && candidate->available()) {
+      s.backend = std::move(candidate);
+      s.backendKind = selected;
+      s.backendReason = reason ? reason : "hardware backend selected";
+    }
+  }
+  if (!s.backend)
+    s.backend.reset(new SoftwareBackend(s.target));
+  const ov::BackendDesc initialDesc{s.target.width(), s.target.height(),
+                                    ov::PixelFormat::ARGB8888};
+  if (s.backend->initialize(initialDesc) != ov::Status::Ok) {
+    setErrorLocked("backend initialize failed; falling back to software");
+    s.backend.reset(new SoftwareBackend(s.target));
+    s.backendKind = ov::BackendKind::Software;
+    if (s.backend->initialize(initialDesc) != ov::Status::Ok)
+      return FXFALSE;
+  }
+  s.initialized = true;
+  s.lastError.clear();
+  resetEffectsLocked(s);
   return FXTRUE;
 }
 
 void grGlideShutdown(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  state().initialized = false;
+  GlideState &s = state();
+  s.initialized = false;
+  s.locked = false;
+  s.lockedInfo = nullptr;
+  s.backend.reset();
+  s.lastError.clear();
 }
 
 FxBool grSstWinOpen(FxU32 hWnd, FxU32 res, FxU32 refresh, FxU32 color_format, FxU32 origin,
@@ -282,19 +818,25 @@ FxBool grSstWinOpen(FxU32 hWnd, FxU32 res, FxU32 refresh, FxU32 color_format, Fx
 
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
-  if (!s.initialized)
+  if (!s.initialized || !s.backend)
     return FXFALSE;
 
   const Size size = resolutionSize(res);
   if (size.width != s.target.width() || size.height != s.target.height()) {
     if (!s.target.create(size.width, size.height, ov::PixelFormat::ARGB8888))
       return FXFALSE;
-    // the depth buffer is sized in the rasterizer constructor
-    s.raster.reset(new ov::Rasterizer(s.target));
   }
-  const ov::Rect area{0, 0, size.width, size.height};
-  s.raster->setViewport(area);
-  s.raster->setScissor(area);
+  const ov::BackendDesc desc{size.width, size.height, ov::PixelFormat::ARGB8888};
+  if (s.backend->initialize(desc) != ov::Status::Ok) {
+    setErrorLocked("backend initialize failed; falling back to software");
+    s.backend.reset(new SoftwareBackend(s.target));
+    s.backendKind = ov::BackendKind::Software;
+    if (s.backend->initialize(desc) != ov::Status::Ok)
+      return FXFALSE;
+  }
+  s.viewport = {0, 0, size.width, size.height};
+  s.scissor = s.viewport;
+  syncBackendState(s);
   return FXTRUE;
 }
 
@@ -306,69 +848,103 @@ FxU32 grColorPackRGBA(FxU32 r, FxU32 g, FxU32 b, FxU32 a) {
 
 FxBool grVertexLayout(FxU32 param, FxI32 offset, FxI32 mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  if (param > GR_VERTEX_OOW_TMU1_OFFSET || offset < 0 ||
+  if (param > GR_VERTEX_OOW_TMU1_OFFSET || offset < 0 || offset > kMaxLayoutOffset ||
       (mode != GR_PARAM_DISABLE && mode != GR_PARAM_ENABLE))
     return FXFALSE;
-  // shortcut: layout requests are tracked but vertices keep the fixed classic GrVertex layout
-  state().vertexLayout[param] = mode == GR_PARAM_ENABLE;
+  // Classic GrVertex offsets remain the base layout; an enabled override redirects one field.
+  state().layout[param].overrideEnabled = mode == GR_PARAM_ENABLE;
+  state().layout[param].offset = offset;
   return FXTRUE;
 }
 
 void grDrawPoint(const void *a) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
-  if (!s.initialized || !s.colorRGB || !a)
+  if (!s.initialized || !a)
     return;
-  const ov::Vertex v = toVertex(static_cast<const GrVertex *>(a), s.target);
-  s.raster->drawPoints(&v, 1);
+  submitLocked(s, ov::BackendPrimitive::PointList, {readVertex(a, s)});
 }
 
 void grDrawLine(const void *a, const void *b) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
-  if (!s.initialized || !s.colorRGB || !a || !b)
+  if (!s.initialized || !a || !b)
     return;
-  const ov::Vertex vertices[2] = {toVertex(static_cast<const GrVertex *>(a), s.target),
-                                  toVertex(static_cast<const GrVertex *>(b), s.target)};
-  s.raster->drawLines(vertices, 2);
+  submitLocked(s, ov::BackendPrimitive::LineList, {readVertex(a, s), readVertex(b, s)});
 }
 
 void grDrawTriangle(const void *a, const void *b, const void *c) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  drawTriangleImpl(a, b, c);
+  GlideState &s = state();
+  if (!s.initialized || !a || !b || !c)
+    return;
+  submitLocked(s, ov::BackendPrimitive::TriangleList,
+               {readVertex(a, s), readVertex(b, s), readVertex(c, s)});
 }
 
 void grDrawVertexArray(FxU32 mode, FxU32 count, void *pointers) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  drawVertexArrayImpl(mode, count, pointers);
+  GlideState &s = state();
+  if (!s.initialized || !pointers || !validPrimitive(mode) || count == 0 ||
+      static_cast<uint64_t>(count) * sizeof(void *) >
+          static_cast<uint64_t>(std::numeric_limits<size_t>::max()))
+    return;
+  std::vector<ov::BackendVertex> vertices;
+  vertices.reserve(count);
+  const auto *bytes = static_cast<const unsigned char *>(pointers);
+  for (FxU32 i = 0; i < count; ++i) {
+    const void *vertex = nullptr;
+    std::memcpy(&vertex, bytes + static_cast<size_t>(i) * sizeof(vertex), sizeof(vertex));
+    if (!vertex)
+      return;
+    vertices.push_back(readVertex(vertex, s));
+  }
+  drawVertexListLocked(s, mode, vertices);
 }
 
 void grDrawVertexArrayLinear(FxU32 mode, FxU32 count, void *data, FxU32 stride) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  drawLinearVertexArrayImpl(mode, count, data, stride);
+  GlideState &s = state();
+  if (!s.initialized || !data || !validPrimitive(mode) || count == 0 || stride == 0 ||
+      count > std::numeric_limits<size_t>::max() / stride)
+    return;
+  std::vector<ov::BackendVertex> vertices;
+  vertices.reserve(count);
+  const auto *bytes = static_cast<const unsigned char *>(data);
+  for (FxU32 i = 0; i < count; ++i)
+    vertices.push_back(readVertex(bytes + static_cast<size_t>(i) * stride, s));
+  drawVertexListLocked(s, mode, vertices);
 }
 
 FxBool guDrawTriangleWithClip(const void *a, const void *b, const void *c) {
-  std::lock_guard<std::mutex> lock(stateMutex());
-  drawTriangleImpl(a, b, c);
+  grDrawTriangle(a, b, c);
   return FXTRUE;
 }
 
 void grBufferClear(GrColor_t color, GrAlpha_t alpha, FxU16 depth) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
-  if (!s.initialized)
+  if (!s.initialized || !s.backend)
     return;
-  const float normalized = 1.0f - static_cast<float>(depth) / 65535.0f;
-  s.raster->clear(grColor(color, alpha), normalized);
+  float normalized = 1.0f - static_cast<float>(depth) / 65535.0f;
+  if (s.depthInvert)
+    normalized = 1.0f - normalized;
+  s.backend->clear(grColor(color, alpha), normalized);
 }
 
 int grBufferNumPending(void) { return 0; }
 
 void grBufferSwap(int swap_interval) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  if (state().initialized && swap_interval > 0)
-    state().swapInterval = swap_interval;
+  GlideState &s = state();
+  if (!s.initialized || !s.backend)
+    return;
+  if (swap_interval > 0)
+    s.swapInterval = swap_interval;
+  if (s.backend->present() == ov::Status::Ok)
+    ++s.swaps;
+  else
+    setErrorLocked("backend present failed");
 }
 
 // shortcut: rasterizer draws synchronously, so completion calls have nothing to flush
@@ -406,7 +982,7 @@ void grAlphaBlendFunction(GrAlphaBlendFnc_t rgb_sf, GrAlphaBlendFnc_t rgb_df,
   s.blendFunctions[1] = rgb_df;
   s.blendFunctions[2] = alpha_sf;
   s.blendFunctions[3] = alpha_df;
-  applyBlend(s);
+  syncBackendState(s);
 }
 
 void grAlphaTestFunction(GrCmpFnc_t function) {
@@ -415,14 +991,15 @@ void grAlphaTestFunction(GrCmpFnc_t function) {
   if (function < GR_CMP_NEVER || function > GR_CMP_ALWAYS)
     return;
   s.alphaFunction = function;
-  applyAlphaTest(s);
+  s.alphaInvert = function == kCmpLEqual || function == GR_CMP_LESS;
+  syncBackendState(s);
 }
 
 void grAlphaTestReferenceValue(GrAlpha_t value) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   s.alphaReference = value;
-  applyAlphaTest(s);
+  syncBackendState(s);
 }
 
 void grClipWindow(FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy) {
@@ -434,11 +1011,9 @@ void grClipWindow(FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy) {
   const FxU32 height = static_cast<FxU32>(s.target.height());
   if (minx >= width || miny >= height || maxx <= minx || maxy <= miny)
     return;
-  const int left = static_cast<int>(minx);
-  const int top = static_cast<int>(miny);
-  const int right = static_cast<int>(std::min(maxx, width));
-  const int bottom = static_cast<int>(std::min(maxy, height));
-  s.raster->setScissor({left, top, right, bottom});
+  s.scissor = {static_cast<int>(minx), static_cast<int>(miny),
+               static_cast<int>(std::min(maxx, width)), static_cast<int>(std::min(maxy, height))};
+  syncBackendState(s);
 }
 
 void grColorMask(FxBool rgb, FxBool a) {
@@ -453,7 +1028,7 @@ void grCullMode(GrCullMode_t mode) {
   if (mode < GR_CULL_DISABLE || mode > GR_CULL_POSITIVE)
     return;
   s.cullMode = mode;
-  applyCull(s);
+  syncBackendState(s);
 }
 
 void grDepthBufferFunction(GrCmpFnc_t function) {
@@ -462,7 +1037,8 @@ void grDepthBufferFunction(GrCmpFnc_t function) {
   if (function < GR_CMP_NEVER || function > GR_CMP_ALWAYS)
     return;
   s.depthFunction = function;
-  applyDepth(s);
+  s.depthInvert = function == GR_CMP_GREATER || function == GR_CMP_GEQUAL || function == kCmpLEqual;
+  syncBackendState(s);
 }
 
 void grDepthBufferMode(GrDepthBufferMode_t mode) {
@@ -471,26 +1047,24 @@ void grDepthBufferMode(GrDepthBufferMode_t mode) {
   if (mode < GR_DEPTHBUFFER_DISABLE || mode > GR_DEPTHBUFFER_WBUFFER)
     return;
   s.depthMode = mode;
-  applyDepth(s);
+  syncBackendState(s);
 }
 
 void grDepthMask(FxBool mask) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  GlideState &s = state();
-  s.depthMask = mask != FXFALSE;
-  applyDepth(s);
+  state().depthMask = mask != FXFALSE;
+  syncBackendState(state());
 }
 
 void grDisableAllEffects(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  resetEffects(state());
+  resetEffectsLocked(state());
 }
 
 void grFogColorValue(GrColor_t fogcolor) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  GlideState &s = state();
-  s.fogColorValue = fogcolor;
-  applyFog(s);
+  state().fogColorValue = fogcolor;
+  syncBackendState(state());
 }
 
 void grFogMode(GrFogMode_t mode) {
@@ -499,36 +1073,36 @@ void grFogMode(GrFogMode_t mode) {
   if (mode < GR_FOG_DISABLE || mode > GR_FOG_WITH_ITERATED_Z)
     return;
   s.fogMode = mode;
-  applyFog(s);
+  syncBackendState(s);
 }
 
 void grTexClampMode(GrChipID_t tmu, GrTextureClampMode_t s_clampmode,
                     GrTextureClampMode_t t_clampmode) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  GlideState &gs = state();
+  GlideState &s = state();
   if (tmu < GR_TMU0 || tmu > GR_TMU1 || s_clampmode < GR_TEXTURECLAMP_WRAP ||
       s_clampmode > GR_TEXTURECLAMP_CLAMP || t_clampmode < GR_TEXTURECLAMP_WRAP ||
       t_clampmode > GR_TEXTURECLAMP_CLAMP)
     return;
-  gs.textureClamp[tmu] = s_clampmode == GR_TEXTURECLAMP_CLAMP ||
-                                 t_clampmode == GR_TEXTURECLAMP_CLAMP
-                             ? GR_TEXTURECLAMP_CLAMP
-                             : GR_TEXTURECLAMP_WRAP;
-  applyTextureState(gs, tmu);
+  s.textureClamp[tmu] = s_clampmode == GR_TEXTURECLAMP_CLAMP ||
+                                t_clampmode == GR_TEXTURECLAMP_CLAMP
+                            ? GR_TEXTURECLAMP_CLAMP
+                            : GR_TEXTURECLAMP_WRAP;
+  syncBackendState(s);
 }
 
 void grTexFilterMode(GrChipID_t tmu, GrTextureFilterMode_t minfilter_mode,
                      GrTextureFilterMode_t magfilter_mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  GlideState &gs = state();
+  GlideState &s = state();
   if (tmu < GR_TMU0 || tmu > GR_TMU1 || minfilter_mode < GR_TEXTUREFILTER_POINT_SAMPLED ||
       minfilter_mode > GR_TEXTUREFILTER_BILINEAR || magfilter_mode < GR_TEXTUREFILTER_POINT_SAMPLED ||
       magfilter_mode > GR_TEXTUREFILTER_BILINEAR)
     return;
-  gs.textureFilter[tmu] = minfilter_mode == GR_TEXTUREFILTER_POINT_SAMPLED
-                              ? GR_TEXTUREFILTER_POINT_SAMPLED
-                              : GR_TEXTUREFILTER_BILINEAR;
-  applyTextureState(gs, tmu);
+  s.textureFilter[tmu] = minfilter_mode == GR_TEXTUREFILTER_POINT_SAMPLED
+                             ? GR_TEXTUREFILTER_POINT_SAMPLED
+                             : GR_TEXTUREFILTER_BILINEAR;
+  syncBackendState(s);
 }
 
 FxBool grGet(FxU32 pname, FxU32 plength, FxI32 *params) {
@@ -540,14 +1114,15 @@ FxBool grGet(FxU32 pname, FxU32 plength, FxI32 *params) {
   case GR_VIEWPORT: {
     if (plength < 4)
       return FXFALSE;
-    const ov::Rect area = s.raster->viewport();
-    params[0] = area.left;
-    params[1] = area.top;
-    params[2] = area.right - area.left;
-    params[3] = area.bottom - area.top;
+    params[0] = s.viewport.left;
+    params[1] = s.viewport.top;
+    params[2] = s.viewport.right - s.viewport.left;
+    params[3] = s.viewport.bottom - s.viewport.top;
     return FXTRUE;
   }
   case GR_IS_BUSY:
+    params[0] = 0;
+    return FXTRUE;
   case GR_PENDING_BUFFERSWAPS:
     params[0] = 0;
     return FXTRUE;
@@ -558,7 +1133,7 @@ FxBool grGet(FxU32 pname, FxU32 plength, FxI32 *params) {
     params[0] = 32;
     return FXTRUE;
   case GR_FOG_TABLE_ENTRIES:
-    params[0] = 64;
+    params[0] = static_cast<FxI32>(kFogEntries);
     return FXTRUE;
   case GR_MAX_TEXTURE_SIZE:
     params[0] = 256;
@@ -572,15 +1147,17 @@ FxBool grGet(FxU32 pname, FxU32 plength, FxI32 *params) {
 }
 
 const char *grGetString(FxU32 pname) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  static const char *vendor = "OpenVoodoo";
+  static const char *software = "OpenVoodoo software rasterizer";
+  static const char *hardware = "OpenVoodoo Vulkan backend";
+  static const char *version = "Glide 2.4/3.x compatibility";
   switch (pname) {
-  case GR_VENDOR:
-    return "OpenVoodoo";
+  case GR_VENDOR: return vendor;
   case GR_RENDERER:
-    return "OpenVoodoo software rasterizer";
-  case GR_VERSION:
-    return "Glide 2.4 compatibility";
-  default:
-    return nullptr;
+    return state().backendKind == ov::BackendKind::Software ? software : hardware;
+  case GR_VERSION: return version;
+  default: return nullptr;
   }
 }
 
@@ -590,7 +1167,8 @@ void grViewport(FxI32 x, FxI32 y, FxI32 width, FxI32 height) {
   if (!s.initialized || x < 0 || y < 0 || width <= 0 || height <= 0 ||
       width > s.target.width() - x || height > s.target.height() - y)
     return;
-  s.raster->setViewport({x, y, x + width, y + height});
+  s.viewport = {x, y, x + width, y + height};
+  syncBackendState(s);
 }
 
 FxBool grLfbReadRegion(GrBuffer_t src_buffer, FxU32 src_x, FxU32 src_y, FxU32 src_width,
@@ -601,20 +1179,24 @@ FxBool grLfbReadRegion(GrBuffer_t src_buffer, FxU32 src_x, FxU32 src_y, FxU32 sr
       (src_buffer != GR_BUFFER_FRONTBUFFER && src_buffer != GR_BUFFER_BACKBUFFER) ||
       src_width == 0 || src_height == 0)
     return FXFALSE;
-  const FxU32 width = static_cast<FxU32>(s.target.width());
-  const FxU32 height = static_cast<FxU32>(s.target.height());
-  if (src_x > width || src_y > height || src_width > width - src_x ||
-      src_height > height - src_y)
-    return FXFALSE;
   const size_t rowBytes = static_cast<size_t>(src_width) * 4;
   if (static_cast<size_t>(dst_stride) < rowBytes)
     return FXFALSE;
-  auto *out = static_cast<unsigned char *>(dst_data);
-  for (FxU32 row = 0; row < src_height; ++row) {
-    const unsigned char *source = s.target.row(static_cast<int>(src_y + row)) +
-                                  static_cast<size_t>(src_x) * 4;
-    std::memcpy(out + static_cast<size_t>(row) * dst_stride, source, rowBytes);
+  ov::Surface *surface = cpuSurface(s, src_buffer);
+  if (!surface) {
+    setErrorLocked("hardware back buffer is not CPU readable");
+    return FXFALSE;
   }
+  const FxU32 width = static_cast<FxU32>(surface->width());
+  const FxU32 height = static_cast<FxU32>(surface->height());
+  if (src_x > width || src_y > height || src_width > width - src_x ||
+      src_height > height - src_y)
+    return FXFALSE;
+  auto *out = static_cast<unsigned char *>(dst_data);
+  for (FxU32 row = 0; row < src_height; ++row)
+    std::memcpy(out + static_cast<size_t>(row) * dst_stride,
+                surface->row(static_cast<int>(src_y + row)) + static_cast<size_t>(src_x) * 4,
+                rowBytes);
   return FXTRUE;
 }
 
@@ -625,6 +1207,275 @@ FxU16 guEndianSwapBytes(FxU16 value) {
 FxU32 guEndianSwapWords(FxU32 value) {
   return ((value & 0xffu) << 24) | ((value & 0xff00u) << 8) | ((value >> 8) & 0xff00u) |
          ((value >> 24) & 0xffu);
+}
+
+// Additional Glide 2.x/3.x entry points not present in the published minimal
+// header. Their C signatures match the original calling convention; the struct
+// layouts are documented in docs/FEATURE_MATRIX_GLIDE.md.
+
+void *grLfbLock(FxU32 writeMode, GrBuffer_t buffer, FxU32 origin, FxU32 streaming, FxBool pipeline,
+                void *info) {
+  (void)origin;
+  (void)streaming;
+  (void)pipeline;
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!s.initialized || !info || (buffer != GR_BUFFER_FRONTBUFFER && buffer != GR_BUFFER_BACKBUFFER))
+    return nullptr;
+  ov::Surface *surface = cpuSurface(s, buffer);
+  if (!surface) {
+    setErrorLocked("grLfbLock needs a CPU-visible surface");
+    return nullptr;
+  }
+  auto *lfb = static_cast<GrLfbInfoLocal *>(info);
+  const size_t bpp = bytesPerLfbPixel(writeMode);
+  lfb->width = static_cast<FxU32>(surface->width());
+  lfb->height = static_cast<FxU32>(surface->height());
+  lfb->stride = lfb->width * static_cast<FxU32>(bpp);
+  lfb->writable = FXTRUE;
+  lfb->strategy = 0;
+  s.lockedCopy.assign(static_cast<size_t>(lfb->stride) * lfb->height, 0);
+  for (FxU32 y = 0; y < lfb->height; ++y)
+    for (FxU32 x = 0; x < lfb->width; ++x)
+      writeLfbPixel(s.lockedCopy.data() + static_cast<size_t>(y) * lfb->stride +
+                        static_cast<size_t>(x) * bpp,
+                    writeMode, surface->get(static_cast<int>(x), static_cast<int>(y)));
+  lfb->lfbPtr = s.lockedCopy.data();
+  s.locked = true;
+  s.lockedBuffer = buffer;
+  s.lockedFormat = writeMode;
+  s.lockedInfo = lfb;
+  return lfb->lfbPtr;
+}
+
+FxBool grLfbUnlock(GrBuffer_t buffer, void *info) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!s.locked || info != s.lockedInfo || buffer != s.lockedBuffer)
+    return FXFALSE;
+  ov::Surface *surface = cpuSurface(s, buffer);
+  if (!surface) {
+    setErrorLocked("grLfbUnlock needs a CPU-visible surface");
+    return FXFALSE;
+  }
+  auto *lfb = static_cast<GrLfbInfoLocal *>(info);
+  const size_t bpp = bytesPerLfbPixel(s.lockedFormat);
+  if (lfb->lfbPtr == s.lockedCopy.data() && lfb->writable) {
+    for (FxU32 y = 0; y < lfb->height; ++y)
+      for (FxU32 x = 0; x < lfb->width; ++x)
+        surface->set(static_cast<int>(x), static_cast<int>(y),
+                     readLfbPixel(static_cast<const unsigned char *>(lfb->lfbPtr) +
+                                      static_cast<size_t>(y) * lfb->stride +
+                                      static_cast<size_t>(x) * bpp,
+                                  s.lockedFormat));
+  }
+  s.locked = false;
+  s.lockedInfo = nullptr;
+  s.lockedCopy.clear();
+  return FXTRUE;
+}
+
+FxBool grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y, FxU32 src_format,
+                        FxU32 src_width, FxU32 src_height, FxU32 src_stride, const void *src_data) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!s.initialized || !src_data || src_width == 0 || src_height == 0 ||
+      (dst_buffer != GR_BUFFER_FRONTBUFFER && dst_buffer != GR_BUFFER_BACKBUFFER))
+    return FXFALSE;
+  ov::Surface *surface = cpuSurface(s, dst_buffer);
+  if (!surface)
+    return FXFALSE;
+  if (dst_x > static_cast<FxU32>(surface->width()) ||
+      dst_y > static_cast<FxU32>(surface->height()) ||
+      src_width > static_cast<FxU32>(surface->width()) - dst_x ||
+      src_height > static_cast<FxU32>(surface->height()) - dst_y)
+    return FXFALSE;
+  const size_t bpp = bytesPerLfbPixel(src_format);
+  if (src_stride < src_width * static_cast<FxU32>(bpp))
+    return FXFALSE;
+  const auto *bytes = static_cast<const unsigned char *>(src_data);
+  for (FxU32 y = 0; y < src_height; ++y)
+    for (FxU32 x = 0; x < src_width; ++x)
+      surface->set(static_cast<int>(dst_x + x), static_cast<int>(dst_y + y),
+                   readLfbPixel(bytes + static_cast<size_t>(y) * src_stride +
+                                    static_cast<size_t>(x) * bpp,
+                                src_format));
+  return FXTRUE;
+}
+
+void grLfbConstantAlpha(GrAlpha_t alpha) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  state().lfbAlpha = alpha;
+}
+
+void grLfbConstantDepth(FxU16 depth) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  state().lfbDepth = depth;
+}
+
+void grFogTable(const FxU8 *table) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!table)
+    return;
+  std::copy(table, table + kFogEntries, s.fogTable.begin());
+  s.fogTableSet = true;
+  applyFogLocked(s);
+  syncBackendState(s);
+}
+
+FxU32 grTexCalcMemRequired(FxU32 smallLod, FxU32 largeLod, FxU32 aspect, FxU32 format) {
+  return textureBytes(static_cast<FxU8>(smallLod), static_cast<FxU8>(largeLod),
+                      static_cast<FxU8>(aspect), static_cast<FxU8>(format));
+}
+
+FxU32 grTexMinAddress(GrChipID_t tmu) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  return tmu == GR_TMU0 || tmu == GR_TMU1 ? 0 : GR_NULL_HANDLE;
+}
+
+FxU32 grTexMaxAddress(GrChipID_t tmu) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  (void)tmu;
+  return 256u * 256u * 4u;
+}
+
+void grTexDownloadTable(GrChipID_t tmu, FxU32 type, void *data) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if ((tmu != GR_TMU0 && tmu != GR_TMU1) || type != 0 || !data) {
+    setErrorLocked("grTexDownloadTable supports 256-entry palettes on TMU0/TMU1 only");
+    return;
+  }
+  const auto *entries = static_cast<const FxU32 *>(data);
+  std::copy(entries, entries + 256, s.palette.begin());
+}
+
+void grTexDownloadMipMap(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, const void *info) {
+  (void)evenOdd;
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (!s.initialized || !s.backend || (tmu != GR_TMU0 && tmu != GR_TMU1) || !info) {
+    setErrorLocked("grTexDownloadMipMap requires an initialized window and TMU0/TMU1");
+    return;
+  }
+  GrTexInfoLocal tex{};
+  std::memcpy(&tex, info, sizeof(tex));
+  if (!tex.data || tex.smallLod > tex.largeLod || tex.largeLod > 13 || tex.aspectRatio > 7) {
+    setErrorLocked("invalid GrTexInfo");
+    return;
+  }
+  const FxU32 width = 1u << tex.largeLod;
+  const FxU32 height = std::max(1u, width >> std::min<unsigned>(tex.aspectRatio, 4));
+  const size_t texels = static_cast<size_t>(width) * height;
+  const size_t bpp = bytesPerTexel(tex.format);
+  std::vector<unsigned char> converted(texels * 4);
+  const auto *src = static_cast<const unsigned char *>(tex.data);
+  for (size_t i = 0; i < texels; ++i) {
+    const ov::Color c = decodeTexel(tex.format, src + i * bpp, s.palette);
+    converted[i * 4 + 0] = c.b;
+    converted[i * 4 + 1] = c.g;
+    converted[i * 4 + 2] = c.r;
+    converted[i * 4 + 3] = c.a;
+  }
+  const auto old = s.textureByAddress.find(startAddress);
+  if (old != s.textureByAddress.end()) {
+    s.backend->destroyResource(old->second);
+    s.textureByAddress.erase(old);
+  }
+  ov::u64 handle = 0;
+  if (s.backend->createTexture(static_cast<int>(width), static_cast<int>(height),
+                               ov::PixelFormat::ARGB8888, converted.data(),
+                               &handle) != ov::Status::Ok) {
+    setErrorLocked("backend createTexture failed");
+    return;
+  }
+  s.textureByAddress[startAddress] = handle;
+  s.textureAddress[tmu] = startAddress;
+  s.textureHandle[tmu] = handle;
+}
+
+void grTexSource(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, const void *info) {
+  (void)evenOdd;
+  (void)info;
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (tmu != GR_TMU0 && tmu != GR_TMU1)
+    return;
+  const auto it = s.textureByAddress.find(startAddress);
+  if (it == s.textureByAddress.end()) {
+    s.textureAddress[tmu] = GR_NULL_HANDLE;
+    s.textureHandle[tmu] = 0;
+    setErrorLocked("grTexSource address was not downloaded; texture unbound");
+    return;
+  }
+  s.textureAddress[tmu] = startAddress;
+  s.textureHandle[tmu] = it->second;
+  s.activeTmu = tmu;
+  syncBackendState(s);
+}
+
+void grTexMultibase(GrChipID_t tmu, FxBool enable) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (tmu != GR_TMU0 && tmu != GR_TMU1)
+    return;
+  s.multibase[tmu] = enable;
+  setErrorLocked("grTexMultibase is tracked but multibase addressing is not implemented");
+}
+
+void grTexLodBiasValue(GrChipID_t tmu, float bias) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  if (tmu != GR_TMU0 && tmu != GR_TMU1)
+    return;
+  s.lodBias[tmu] = bias;
+  setErrorLocked("grTexLodBiasValue is tracked but LOD selection is not implemented");
+}
+
+void grLoadGammaTable(FxU32 nentries, FxU32 *red, FxU32 *green, FxU32 *blue) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  (void)nentries;
+  (void)red;
+  (void)green;
+  (void)blue;
+  setErrorLocked("grLoadGammaTable is unsupported by the backend");
+}
+
+void grChromakeyMode(FxBool mode) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  (void)mode;
+  setErrorLocked("grChromakeyMode is unsupported by the backend");
+}
+
+void grChromakeyValue(GrColor_t value) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  (void)value;
+  setErrorLocked("grChromakeyValue is unsupported by the backend");
+}
+
+const char *ov_glideLastError(void) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  const GlideState &s = state();
+  return s.lastError.empty() ? nullptr : s.lastError.c_str();
+}
+
+const char *ov_glideDiagnostics(void) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  const GlideState &s = state();
+  static thread_local char buffer[2048];
+  std::snprintf(buffer, sizeof(buffer),
+                "backend=%s reason=%s error=%s init=%d depth=%d depthfunc=%d alpha=%d aref=%d "
+                "fog=%d fogtable=%d tmu0=%d,%d,%u tmu1=%d,%d,%u active=%d blend=%d,%d,%d,%d "
+                "swaps=%d interval=%d locked=%d",
+                s.backendKind == ov::BackendKind::Software ? "software" : "hardware",
+                s.backendReason.c_str(), s.lastError.c_str(), s.initialized ? 1 : 0, s.depthMode,
+                s.depthFunction, s.alphaFunction, static_cast<int>(s.alphaReference), s.fogMode,
+                s.fogTableSet ? 1 : 0, s.textureFilter[0], s.textureClamp[0],
+                s.textureAddress[0], s.textureFilter[1], s.textureClamp[1], s.textureAddress[1],
+                s.activeTmu, s.blendFunctions[0], s.blendFunctions[1], s.blendFunctions[2],
+                s.blendFunctions[3], s.swaps, s.swapInterval, s.locked ? 1 : 0);
+  return buffer;
 }
 
 } // extern "C"
