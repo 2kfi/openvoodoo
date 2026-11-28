@@ -1,0 +1,660 @@
+#include "ov/backend.h"
+#include "ov/compat/d3d11_abi.h"
+#include "ov/types.h"
+#include <cassert>
+#include <cstddef>
+#include <cstring>
+#include <dlfcn.h>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+using ov::u8;
+using ov::u16;
+using ov::u32;
+using ov::u64;
+namespace A = ov::abi11;
+
+enum class TestMode { ForceFallback, SoftwareBackend, HardwareBackend };
+
+TestMode g_mode = TestMode::HardwareBackend;
+
+struct FakeBackend final : ov::Backend {
+  explicit FakeBackend(ov::BackendKind backendKind) : kind_(backendKind) {}
+
+  ov::BackendKind kind() const override { return kind_; }
+  ov::Status initialize(const ov::BackendDesc &desc) override {
+    desc_ = desc;
+    state_.viewport = {0, 0, desc.width, desc.height};
+    state_.scissor = state_.viewport;
+    savedState_ = state_;
+    return ov::Status::Ok;
+  }
+  bool available() const override { return true; }
+  const char *unavailableReason() const override { return nullptr; }
+
+  ov::Status createTexture(int width, int height, ov::PixelFormat, const void *, u64 *handle) override {
+    if (!handle)
+      return ov::Status::InvalidArgument;
+    *handle = nextHandle_++;
+    dimensions_[*handle] = {width, height};
+    ++createTextureCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status updateTexture(u64 handle, int, int, const void *) override {
+    return textures_.count(handle) || dimensions_.count(handle) ? ov::Status::Ok
+                                                               : ov::Status::InvalidArgument;
+  }
+  ov::Status createBuffer(const void *data, size_t bytes, u64 *handle) override {
+    if (!handle)
+      return ov::Status::InvalidArgument;
+    *handle = nextHandle_++;
+    buffers_[*handle].resize(bytes);
+    if (data && bytes)
+      std::memcpy(buffers_[*handle].data(), data, bytes);
+    ++createBufferCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status updateBuffer(u64 handle, const void *data, size_t bytes) override {
+    auto it = buffers_.find(handle);
+    if (it == buffers_.end() || bytes != it->second.size())
+      return ov::Status::InvalidArgument;
+    if (data && bytes)
+      std::memcpy(it->second.data(), data, bytes);
+    ++updateBufferCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status destroyResource(u64 handle) override {
+    buffers_.erase(handle);
+    textures_.erase(handle);
+    dimensions_.erase(handle);
+    return ov::Status::Ok;
+  }
+  ov::Status saveState(ov::BackendState *state) const override {
+    if (!state)
+      return ov::Status::InvalidArgument;
+    *state = savedState_;
+    ++saveCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status restoreState(const ov::BackendState &state) override {
+    state_ = state;
+    lastState = state;
+    ++restoreCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status clear(const ov::Color &color, float depth) override {
+    lastColor = color;
+    lastDepth = depth;
+    ++clearCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status draw(ov::BackendPrimitive primitive, const ov::BackendVertex *vertices, size_t count,
+                  u64 vertexBuffer, const u32 *indices, size_t indexCount) override {
+    lastPrimitive = primitive;
+    lastVertexBuffer = vertexBuffer;
+    lastVertices.assign(vertices, vertices + count);
+    lastIndices.clear();
+    if (indices)
+      lastIndices.assign(indices, indices + indexCount);
+    ++drawCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status present() override {
+    ++presentCalls;
+    return ov::Status::Ok;
+  }
+  ov::Surface *frontSurface() override {
+    ++frontSurfaceCalls;
+    return nullptr; // hardware backends may have no CPU mirror
+  }
+
+  ov::BackendKind kind_;
+  ov::BackendDesc desc_{};
+  ov::BackendState state_{};
+  ov::BackendState savedState_{};
+  ov::BackendState lastState{};
+  ov::Color lastColor{};
+  float lastDepth = 0;
+  ov::BackendPrimitive lastPrimitive = ov::BackendPrimitive::PointList;
+  u64 lastVertexBuffer = 0;
+  std::vector<ov::BackendVertex> lastVertices;
+  std::vector<u32> lastIndices;
+  mutable int saveCalls = 0;
+  int restoreCalls = 0;
+  int clearCalls = 0;
+  int drawCalls = 0;
+  int presentCalls = 0;
+  int frontSurfaceCalls = 0;
+  int createBufferCalls = 0;
+  int createTextureCalls = 0;
+  int updateBufferCalls = 0;
+  u64 nextHandle_ = 100;
+  std::unordered_map<u64, std::vector<u8>> buffers_;
+  std::unordered_map<u64, ov::Surface> textures_;
+  std::unordered_map<u64, std::pair<int, int>> dimensions_;
+};
+
+FakeBackend *g_fake = nullptr;
+
+} // namespace
+
+namespace ov {
+
+std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason) {
+  g_fake = nullptr;
+  if (g_mode == TestMode::ForceFallback)
+    return nullptr;
+  const BackendKind kind =
+      g_mode == TestMode::HardwareBackend ? BackendKind::Vulkan : BackendKind::Software;
+  if (selected)
+    *selected = kind;
+  if (reason)
+    *reason = nullptr;
+  std::unique_ptr<FakeBackend> backend(new FakeBackend(kind));
+  g_fake = backend.get();
+  return backend;
+}
+
+} // namespace ov
+
+namespace {
+
+template <typename Signature> Signature method(void *face, size_t index) {
+  auto **table = *reinterpret_cast<void ***>(face);
+  return reinterpret_cast<Signature>(table[index]);
+}
+
+void assertVtable(void *face, size_t slots) {
+  auto **table = *reinterpret_cast<void ***>(face);
+  for (size_t i = 0; i < slots; ++i)
+    assert(table[i] != nullptr);
+}
+
+struct RenderTargetBlendDesc {
+  u32 blendEnable;
+  u32 srcBlend;
+  u32 destBlend;
+  u32 blendOp;
+  u32 srcBlendAlpha;
+  u32 destBlendAlpha;
+  u32 blendOpAlpha;
+  u8 renderTargetWriteMask;
+};
+struct BlendDesc {
+  u32 alphaToCoverageEnable;
+  u32 independentBlendEnable;
+  RenderTargetBlendDesc renderTarget[8];
+};
+struct DepthStencilOpDesc {
+  u32 stencilFailOp;
+  u32 stencilDepthFailOp;
+  u32 stencilPassOp;
+  u32 stencilFunc;
+};
+struct DepthStencilDesc {
+  u32 depthEnable;
+  u32 depthWriteMask;
+  u32 depthFunc;
+  u32 stencilEnable;
+  u8 stencilReadMask;
+  u8 stencilWriteMask;
+  DepthStencilOpDesc frontFace;
+  DepthStencilOpDesc backFace;
+};
+struct RasterizerDesc {
+  u32 fillMode;
+  u32 cullMode;
+  u32 frontCounterClockwise;
+  ov::i32 depthBias;
+  float depthBiasClamp;
+  float slopeScaledDepthBias;
+  u32 depthClipEnable;
+  u32 scissorEnable;
+  u32 multisampleEnable;
+  u32 antialiasedLineEnable;
+};
+struct SamplerDesc {
+  u32 filter;
+  u32 addressU;
+  u32 addressV;
+  u32 addressW;
+  float mipLodBias;
+  u32 maxAnisotropy;
+  u32 comparisonFunc;
+  float borderColor[4];
+  float minLod;
+  float maxLod;
+};
+struct InputElementDesc {
+  const char *semanticName;
+  u32 semanticIndex;
+  u32 format;
+  u32 inputSlot;
+  u32 alignedByteOffset;
+  u32 inputSlotClass;
+  u32 instanceDataStepRate;
+};
+
+static_assert(sizeof(A::SwapChainDesc) == 72, "DXGI_SWAP_CHAIN_DESC layout");
+static_assert(sizeof(A::BufferDesc) == 24, "D3D11_BUFFER_DESC layout");
+static_assert(sizeof(A::Texture2DDesc) == 44, "D3D11_TEXTURE2D_DESC layout");
+static_assert(sizeof(A::SubresourceData) == 16, "D3D11_SUBRESOURCE_DATA layout");
+static_assert(sizeof(A::Viewport) == 24, "D3D11_VIEWPORT layout");
+static_assert(sizeof(A::MappedSubresource) == 16, "D3D11_MAPPED_SUBRESOURCE layout");
+static_assert(sizeof(BlendDesc) == 264, "D3D11_BLEND_DESC layout");
+static_assert(sizeof(DepthStencilDesc) == 52, "D3D11_DEPTH_STENCIL_DESC layout");
+static_assert(sizeof(RasterizerDesc) == 40, "D3D11_RASTERIZER_DESC layout");
+static_assert(sizeof(SamplerDesc) == 52, "D3D11_SAMPLER_DESC layout");
+static_assert(sizeof(InputElementDesc) == 32, "D3D11_INPUT_ELEMENT_DESC layout");
+
+using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+using Ref = ov::ULONG (*)(void *);
+using CreateBuffer = ov::HRESULT (*)(void *, const A::BufferDesc *, const A::SubresourceData *, void **);
+using CreateTexture = ov::HRESULT (*)(void *, const A::Texture2DDesc *, const A::SubresourceData *, void **);
+using CreateView = ov::HRESULT (*)(void *, void *, void *, void **);
+using CreateBlend = ov::HRESULT (*)(void *, const BlendDesc *, void **);
+using CreateDepth = ov::HRESULT (*)(void *, const DepthStencilDesc *, void **);
+using CreateRaster = ov::HRESULT (*)(void *, const RasterizerDesc *, void **);
+using CreateSampler = ov::HRESULT (*)(void *, const SamplerDesc *, void **);
+using CreateInput = ov::HRESULT (*)(void *, const InputElementDesc *, u32, const void *, size_t, void **);
+using CreateShader = ov::HRESULT (*)(void *, const void *, size_t, void *, void **);
+using CreateQuery = ov::HRESULT (*)(void *, const void *, void **);
+using CheckMsaa = ov::HRESULT (*)(void *, u32, u32, u32 *);
+using GetU32 = u32 (*)(void *);
+using GetType = ov::HRESULT (*)(void *, u32 *);
+using BufferDescFn = ov::HRESULT (*)(void *, A::BufferDesc *);
+using TextureDescFn = ov::HRESULT (*)(void *, A::Texture2DDesc *);
+using Map = ov::HRESULT (*)(void *, void *, u32, u32, u32, A::MappedSubresource *);
+using Unmap = ov::HRESULT (*)(void *, void *, u32);
+using Update = ov::HRESULT (*)(void *, void *, u32, const void *, const void *, u32, u32);
+using SetBuffers = ov::HRESULT (*)(void *, u32, u32, void **, const u32 *, const u32 *);
+using SetIndexBuffer = ov::HRESULT (*)(void *, void *, u32, u32);
+using SetInputLayout = ov::HRESULT (*)(void *, void *);
+using SetShader = void (*)(void *, void *, void *, u32);
+using SetShaderResources = void (*)(void *, u32, u32, void **);
+using SetTopology = ov::HRESULT (*)(void *, u32);
+using SetTargets = ov::HRESULT (*)(void *, u32, void **, void *);
+using SetState = void (*)(void *, void *, const float *, u32);
+using SetDepthState = void (*)(void *, void *, u32);
+using SetRasterState = void (*)(void *, void *);
+using SetViewports = ov::HRESULT (*)(void *, u32, const A::Viewport *);
+using SetScissors = void (*)(void *, u32, const ov::Rect *);
+using Clear = ov::HRESULT (*)(void *, void *, const float *);
+using ClearDepth = ov::HRESULT (*)(void *, void *, u32, float, u8);
+using Draw = ov::HRESULT (*)(void *, u32, u32);
+using DrawIndexed = ov::HRESULT (*)(void *, u32, u32, ov::i32);
+using GetTopology = void (*)(void *, u32 *);
+using GetViewports = void (*)(void *, u32 *, A::Viewport *);
+using GetScissors = void (*)(void *, u32 *, ov::Rect *);
+using ClearState = void (*)(void *);
+using Stub2 = ov::HRESULT (*)(void *, void *, void *);
+using Stub3 = ov::HRESULT (*)(void *, void *, void *, void *);
+using SwapPresent = ov::HRESULT (*)(void *, u32, u32);
+using SwapGetBuffer = ov::HRESULT (*)(void *, u32, const ov::Guid &, void **);
+
+ov::Vertex vertex(float x, float y, float z, u32 argb) {
+  return {{x, y, z, 1}, {0, 0, 1, 0}, ov::makeColor(argb), 0, 0};
+}
+
+void testAbiAndExports() {
+  assert(A::IID_ID3D11Device.data1 == 0xdb6f6ddbu);
+  assert(A::IID_ID3D11DeviceContext.data1 == 0xc0bfa96cu);
+  assert(A::IID_ID3D11DeviceChild.data1 == 0x1841e5c8u);
+  assert(A::IID_ID3D11Resource.data1 == 0xdc8e63f3u);
+  assert(A::IID_ID3D11View.data1 == 0x839d1216u);
+  assert(A::IID_IDXGISwapChain.data1 == 0x310d36a0u);
+  assert(A::D3D11_SDK_VERSION == 7);
+  assert(A::DXGI_FORMAT_R8G8B8A8_UNORM == 0x1c);
+  assert(A::DXGI_ERROR_INVALID_CALL == static_cast<ov::HRESULT>(0x887a0001u));
+
+  auto *create = reinterpret_cast<ov::HRESULT (*)(void *, u32, void *, u32, const u32 *, u32, u32,
+                                                 void **, u32 *, void **)>(
+      dlsym(RTLD_DEFAULT, "D3D11CreateDevice"));
+  assert(create != nullptr);
+  auto *createSwap = reinterpret_cast<ov::HRESULT (*)(void *, u32, void *, u32, const u32 *, u32,
+                                                      u32, const A::SwapChainDesc *, void **,
+                                                      void **, u32 *, void **)>(
+      dlsym(RTLD_DEFAULT, "D3D11CreateDeviceAndSwapChain"));
+  assert(createSwap != nullptr);
+  assert(dlsym(RTLD_DEFAULT, "_ZN2ov16D3D11CreateDeviceEPvjPvjPKjjjPPvPjPS0_") == nullptr);
+}
+
+void testHardwareResourcesAndState() {
+  g_mode = TestMode::HardwareBackend;
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
+                              A::D3D11_SDK_VERSION, &device, &level, &context) == ov::S_OK);
+  assert(g_fake != nullptr && g_fake->kind() == ov::BackendKind::Vulkan);
+  assert(g_fake->saveCalls >= 1);
+  assert(level == A::D3D_FEATURE_LEVEL_11_0);
+  assertVtable(device, 43);
+  assertVtable(context, 115);
+
+  void *other = nullptr;
+  assert(method<Query>(device, 0)(device, ov::IID_IUnknown, &other) == ov::S_OK);
+  assert(other == device);
+  assert(method<Ref>(other, 2)(other) == 2);
+  u32 quality = 9;
+  assert(method<CheckMsaa>(device, 30)(device, A::DXGI_FORMAT_R8G8B8A8_UNORM, 2, &quality) == ov::E_INVALIDARG);
+  assert(method<CheckMsaa>(device, 30)(device, A::DXGI_FORMAT_R8G8B8A8_UNORM, 1, &quality) == ov::S_OK);
+  assert(quality == 0);
+  assert(method<Stub3>(device, 8)(device, nullptr, nullptr, nullptr) == ov::E_NOTIMPL); // UAV
+  assert(method<Stub3>(context, 7)(context, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+
+  A::BufferDesc bufferDesc{};
+  bufferDesc.byteWidth = static_cast<u32>(4 * sizeof(ov::Vertex));
+  bufferDesc.bindFlags = A::D3D11_BIND_VERTEX_BUFFER | 0x2; // index buffer
+  const ov::Vertex vertices[] = {vertex(-1, -1, 0, 0xff0000ff), vertex(1, -1, 0, 0xff0000ff),
+                                 vertex(1, 1, 0, 0xff0000ff), vertex(-1, 1, 0, 0xff0000ff)};
+  A::SubresourceData initial{vertices, 0, 0};
+  void *vertexBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &bufferDesc, &initial, &vertexBuffer) == ov::S_OK);
+  assert(g_fake->createBufferCalls == 1 && g_fake->updateBufferCalls == 1);
+  u32 dimension = 0;
+  assert(method<GetType>(vertexBuffer, 7)(vertexBuffer, &dimension) == ov::S_OK);
+  assert(dimension == A::D3D11_RESOURCE_DIMENSION_BUFFER);
+  A::BufferDesc readBack{};
+  assert(method<BufferDescFn>(vertexBuffer, 10)(vertexBuffer, &readBack) == ov::S_OK);
+  assert(readBack.byteWidth == bufferDesc.byteWidth);
+  assertVtable(vertexBuffer, 11);
+
+  A::Texture2DDesc textureDesc{};
+  textureDesc.width = 32;
+  textureDesc.height = 32;
+  textureDesc.mipLevels = 1;
+  textureDesc.arraySize = 1;
+  textureDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  textureDesc.sampleDesc.count = 1;
+  textureDesc.bindFlags = A::D3D11_BIND_RENDER_TARGET | A::D3D11_BIND_SHADER_RESOURCE;
+  void *texture = nullptr;
+  assert(method<CreateTexture>(device, 5)(device, &textureDesc, nullptr, &texture) == ov::S_OK);
+  assert(g_fake->createTextureCalls == 1);
+  assertVtable(texture, 11);
+  void *rtv = nullptr;
+  void *srv = nullptr;
+  assert(method<CreateView>(device, 9)(device, texture, nullptr, &rtv) == ov::S_OK);
+  assert(method<CreateView>(device, 7)(device, texture, nullptr, &srv) == ov::S_OK);
+  assertVtable(rtv, 9);
+  assert(method<Query>(rtv, 0)(rtv, A::IID_ID3D11RenderTargetView, &other) == ov::S_OK);
+  assert(other == rtv);
+  assert(method<Ref>(other, 2)(other) == 1);
+  assert(method<Query>(rtv, 0)(rtv, A::IID_ID3D11DepthStencilView, &other) == ov::E_NOINTERFACE);
+  assert(method<Query>(srv, 0)(srv, A::IID_ID3D11ShaderResourceView, &other) == ov::S_OK);
+  assert(method<Ref>(other, 2)(other) == 1);
+
+  A::Texture2DDesc depthDesc = textureDesc;
+  depthDesc.bindFlags = 0x40; // D3D11_BIND_DEPTH_STENCIL
+  void *depthTexture = nullptr;
+  assert(method<CreateTexture>(device, 5)(device, &depthDesc, nullptr, &depthTexture) == ov::S_OK);
+  void *dsv = nullptr;
+  assert(method<CreateView>(device, 10)(device, depthTexture, nullptr, &dsv) == ov::S_OK);
+  assert(method<Query>(dsv, 0)(dsv, A::IID_ID3D11DepthStencilView, &other) == ov::S_OK);
+  assert(method<Ref>(other, 2)(other) == 1);
+
+  BlendDesc blend{};
+  blend.renderTarget[0].blendEnable = 1;
+  blend.renderTarget[0].srcBlend = 5; // SRC_ALPHA
+  blend.renderTarget[0].destBlend = 6; // INV_SRC_ALPHA
+  blend.renderTarget[0].renderTargetWriteMask = 0xf;
+  DepthStencilDesc depth{};
+  depth.depthEnable = 1;
+  depth.depthWriteMask = 1;
+  depth.depthFunc = 2; // LESS
+  RasterizerDesc raster{};
+  raster.cullMode = 3; // BACK
+  raster.scissorEnable = 1;
+  SamplerDesc sampler{};
+  sampler.filter = 0x14; // mag linear
+  sampler.addressU = 1;   // WRAP
+  sampler.addressV = 3;   // CLAMP
+  void *blendState = nullptr;
+  void *depthState = nullptr;
+  void *rasterState = nullptr;
+  void *samplerState = nullptr;
+  assert(method<CreateBlend>(device, 20)(device, &blend, &blendState) == ov::S_OK);
+  assert(method<CreateDepth>(device, 21)(device, &depth, &depthState) == ov::S_OK);
+  assert(method<CreateRaster>(device, 22)(device, &raster, &rasterState) == ov::S_OK);
+  assert(method<CreateSampler>(device, 23)(device, &sampler, &samplerState) == ov::S_OK);
+  assertVtable(blendState, 8);
+  assert(method<Query>(blendState, 0)(blendState, A::IID_ID3D11BlendState, &other) == ov::S_OK);
+  assert(method<Ref>(other, 2)(other) == 1);
+  assert(method<Stub3>(blendState, 7)(blendState, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+
+  InputElementDesc elements[] = {{"POSITION", 0, 0, 0, 0, 0, 0}};
+  void *layout = nullptr;
+  assert(method<CreateInput>(device, 11)(device, elements, 1, nullptr, 0, &layout) == ov::S_OK);
+  assert(method<Query>(layout, 0)(layout, ov::Guid{0xe4819ddc, 0x4cf0, 0x4025, {0xbd, 0x26, 0x5d, 0xe8, 0x2a, 0x3e, 0x07, 0xb7}}, &other) == ov::S_OK);
+  assert(method<Ref>(other, 2)(other) == 1);
+  const u8 code[] = {1, 2, 3, 4};
+  void *vs = nullptr;
+  void *ps = nullptr;
+  assert(method<CreateShader>(device, 12)(device, code, sizeof(code), nullptr, &vs) == ov::S_OK);
+  assert(method<CreateShader>(device, 15)(device, code, sizeof(code), nullptr, &ps) == ov::S_OK);
+  u32 queryType = 0;
+  void *query = nullptr;
+  assert(method<CreateQuery>(device, 24)(device, &queryType, &query) == ov::S_OK);
+  void *bare = nullptr;
+  assert(method<CreateInput>(device, 11)(device, nullptr, 0, nullptr, 0, &bare) == ov::E_INVALIDARG);
+
+  // Explicit state translation into the backend.
+  const int restoreBefore = g_fake->restoreCalls;
+  method<SetState>(context, 35)(context, blendState, nullptr, 0xffffffff);
+  method<SetDepthState>(context, 36)(context, depthState, 0);
+  method<SetRasterState>(context, 43)(context, rasterState);
+  void *samplers[] = {samplerState};
+  method<SetShaderResources>(context, 10)(context, 0, 1, samplers);
+  void *srvs[] = {srv};
+  method<SetShaderResources>(context, 8)(context, 0, 1, srvs);
+  A::Viewport vp{4, 6, 16, 24, 0, 1};
+  assert(method<SetViewports>(context, 44)(context, 1, &vp) == ov::S_OK);
+  const ov::Rect scissorRect{4, 6, 12, 20};
+  method<SetScissors>(context, 45)(context, 1, &scissorRect);
+  assert(g_fake->restoreCalls > restoreBefore);
+  assert(g_fake->lastState.blend == ov::BlendMode::Alpha);
+  assert(g_fake->lastState.depthTest && g_fake->lastState.depthWrite);
+  assert(g_fake->lastState.cull == ov::CullMode::CounterClockwise);
+  assert(g_fake->lastState.filter == ov::TextureFilter::Bilinear);
+  assert(g_fake->lastState.wrap == ov::WrapMode::Repeat);
+  assert(g_fake->lastState.viewport.left == 4 && g_fake->lastState.viewport.bottom == 30);
+  assert(g_fake->lastState.scissor.right == 12 && g_fake->lastState.scissor.bottom == 20);
+  assert(g_fake->lastState.texture >= 100);
+
+  u32 topology = 0;
+  method<GetTopology>(context, 83)(context, &topology);
+  assert(topology == A::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  u32 viewportCount = 1;
+  A::Viewport readVp{};
+  method<GetViewports>(context, 95)(context, &viewportCount, &readVp);
+  assert(viewportCount == 1 && readVp.width == 16 && readVp.topLeftY == 6);
+  u32 scissorCount = 1;
+  ov::Rect readScissor{};
+  method<GetScissors>(context, 96)(context, &scissorCount, &readScissor);
+  assert(scissorCount == 1 && readScissor.left == 4 && readScissor.bottom == 20);
+
+  // Draw and indexed draw go through the backend with decoded vertices.
+  u32 stride = sizeof(ov::Vertex);
+  void *buffers[] = {vertexBuffer};
+  assert(method<SetBuffers>(context, 18)(context, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
+  const int clearBefore = g_fake->clearCalls;
+  const float red[4] = {1, 0, 0, 1};
+  assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
+  assert(g_fake->clearCalls == clearBefore + 1);
+  assert(g_fake->lastColor.r == 255 && g_fake->lastColor.g == 0);
+  assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
+  assert(g_fake->drawCalls == 1 && g_fake->lastVertices.size() == 3);
+  assert(g_fake->lastVertices[0].position.x == -1 && g_fake->lastVertexBuffer >= 100);
+  assert(g_fake->lastPrimitive == ov::BackendPrimitive::TriangleList);
+
+  const int depthClearBefore = g_fake->clearCalls;
+  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_DEPTH, 0.25f, 0) == ov::S_OK);
+  assert(g_fake->clearCalls == depthClearBefore + 1 && g_fake->lastDepth == 0.25f);
+  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_STENCIL, 0.25f, 0) == ov::E_NOTIMPL);
+
+  const u16 indicesData[] = {0, 1, 2, 0, 2, 3};
+  A::BufferDesc indexDesc{};
+  indexDesc.byteWidth = sizeof(indicesData);
+  indexDesc.bindFlags = 0x2;
+  void *indexBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &indexDesc, nullptr, &indexBuffer) == ov::S_OK);
+  A::MappedSubresource indexMap{};
+  assert(method<Map>(context, 14)(context, indexBuffer, 0, A::D3D11_MAP_WRITE_DISCARD, 0, &indexMap) == ov::S_OK);
+  std::memcpy(indexMap.data, indicesData, sizeof(indicesData));
+  assert(method<Unmap>(context, 15)(context, indexBuffer, 0) == ov::S_OK);
+  assert(method<SetIndexBuffer>(context, 19)(context, indexBuffer, 0x39, 0) == ov::S_OK);
+  assert(method<DrawIndexed>(context, 12)(context, 3, 0, 1) == ov::S_OK);
+  assert(g_fake->drawCalls == 2 && g_fake->lastIndices.size() == 3);
+  assert(g_fake->lastIndices[0] == 1 && g_fake->lastIndices[2] == 3);
+
+  // ClearState restores the full saved backend state.
+  method<ClearState>(context, 110)(context);
+  topology = 99;
+  method<GetTopology>(context, 83)(context, &topology);
+  assert(topology == A::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  assert(g_fake->lastState.blend == ov::BlendMode::None);
+  assert(!g_fake->lastState.depthTest && !g_fake->lastState.depthWrite);
+  assert(method<GetU32>(context, 112)(context) == 1);
+  assert(method<GetU32>(context, 113)(context) == 0);
+  assert(method<Stub2>(device, 27)(device, nullptr, nullptr) == ov::E_NOTIMPL); // deferred context
+
+  assert(method<Ref>(query, 2)(query) == 0);
+  assert(method<Ref>(ps, 2)(ps) == 0);
+  assert(method<Ref>(vs, 2)(vs) == 0);
+  assert(method<Ref>(layout, 2)(layout) == 0);
+  assert(method<Ref>(samplerState, 2)(samplerState) == 0);
+  assert(method<Ref>(rasterState, 2)(rasterState) == 0);
+  assert(method<Ref>(depthState, 2)(depthState) == 0);
+  assert(method<Ref>(blendState, 2)(blendState) == 0);
+  assert(method<Ref>(dsv, 2)(dsv) == 0);
+  assert(method<Ref>(depthTexture, 2)(depthTexture) == 0);
+  assert(method<Ref>(srv, 2)(srv) == 0);
+  assert(method<Ref>(rtv, 2)(rtv) == 0);
+  assert(method<Ref>(texture, 2)(texture) == 0);
+  assert(method<Ref>(indexBuffer, 2)(indexBuffer) == 0);
+  assert(method<Ref>(vertexBuffer, 2)(vertexBuffer) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+void testHardwarePresentPath() {
+  g_mode = TestMode::HardwareBackend;
+  A::SwapChainDesc desc{};
+  desc.bufferDesc.width = 64;
+  desc.bufferDesc.height = 64;
+  desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.bufferCount = 1;
+  desc.sampleDesc.count = 1;
+  desc.windowed = 1;
+  void *swap = nullptr;
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr,
+                                          0, A::D3D11_SDK_VERSION, &desc, &swap, &device, &level,
+                                          &context) == ov::S_OK);
+  assertVtable(swap, 18);
+  assert(g_fake != nullptr && g_fake->kind() == ov::BackendKind::Vulkan);
+  void *back = nullptr;
+  assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
+  void *rtv = nullptr;
+  assert(method<CreateView>(device, 9)(device, back, nullptr, &rtv) == ov::S_OK);
+  const float blue[4] = {0, 0, 1, 1};
+  assert(method<Clear>(context, 50)(context, rtv, blue) == ov::S_OK);
+  assert(g_fake->clearCalls == 1);
+  assert(g_fake->frontSurfaceCalls == 0);
+  assert(g_fake->presentCalls == 0);
+  assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+  assert(g_fake->presentCalls == 1);
+  assert(g_fake->frontSurfaceCalls == 0); // no Surface copy on the hardware path
+  assert(method<Ref>(rtv, 2)(rtv) == 0);
+  assert(method<Ref>(back, 2)(back) == 1);
+  assert(method<Ref>(swap, 2)(swap) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+void testSoftwareFallbackPixels() {
+  g_mode = TestMode::ForceFallback;
+  g_fake = nullptr;
+  A::SwapChainDesc desc{};
+  desc.bufferDesc.width = 64;
+  desc.bufferDesc.height = 64;
+  desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.bufferCount = 1;
+  desc.sampleDesc.count = 1;
+  desc.windowed = 1;
+  void *swap = nullptr;
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_SOFTWARE, nullptr, 0, nullptr,
+                                          0, A::D3D11_SDK_VERSION, &desc, &swap, &device, &level,
+                                          &context) == ov::S_OK);
+  assert(g_fake == nullptr); // optional factory absent: in-shim software backend
+  void *back = nullptr;
+  assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
+  void *rtv = nullptr;
+  assert(method<CreateView>(device, 9)(device, back, nullptr, &rtv) == ov::S_OK);
+  void *views[] = {rtv};
+  assert(method<SetTargets>(context, 33)(context, 1, views, nullptr) == ov::S_OK);
+  A::Viewport vp{0, 0, 64, 64, 0, 1};
+  assert(method<SetViewports>(context, 44)(context, 1, &vp) == ov::S_OK);
+  const float red[4] = {1, 0, 0, 1};
+  assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
+  A::MappedSubresource mapped{};
+  assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
+  auto *pixels = static_cast<u8 *>(mapped.data);
+  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0xff && pixels[3] == 0xff);
+  assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
+
+  const ov::Vertex tri[] = {vertex(-0.75f, -0.75f, 0, 0xffff0000),
+                            vertex(0.75f, -0.75f, 0, 0xffff0000),
+                            vertex(0, 0.75f, 0, 0xffff0000)};
+  A::BufferDesc bufferDesc{};
+  bufferDesc.byteWidth = sizeof(tri);
+  bufferDesc.bindFlags = A::D3D11_BIND_VERTEX_BUFFER;
+  void *vb = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &bufferDesc, nullptr, &vb) == ov::S_OK);
+  A::MappedSubresource written{};
+  assert(method<Map>(context, 14)(context, vb, 0, A::D3D11_MAP_WRITE_DISCARD, 0, &written) == ov::S_OK);
+  std::memcpy(written.data, tri, sizeof(tri));
+  assert(method<Unmap>(context, 15)(context, vb, 0) == ov::S_OK);
+  u32 stride = sizeof(ov::Vertex);
+  void *buffers[] = {vb};
+  assert(method<SetBuffers>(context, 18)(context, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
+  assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
+  mapped = {};
+  assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
+  pixels = static_cast<u8 *>(mapped.data);
+  const size_t center = 32 * static_cast<size_t>(mapped.rowPitch) + 32 * 4;
+  assert(pixels[center + 2] == 0xff);
+  assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
+
+  assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+  assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
+  pixels = static_cast<u8 *>(mapped.data);
+  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+  assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
+
+  assert(method<Ref>(vb, 2)(vb) == 0);
+  assert(method<Ref>(rtv, 2)(rtv) == 0);
+  assert(method<Ref>(back, 2)(back) == 1);
+  assert(method<Ref>(swap, 2)(swap) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+} // namespace
+
+int main() {
+  testAbiAndExports();
+  testHardwareResourcesAndState();
+  testHardwarePresentPath();
+  testSoftwareFallbackPixels();
+  return 0;
+}

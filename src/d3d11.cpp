@@ -1,12 +1,21 @@
+#include "ov/backend.h"
 #include "ov/compat/com_stubs.h"
 #include "ov/compat/d3d11_abi.h"
 #include "ov/rasterizer.h"
+#include "ov/surface.h"
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace ov {
+
+// shortcut: hardware acceleration needs an externally linked backend; a null
+// weak symbol selects the in-shim software backend below until backend.cpp lands.
+__attribute__((weak)) std::unique_ptr<Backend> createBestBackend(BackendKind *selected,
+                                                                 const char **reason);
+
 namespace d3d11 {
 
 using Vtbl = compat::Vtbl<128>;
@@ -18,13 +27,310 @@ struct Face {
   void *object;
 };
 
+constexpr Guid IID_ID3D11InputLayout = {0xe4819ddc, 0x4cf0, 0x4025, {0xbd, 0x26, 0x5d, 0xe8, 0x2a, 0x3e, 0x07, 0xb7}};
+constexpr Guid IID_ID3D11VertexShader = {0x3b301d64, 0xd678, 0x4289, {0x88, 0x97, 0x22, 0xf8, 0x92, 0x8b, 0x72, 0xf3}};
+constexpr Guid IID_ID3D11PixelShader = {0xea82e40d, 0x51dc, 0x4f33, {0x93, 0xd4, 0xdb, 0x7c, 0x91, 0x25, 0xae, 0x8c}};
+constexpr Guid IID_ID3D11Query = {0xd6c00747, 0x87b7, 0x425e, {0xb8, 0x4d, 0x44, 0xd1, 0x08, 0x56, 0x0a, 0xfd}};
+
+constexpr u32 D3D11_BIND_INDEX_BUFFER = 0x2;
+constexpr u32 D3D11_BIND_DEPTH_STENCIL = 0x40;
+constexpr u32 D3D11_MAP_WRITE = 2;
+constexpr u32 D3D11_MAP_READ_WRITE = 3;
+constexpr u32 DXGI_FORMAT_R32_UINT = 0x2a;
+constexpr u32 DXGI_FORMAT_R16_UINT = 0x39;
+constexpr u32 D3D11_CULL_FRONT = 2;
+constexpr u32 D3D11_CULL_BACK = 3;
+constexpr u32 D3D11_TEXTURE_ADDRESS_WRAP = 1;
+constexpr u32 D3D11_TEXTURE_ADDRESS_MIRROR = 2;
+constexpr u32 D3D11_DEPTH_WRITE_MASK_ALL = 1;
+constexpr u32 D3D11_BLEND_ONE = 2;
+constexpr u32 D3D11_BLEND_SRC_ALPHA = 5;
+constexpr u32 D3D11_BLEND_INV_SRC_ALPHA = 6;
+constexpr u32 D3D11_BLEND_DST_COLOR = 9;
+constexpr u32 D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP = 5;
+constexpr u32 D3D11_PRIMITIVE_TOPOLOGY_TRIANGLEFAN = 6;
+constexpr u32 D3D11_DEVICE_CONTEXT_IMMEDIATE = 1;
+constexpr u32 D3D11_CREATE_DEVICE_SINGLETHREADED_LOCAL = 0x1;
+
+// Mirror of the MinGW-w64 D3D11 state descriptions. Sizes are asserted so a
+// caller compiled against the real headers keeps the same layout.
+struct RenderTargetBlendDesc {
+  u32 blendEnable;
+  u32 srcBlend;
+  u32 destBlend;
+  u32 blendOp;
+  u32 srcBlendAlpha;
+  u32 destBlendAlpha;
+  u32 blendOpAlpha;
+  u8 renderTargetWriteMask;
+};
+struct BlendDesc {
+  u32 alphaToCoverageEnable;
+  u32 independentBlendEnable;
+  RenderTargetBlendDesc renderTarget[8];
+};
+static_assert(sizeof(RenderTargetBlendDesc) == 32, "D3D11_RENDER_TARGET_BLEND_DESC layout");
+static_assert(sizeof(BlendDesc) == 264, "D3D11_BLEND_DESC layout");
+
+struct DepthStencilOpDesc {
+  u32 stencilFailOp;
+  u32 stencilDepthFailOp;
+  u32 stencilPassOp;
+  u32 stencilFunc;
+};
+struct DepthStencilDesc {
+  u32 depthEnable;
+  u32 depthWriteMask;
+  u32 depthFunc;
+  u32 stencilEnable;
+  u8 stencilReadMask;
+  u8 stencilWriteMask;
+  DepthStencilOpDesc frontFace;
+  DepthStencilOpDesc backFace;
+};
+static_assert(sizeof(DepthStencilOpDesc) == 16, "D3D11_DEPTH_STENCILOP_DESC layout");
+static_assert(sizeof(DepthStencilDesc) == 52, "D3D11_DEPTH_STENCIL_DESC layout");
+
+struct RasterizerDesc {
+  u32 fillMode;
+  u32 cullMode;
+  u32 frontCounterClockwise;
+  i32 depthBias;
+  float depthBiasClamp;
+  float slopeScaledDepthBias;
+  u32 depthClipEnable;
+  u32 scissorEnable;
+  u32 multisampleEnable;
+  u32 antialiasedLineEnable;
+};
+static_assert(sizeof(RasterizerDesc) == 40, "D3D11_RASTERIZER_DESC layout");
+
+struct SamplerDesc {
+  u32 filter;
+  u32 addressU;
+  u32 addressV;
+  u32 addressW;
+  float mipLodBias;
+  u32 maxAnisotropy;
+  u32 comparisonFunc;
+  float borderColor[4];
+  float minLod;
+  float maxLod;
+};
+static_assert(sizeof(SamplerDesc) == 52, "D3D11_SAMPLER_DESC layout");
+
+struct InputElementDesc {
+  const char *semanticName;
+  u32 semanticIndex;
+  u32 format;
+  u32 inputSlot;
+  u32 alignedByteOffset;
+  u32 inputSlotClass;
+  u32 instanceDataStepRate;
+};
+static_assert(sizeof(InputElementDesc) == 32, "D3D11_INPUT_ELEMENT_DESC layout");
+static_assert(sizeof(BackendVertex) == sizeof(Vertex), "backend and rasterizer vertex layouts");
+
+HRESULT asHresult(Status status) {
+  switch (status) {
+  case Status::Ok: return S_OK;
+  case Status::Unsupported: return E_NOTIMPL;
+  case Status::InvalidArgument: return E_INVALIDARG;
+  case Status::OutOfMemory: return E_OUTOFMEMORY;
+  default: return E_FAIL;
+  }
+}
+
+// Used when ov::createBestBackend is not linked. It exposes the same Backend
+// interface as hardware so clear, draw and present always take one code path.
+class SoftwareBackend final : public Backend {
+public:
+  BackendKind kind() const override { return BackendKind::Software; }
+
+  Status initialize(const BackendDesc &desc) override {
+    if (desc.width <= 0 || desc.height <= 0 || !target_.create(desc.width, desc.height, desc.format))
+      return Status::OutOfMemory;
+    desc_ = desc;
+    raster_ = std::unique_ptr<Rasterizer>(new Rasterizer(target_));
+    state_.viewport = {0, 0, desc.width, desc.height};
+    state_.scissor = state_.viewport;
+    applyState();
+    return Status::Ok;
+  }
+
+  bool available() const override { return true; }
+  const char *unavailableReason() const override { return nullptr; }
+
+  Status createTexture(int width, int height, PixelFormat format, const void *data,
+                       u64 *handle) override {
+    if (!handle || width <= 0 || height <= 0)
+      return Status::InvalidArgument;
+    *handle = 0;
+    Surface surface;
+    if (!surface.create(width, height, format))
+      return Status::OutOfMemory;
+    if (data) {
+      const size_t rowBytes = static_cast<size_t>(width) * bytesPerPixel(format);
+      const u8 *src = static_cast<const u8 *>(data);
+      for (int y = 0; y < height; ++y)
+        std::memcpy(surface.row(y), src + static_cast<size_t>(y) * rowBytes, rowBytes);
+    }
+    const u64 key = nextHandle_++;
+    textures_.emplace(key, std::move(surface));
+    *handle = key;
+    return Status::Ok;
+  }
+
+  Status updateTexture(u64 handle, int width, int height, const void *data) override {
+    auto it = textures_.find(handle);
+    if (it == textures_.end() || !data || width <= 0 || height <= 0 ||
+        it->second.width() != width || it->second.height() != height)
+      return Status::InvalidArgument;
+    const size_t rowBytes = static_cast<size_t>(width) *
+                            bytesPerPixel(it->second.format());
+    const u8 *src = static_cast<const u8 *>(data);
+    for (int y = 0; y < height; ++y)
+      std::memcpy(it->second.row(y), src + static_cast<size_t>(y) * rowBytes, rowBytes);
+    return Status::Ok;
+  }
+
+  Status createBuffer(const void *data, size_t bytes, u64 *handle) override {
+    if (!handle)
+      return Status::InvalidArgument;
+    *handle = 0;
+    const u64 key = nextHandle_++;
+    auto &buffer = buffers_[key];
+    if (data && bytes)
+      buffer.assign(static_cast<const u8 *>(data), static_cast<const u8 *>(data) + bytes);
+    else
+      buffer.resize(bytes);
+    *handle = key;
+    return Status::Ok;
+  }
+
+  Status updateBuffer(u64 handle, const void *data, size_t bytes) override {
+    auto it = buffers_.find(handle);
+    if (it == buffers_.end() || !data || it->second.size() != bytes)
+      return Status::InvalidArgument;
+    std::memcpy(it->second.data(), data, bytes);
+    return Status::Ok;
+  }
+
+  Status destroyResource(u64 handle) override {
+    textures_.erase(handle);
+    buffers_.erase(handle);
+    if (state_.texture == handle)
+      state_.texture = 0;
+    return Status::Ok;
+  }
+
+  Status saveState(BackendState *state) const override {
+    if (!state)
+      return Status::InvalidArgument;
+    *state = state_;
+    return Status::Ok;
+  }
+
+  Status restoreState(const BackendState &state) override {
+    state_ = state;
+    applyState();
+    return Status::Ok;
+  }
+
+  Status clear(const Color &color, float depth) override {
+    if (!raster_)
+      return Status::NoDevice;
+    raster_->clear(color, depth);
+    return Status::Ok;
+  }
+
+  Status draw(BackendPrimitive primitive, const BackendVertex *vertices, size_t count,
+              u64, const u32 *indices, size_t indexCount) override {
+    if (!raster_ || !vertices || !count)
+      return Status::InvalidArgument;
+    applyState();
+    std::vector<BackendVertex> selected;
+    if (indices) {
+      if (!indexCount)
+        return Status::InvalidArgument;
+      selected.reserve(indexCount);
+      for (size_t i = 0; i < indexCount; ++i) {
+        if (indices[i] >= count)
+          return Status::InvalidArgument;
+        selected.push_back(vertices[indices[i]]);
+      }
+      vertices = selected.data();
+      count = selected.size();
+    }
+    const Vertex *rasterVertices = reinterpret_cast<const Vertex *>(vertices);
+    switch (primitive) {
+    case BackendPrimitive::PointList: raster_->drawPoints(rasterVertices, count); break;
+    case BackendPrimitive::LineList: raster_->drawLines(rasterVertices, count); break;
+    case BackendPrimitive::TriangleList: raster_->drawTriangles(rasterVertices, count); break;
+    case BackendPrimitive::TriangleStrip:
+      for (size_t i = 2; i < count; ++i)
+        raster_->drawTriangle(rasterVertices[i - 2], rasterVertices[i - 1], rasterVertices[i]);
+      break;
+    case BackendPrimitive::TriangleFan:
+      for (size_t i = 2; i < count; ++i)
+        raster_->drawTriangle(rasterVertices[0], rasterVertices[i - 1], rasterVertices[i]);
+      break;
+    }
+    return Status::Ok;
+  }
+
+  Status present() override { return Status::Ok; }
+
+  Surface *frontSurface() override { return &target_; }
+
+private:
+  void applyState() {
+    if (!raster_)
+      return;
+    raster_->setTransform(TransformState::World, state_.world);
+    raster_->setTransform(TransformState::View, state_.view);
+    raster_->setTransform(TransformState::Projection, state_.projection);
+    raster_->setViewport(state_.viewport);
+    raster_->setScissor(state_.scissor);
+    raster_->setCullMode(state_.cull);
+    raster_->setBlendMode(state_.blend);
+    raster_->setTextureFilter(state_.filter);
+    raster_->setWrapMode(state_.wrap);
+    raster_->setDepthTest(state_.depthTest);
+    raster_->setDepthWrite(state_.depthWrite);
+    raster_->setAlphaTest(state_.alphaTest);
+    raster_->setFog(state_.fogEnabled, state_.fogColor, state_.fogStart, state_.fogEnd);
+    raster_->setMaterial(state_.material);
+    raster_->setAmbientLight(state_.ambient);
+    for (size_t i = 0; i < state_.lights.size(); ++i) {
+      if (state_.lightEnabled[i])
+        raster_->setLight(static_cast<int>(i), state_.lights[i]);
+      else
+        raster_->disableLight(static_cast<int>(i));
+    }
+    auto it = textures_.find(state_.texture);
+    raster_->setTexture(it == textures_.end() ? nullptr : &it->second);
+  }
+
+  BackendDesc desc_{};
+  BackendState state_{};
+  Surface target_;
+  std::unique_ptr<Rasterizer> raster_;
+  std::unordered_map<u64, Surface> textures_;
+  std::unordered_map<u64, std::vector<u8>> buffers_;
+  u64 nextHandle_ = 1;
+};
+
 struct DeviceObject;
 struct ContextObject;
+struct SwapChainObject;
+struct ViewObject;
+struct StateObject;
 
 struct ResourceObject {
   static Vtbl bufferVtbl;
   static Vtbl textureVtbl;
-  Face face;
+  Face face{};
   ULONG refs = 1;
   u32 dimension = 0;
   abi11::BufferDesc bufferDesc{};
@@ -32,6 +338,7 @@ struct ResourceObject {
   std::unique_ptr<Surface> owned;
   Surface *surface = nullptr;
   std::vector<u8> bytes;
+  u64 backendHandle = 0;
   std::shared_ptr<ResourceObject> keeper;
 };
 
@@ -41,54 +348,102 @@ struct ViewObject {
   static Vtbl renderTargetVtbl;
   static Vtbl shaderResourceVtbl;
   static Vtbl depthStencilVtbl;
-  Face face;
+  Face face{};
   ULONG refs = 1;
   ViewKind kind = ViewRenderTarget;
   std::shared_ptr<ResourceObject> resource;
   std::shared_ptr<ViewObject> keeper;
 };
 
-enum StateKind { StateBlend, StateDepthStencil, StateRasterizer, StateSampler };
+enum ObjectKind {
+  ObjectBlend,
+  ObjectDepthStencil,
+  ObjectRasterizer,
+  ObjectSampler,
+  ObjectInputLayout,
+  ObjectVertexShader,
+  ObjectPixelShader,
+  ObjectQuery
+};
 
 struct StateObject {
   static Vtbl blendVtbl;
   static Vtbl depthStencilVtbl;
   static Vtbl rasterizerVtbl;
   static Vtbl samplerVtbl;
-  Face face;
+  static Vtbl inputLayoutVtbl;
+  static Vtbl vertexShaderVtbl;
+  static Vtbl pixelShaderVtbl;
+  static Vtbl queryVtbl;
+  Face face{};
   ULONG refs = 1;
-  StateKind kind = StateBlend;
+  ObjectKind kind = ObjectBlend;
+  BlendDesc blendDesc{};
+  DepthStencilDesc depthDesc{};
+  RasterizerDesc rasterDesc{};
+  SamplerDesc samplerDesc{};
+  std::vector<InputElementDesc> elements;
+  size_t bytecodeSize = 0;
+  u32 queryType = 0;
   std::shared_ptr<StateObject> keeper;
 };
 
 struct DeviceObject {
   static Vtbl vtbl;
-  Face face;
+  Face face{};
   ULONG refs = 1;
   u32 flags = 0;
   u32 level = abi11::D3D_FEATURE_LEVEL_11_0;
   ContextObject *context = nullptr;
-  Surface target;
-  Rasterizer raster;
-  DeviceObject() : target(640, 480, PixelFormat::ARGB8888), raster(target) {}
+  std::unique_ptr<Backend> backend;
+  bool localBackend = false;
+  int width = 640;
+  int height = 480;
+  BackendState initialState{};
+
+  explicit DeviceObject(std::unique_ptr<Backend> ownedBackend) : backend(std::move(ownedBackend)) {
+    localBackend = dynamic_cast<SoftwareBackend *>(backend.get()) != nullptr;
+    backend->initialize({width, height, PixelFormat::ARGB8888});
+    backend->saveState(&initialState);
+  }
 };
 
 struct ContextObject {
   static Vtbl vtbl;
-  Face face;
+  Face face{};
   ULONG refs = 1;
   DeviceObject *device = nullptr;
   std::shared_ptr<ResourceObject> vertexBuffer;
+  std::shared_ptr<ResourceObject> indexBuffer;
+  std::shared_ptr<ResourceObject> mapped;
+  u32 mappedType = 0;
+  std::shared_ptr<ResourceObject> pendingTextureWrite;
   std::shared_ptr<ViewObject> renderTarget;
+  std::shared_ptr<ViewObject> depthView;
+  std::shared_ptr<ViewObject> shaderResource;
+  std::shared_ptr<StateObject> blend;
+  std::shared_ptr<StateObject> depthState;
+  std::shared_ptr<StateObject> rasterState;
+  std::shared_ptr<StateObject> sampler;
+  std::shared_ptr<StateObject> inputLayout;
+  std::shared_ptr<StateObject> vertexShader;
+  std::shared_ptr<StateObject> pixelShader;
   u32 stride = 0;
+  u32 indexFormat = DXGI_FORMAT_R16_UINT;
+  u32 indexOffset = 0;
   u32 topology = abi11::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+  u32 viewportCount = 0;
+  u32 scissorCount = 0;
+  abi11::Viewport viewport{0, 0, 0, 0, 0, 1};
+  Rect scissor{0, 0, 0, 0};
+  BackendState backendState{};
 
-  explicit ContextObject(DeviceObject *owner) : device(owner) {}
+  explicit ContextObject(DeviceObject *owner) : device(owner), backendState(owner->initialState) {}
 };
 
 struct SwapChainObject {
   static Vtbl vtbl;
-  Face face;
+  Face face{};
   ULONG refs = 1;
   DeviceObject *device = nullptr;
   abi11::SwapChainDesc desc{};
@@ -97,8 +452,7 @@ struct SwapChainObject {
 
   SwapChainObject(DeviceObject *owner, const abi11::SwapChainDesc &swapDesc,
                   std::unique_ptr<Surface> frontSurface, std::shared_ptr<ResourceObject> backBuffer)
-      : device(owner), desc(swapDesc), front(std::move(frontSurface)),
-        back(std::move(backBuffer)) {}
+      : device(owner), desc(swapDesc), front(std::move(frontSurface)), back(std::move(backBuffer)) {}
 };
 
 constexpr u32 MaxBufferBytes = 16u * 1024u * 1024u;
@@ -111,11 +465,11 @@ ViewObject *asView(void *face) { return static_cast<ViewObject *>(static_cast<Fa
 StateObject *asState(void *face) { return static_cast<StateObject *>(static_cast<Face *>(face)->object); }
 SwapChainObject *asSwapChain(void *face) { return static_cast<SwapChainObject *>(static_cast<Face *>(face)->object); }
 
-template <typename T> T *makeObject(u32 dimension) {
+template <typename T> T *makeResource(u32 dimension) {
   auto *object = new T();
   object->dimension = dimension;
   object->face = {dimension == abi11::D3D11_RESOURCE_DIMENSION_BUFFER ? &T::bufferVtbl
-                                                                      : &T::textureVtbl,
+                                                                     : &T::textureVtbl,
                   object};
   object->keeper = std::shared_ptr<T>(object);
   return object;
@@ -198,123 +552,250 @@ HRESULT OV_STDCALL contextGetDevice(void *face, void **result) {
   return *result ? S_OK : E_FAIL;
 }
 
-HRESULT OV_STDCALL deviceCreateBuffer(void *face, const abi11::BufferDesc *desc,
-                                      const abi11::SubresourceData *initialData, void **result) {
-  (void)face;
-  if (!desc || !result)
+const Guid &objectIid(ObjectKind kind) {
+  switch (kind) {
+  case ObjectBlend: return abi11::IID_ID3D11BlendState;
+  case ObjectDepthStencil: return abi11::IID_ID3D11DepthStencilState;
+  case ObjectRasterizer: return abi11::IID_ID3D11RasterizerState;
+  case ObjectSampler: return abi11::IID_ID3D11SamplerState;
+  case ObjectInputLayout: return IID_ID3D11InputLayout;
+  case ObjectVertexShader: return IID_ID3D11VertexShader;
+  case ObjectPixelShader: return IID_ID3D11PixelShader;
+  case ObjectQuery: return IID_ID3D11Query;
+  }
+  return abi11::IID_ID3D11BlendState;
+}
+
+const Vtbl &objectVtbl(ObjectKind kind) {
+  switch (kind) {
+  case ObjectBlend: return StateObject::blendVtbl;
+  case ObjectDepthStencil: return StateObject::depthStencilVtbl;
+  case ObjectRasterizer: return StateObject::rasterizerVtbl;
+  case ObjectSampler: return StateObject::samplerVtbl;
+  case ObjectInputLayout: return StateObject::inputLayoutVtbl;
+  case ObjectVertexShader: return StateObject::vertexShaderVtbl;
+  case ObjectPixelShader: return StateObject::pixelShaderVtbl;
+  case ObjectQuery: return StateObject::queryVtbl;
+  }
+  return StateObject::blendVtbl;
+}
+
+HRESULT makeState(void **result, ObjectKind kind) {
+  if (!result)
     return E_INVALIDARG;
   *result = nullptr;
-  if (desc->byteWidth == 0 || desc->byteWidth > MaxBufferBytes)
+  auto *state = new StateObject();
+  state->kind = kind;
+  state->face = {&objectVtbl(kind), state};
+  state->keeper = std::shared_ptr<StateObject>(state);
+  *result = &state->face;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceCreateBuffer(void *face, const abi11::BufferDesc *desc,
+                                      const abi11::SubresourceData *initialData, void **result) {
+  if (!result)
     return E_INVALIDARG;
-  ResourceObject *buffer = makeObject<ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_BUFFER);
+  *result = nullptr;
+  if (!desc || !face || desc->byteWidth == 0 || desc->byteWidth > MaxBufferBytes)
+    return E_INVALIDARG;
+  DeviceObject *device = asDevice(face);
+  u64 handle = 0;
+  if (device->backend->createBuffer(nullptr, desc->byteWidth, &handle) != Status::Ok)
+    return E_OUTOFMEMORY;
+  ResourceObject *buffer = makeResource<ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_BUFFER);
   buffer->bufferDesc = *desc;
   buffer->bytes.resize(desc->byteWidth);
   if (initialData && initialData->sysMem)
     std::memcpy(buffer->bytes.data(), initialData->sysMem, desc->byteWidth);
+  buffer->backendHandle = handle;
+  if (device->backend->updateBuffer(handle, buffer->bytes.data(), buffer->bytes.size()) != Status::Ok)
+    return E_OUTOFMEMORY;
   *result = &buffer->face;
   return S_OK;
 }
 
 HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi11::Texture2DDesc *desc,
                                          const abi11::SubresourceData *initialData, void **result) {
-  (void)face;
-  if (!desc || !result)
+  if (!result || !face || !desc)
     return E_INVALIDARG;
   *result = nullptr;
   if (desc->width == 0 || desc->height == 0 || desc->width > MaxTextureDimension ||
       desc->height > MaxTextureDimension || desc->mipLevels > 1 || desc->arraySize != 1 ||
-      desc->format != abi11::DXGI_FORMAT_R8G8B8A8_UNORM)
+      desc->format != abi11::DXGI_FORMAT_R8G8B8A8_UNORM || desc->sampleDesc.count != 1)
     return E_INVALIDARG;
   const size_t rowBytes = static_cast<size_t>(desc->width) * 4;
   const u32 pitch = initialData ? initialData->sysMemPitch : 0;
   if (initialData && initialData->sysMem && pitch && pitch < rowBytes)
     return E_INVALIDARG;
-  auto texture = std::unique_ptr<Surface>(new Surface());
-  if (!texture->create(static_cast<int>(desc->width), static_cast<int>(desc->height),
-                       PixelFormat::ARGB8888))
+  DeviceObject *device = asDevice(face);
+  u64 handle = 0;
+  if (device->backend->createTexture(static_cast<int>(desc->width), static_cast<int>(desc->height),
+                                     PixelFormat::ARGB8888, nullptr, &handle) != Status::Ok)
     return E_OUTOFMEMORY;
+  std::vector<u8> pixels;
   if (initialData && initialData->sysMem) {
     const size_t step = pitch ? pitch : rowBytes;
+    pixels.resize(static_cast<size_t>(desc->height) * rowBytes);
     const u8 *src = static_cast<const u8 *>(initialData->sysMem);
     for (u32 y = 0; y < desc->height; ++y)
-      std::memcpy(texture->row(static_cast<int>(y)), src + static_cast<size_t>(y) * step, rowBytes);
+      std::memcpy(pixels.data() + static_cast<size_t>(y) * rowBytes,
+                  src + static_cast<size_t>(y) * step, rowBytes);
+    if (device->backend->updateTexture(handle, static_cast<int>(desc->width),
+                                       static_cast<int>(desc->height), pixels.data()) != Status::Ok)
+      return E_OUTOFMEMORY;
   }
-  ResourceObject *resource = makeObject<ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D);
+  ResourceObject *resource = makeResource<ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D);
   resource->textureDesc = *desc;
-  resource->owned = std::move(texture);
-  resource->surface = resource->owned.get();
+  resource->backendHandle = handle;
+  if (device->localBackend) {
+    resource->owned.reset(new Surface());
+    if (!resource->owned->create(static_cast<int>(desc->width), static_cast<int>(desc->height),
+                                 PixelFormat::ARGB8888))
+      return E_OUTOFMEMORY;
+    if (!pixels.empty())
+      std::memcpy(resource->owned->pixels(), pixels.data(), pixels.size());
+    resource->surface = resource->owned.get();
+  }
   *result = &resource->face;
   return S_OK;
 }
 
-ResourceObject *textureResource(void *resource, void **result) {
+ResourceObject *textureResource(void *face, void **result) {
   *result = nullptr;
-  if (!resource)
+  if (!face)
     return nullptr;
-  ResourceObject *texture = asResource(resource);
-  if (texture->dimension != abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D || !texture->surface)
+  ResourceObject *texture = asResource(face);
+  if (texture->dimension != abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D)
     return nullptr;
   return texture;
+}
+
+HRESULT makeView(void **result, ViewKind kind, const Vtbl *vtbl, void *resourceFace) {
+  ResourceObject *resource = textureResource(resourceFace, result);
+  if (!resource || !resource->backendHandle)
+    return E_INVALIDARG;
+  auto *view = new ViewObject();
+  view->kind = kind;
+  view->resource = resource->keeper;
+  view->face = {vtbl, view};
+  view->keeper = std::shared_ptr<ViewObject>(view);
+  *result = &view->face;
+  return S_OK;
 }
 
 HRESULT OV_STDCALL deviceCreateRenderTargetView(void *face, void *resource, void *, void **result) {
   (void)face;
   if (!result)
     return E_INVALIDARG;
+  *result = nullptr;
   ResourceObject *texture = textureResource(resource, result);
-  if (!texture)
+  if (!texture || !(texture->textureDesc.bindFlags & abi11::D3D11_BIND_RENDER_TARGET))
     return E_INVALIDARG;
-  auto *view = new ViewObject();
-  view->kind = ViewRenderTarget;
-  view->resource = texture->keeper;
-  view->face = {&ViewObject::renderTargetVtbl, view};
-  view->keeper = std::shared_ptr<ViewObject>(view);
-  *result = &view->face;
-  return S_OK;
+  return makeView(result, ViewRenderTarget, &ViewObject::renderTargetVtbl, resource);
 }
 
 HRESULT OV_STDCALL deviceCreateShaderResourceView(void *face, void *resource, void *, void **result) {
   (void)face;
   if (!result)
     return E_INVALIDARG;
-  ResourceObject *texture = textureResource(resource, result);
-  if (!texture)
+  *result = nullptr;
+  if (!textureResource(resource, result))
     return E_INVALIDARG;
-  auto *view = new ViewObject();
-  view->kind = ViewShaderResource;
-  view->resource = texture->keeper;
-  view->face = {&ViewObject::shaderResourceVtbl, view};
-  view->keeper = std::shared_ptr<ViewObject>(view);
-  *result = &view->face;
-  return S_OK;
+  return makeView(result, ViewShaderResource, &ViewObject::shaderResourceVtbl, resource);
 }
 
-HRESULT OV_STDCALL makeState(void **result, StateKind kind, const Vtbl *vtbl) {
+HRESULT OV_STDCALL deviceCreateDepthStencilView(void *face, void *resource, void *, void **result) {
+  (void)face;
   if (!result)
     return E_INVALIDARG;
   *result = nullptr;
-  auto *state = new StateObject();
-  state->kind = kind;
-  state->face = {vtbl, state};
-  state->keeper = std::shared_ptr<StateObject>(state);
-  *result = &state->face;
+  ResourceObject *texture = textureResource(resource, result);
+  if (!texture || !(texture->textureDesc.bindFlags & D3D11_BIND_DEPTH_STENCIL))
+    return E_INVALIDARG;
+  return makeView(result, ViewDepthStencil, &ViewObject::depthStencilVtbl, resource);
+}
+
+HRESULT OV_STDCALL deviceCreateBlendState(void *, const BlendDesc *desc, void **result) {
+  const HRESULT status = makeState(result, ObjectBlend);
+  if (status != S_OK || !desc)
+    return status;
+  asState(*result)->blendDesc = *desc;
   return S_OK;
 }
 
-HRESULT OV_STDCALL deviceCreateBlendState(void *, void *, void **result) {
-  return makeState(result, StateBlend, &StateObject::blendVtbl);
+HRESULT OV_STDCALL deviceCreateDepthStencilState(void *, const DepthStencilDesc *desc, void **result) {
+  const HRESULT status = makeState(result, ObjectDepthStencil);
+  if (status != S_OK || !desc)
+    return status;
+  asState(*result)->depthDesc = *desc;
+  return S_OK;
 }
 
-HRESULT OV_STDCALL deviceCreateDepthStencilState(void *, void *, void **result) {
-  return makeState(result, StateDepthStencil, &StateObject::depthStencilVtbl);
+HRESULT OV_STDCALL deviceCreateRasterizerState(void *, const RasterizerDesc *desc, void **result) {
+  const HRESULT status = makeState(result, ObjectRasterizer);
+  if (status != S_OK || !desc)
+    return status;
+  asState(*result)->rasterDesc = *desc;
+  return S_OK;
 }
 
-HRESULT OV_STDCALL deviceCreateRasterizerState(void *, void *, void **result) {
-  return makeState(result, StateRasterizer, &StateObject::rasterizerVtbl);
+HRESULT OV_STDCALL deviceCreateSamplerState(void *, const SamplerDesc *desc, void **result) {
+  const HRESULT status = makeState(result, ObjectSampler);
+  if (status != S_OK || !desc)
+    return status;
+  asState(*result)->samplerDesc = *desc;
+  return S_OK;
 }
 
-HRESULT OV_STDCALL deviceCreateSamplerState(void *, void *, void **result) {
-  return makeState(result, StateSampler, &StateObject::samplerVtbl);
+HRESULT OV_STDCALL deviceCreateInputLayout(void *, const InputElementDesc *elements, u32 count,
+                                           const void *, size_t, void **result) {
+  if (!elements || count == 0)
+    return E_INVALIDARG;
+  const HRESULT status = makeState(result, ObjectInputLayout);
+  if (status != S_OK)
+    return status;
+  StateObject *layout = asState(*result);
+  layout->elements.assign(elements, elements + count);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceCreateShader(void **result, ObjectKind kind, const void *bytecode,
+                                      size_t bytes) {
+  if (!bytecode || bytes == 0)
+    return E_INVALIDARG;
+  const HRESULT status = makeState(result, kind);
+  if (status == S_OK)
+    asState(*result)->bytecodeSize = bytes;
+  return status;
+}
+
+HRESULT OV_STDCALL deviceCreateVertexShader(void *, const void *bytecode, size_t bytes, void *,
+                                            void **result) {
+  return deviceCreateShader(result, ObjectVertexShader, bytecode, bytes);
+}
+
+HRESULT OV_STDCALL deviceCreatePixelShader(void *, const void *bytecode, size_t bytes, void *,
+                                           void **result) {
+  return deviceCreateShader(result, ObjectPixelShader, bytecode, bytes);
+}
+
+HRESULT OV_STDCALL deviceCreateQuery(void *, const void *desc, void **result) {
+  if (!desc)
+    return E_INVALIDARG;
+  const HRESULT status = makeState(result, ObjectQuery);
+  if (status == S_OK)
+    asState(*result)->queryType = *static_cast<const u32 *>(desc);
+  return status;
+}
+
+HRESULT OV_STDCALL deviceCheckMultisampleQualityLevels(void *, u32 format, u32 sampleCount,
+                                                       u32 *levels) {
+  (void)format;
+  if (!levels)
+    return E_INVALIDARG;
+  *levels = 0;
+  return sampleCount <= 1 ? S_OK : E_INVALIDARG;
 }
 
 u32 OV_STDCALL deviceGetFeatureLevel(void *face) { return asDevice(face)->level; }
@@ -331,13 +812,108 @@ HRESULT OV_STDCALL deviceGetImmediateContext(void *face, void **result) {
   return *result ? S_OK : E_FAIL;
 }
 
+u8 colorByte(float value) {
+  if (!(value > 0.0f))
+    return 0;
+  if (value >= 1.0f)
+    return 255;
+  return static_cast<u8>(value * 255.0f + 0.5f);
+}
+
+CullMode toCullMode(u32 mode) {
+  if (mode == D3D11_CULL_FRONT)
+    return CullMode::Clockwise;
+  if (mode == D3D11_CULL_BACK)
+    return CullMode::CounterClockwise;
+  return CullMode::None;
+}
+
+BlendMode toBlendMode(const BlendDesc &desc) {
+  const RenderTargetBlendDesc &rt = desc.renderTarget[0];
+  if (!rt.blendEnable)
+    return BlendMode::None;
+  if (rt.srcBlend == D3D11_BLEND_ONE && rt.destBlend == D3D11_BLEND_ONE)
+    return BlendMode::Additive;
+  if (rt.srcBlend == D3D11_BLEND_SRC_ALPHA && rt.destBlend == D3D11_BLEND_INV_SRC_ALPHA)
+    return BlendMode::Alpha;
+  if (rt.destBlend == D3D11_BLEND_DST_COLOR || rt.srcBlend == D3D11_BLEND_DST_COLOR)
+    return BlendMode::Multiply;
+  return BlendMode::None;
+}
+
+TextureFilter toTextureFilter(u32 filter) {
+  return (filter & 0x14u) ? TextureFilter::Bilinear : TextureFilter::Nearest;
+}
+
+WrapMode toWrapMode(u32 address) {
+  return address == D3D11_TEXTURE_ADDRESS_WRAP || address == D3D11_TEXTURE_ADDRESS_MIRROR
+             ? WrapMode::Repeat
+             : WrapMode::Clamp;
+}
+
+BackendPrimitive toPrimitive(u32 topology) {
+  switch (topology) {
+  case abi11::D3D_PRIMITIVE_TOPOLOGY_POINTLIST: return BackendPrimitive::PointList;
+  case abi11::D3D_PRIMITIVE_TOPOLOGY_LINELIST: return BackendPrimitive::LineList;
+  case D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP: return BackendPrimitive::TriangleStrip;
+  case D3D11_PRIMITIVE_TOPOLOGY_TRIANGLEFAN: return BackendPrimitive::TriangleFan;
+  default: return BackendPrimitive::TriangleList;
+  }
+}
+
+void applyBackendState(ContextObject *context) {
+  if (!context->device)
+    return;
+  BackendState &state = context->backendState;
+  if (context->viewportCount) {
+    const int x = static_cast<int>(context->viewport.topLeftX);
+    const int y = static_cast<int>(context->viewport.topLeftY);
+    state.viewport = {x, y, x + static_cast<int>(context->viewport.width),
+                      y + static_cast<int>(context->viewport.height)};
+  } else {
+    state.viewport = {0, 0, context->device->width, context->device->height};
+  }
+  const bool scissorEnabled = context->rasterState && context->rasterState->rasterDesc.scissorEnable;
+  state.scissor = scissorEnabled && context->scissorCount ? context->scissor : state.viewport;
+  state.cull = context->rasterState ? toCullMode(context->rasterState->rasterDesc.cullMode)
+                                    : CullMode::None;
+  state.blend = context->blend ? toBlendMode(context->blend->blendDesc) : BlendMode::None;
+  if (context->sampler) {
+    state.filter = toTextureFilter(context->sampler->samplerDesc.filter);
+    state.wrap = toWrapMode(context->sampler->samplerDesc.addressU);
+  }
+  if (context->depthState) {
+    state.depthTest = context->depthState->depthDesc.depthEnable != 0;
+    state.depthWrite = context->depthState->depthDesc.depthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL;
+  }
+  state.texture = context->shaderResource && context->shaderResource->resource
+                      ? context->shaderResource->resource->backendHandle
+                      : 0;
+  context->device->backend->restoreState(state);
+}
+
+void syncResource(ContextObject *context, ResourceObject *resource) {
+  if (!context->device || !resource)
+    return;
+  Backend *backend = context->device->backend.get();
+  if (resource->dimension == abi11::D3D11_RESOURCE_DIMENSION_BUFFER) {
+    backend->updateBuffer(resource->backendHandle, resource->bytes.data(), resource->bytes.size());
+  } else if (resource->surface) {
+    backend->updateTexture(resource->backendHandle, resource->surface->width(),
+                           resource->surface->height(), resource->surface->pixels());
+  }
+}
+
 HRESULT OV_STDCALL contextMap(void *face, void *resource, u32, u32 mapType, u32,
                               abi11::MappedSubresource *mapped) {
-  (void)face;
-  if (!resource || !mapped || (mapType != abi11::D3D11_MAP_READ &&
-                               mapType != abi11::D3D11_MAP_WRITE_DISCARD))
+  if (!face || !resource || !mapped ||
+      (mapType != abi11::D3D11_MAP_READ && mapType != abi11::D3D11_MAP_WRITE_DISCARD &&
+       mapType != D3D11_MAP_WRITE && mapType != D3D11_MAP_READ_WRITE))
     return E_INVALIDARG;
+  ContextObject *context = asContext(face);
   ResourceObject *object = asResource(resource);
+  context->mapped = object->keeper;
+  context->mappedType = mapType;
   if (object->dimension == abi11::D3D11_RESOURCE_DIMENSION_BUFFER) {
     mapped->data = object->bytes.empty() ? nullptr : object->bytes.data();
     mapped->rowPitch = static_cast<u32>(object->bytes.size());
@@ -347,13 +923,22 @@ HRESULT OV_STDCALL contextMap(void *face, void *resource, u32, u32 mapType, u32,
     mapped->rowPitch = static_cast<u32>(object->surface->pitch());
     mapped->depthPitch = mapped->rowPitch * static_cast<u32>(object->surface->height());
   } else {
+    context->mapped.reset();
     return E_INVALIDARG;
   }
   return mapped->data ? S_OK : E_INVALIDARG;
 }
 
-HRESULT OV_STDCALL contextUnmap(void *, void *resource, u32) {
-  return resource ? S_OK : E_INVALIDARG;
+HRESULT OV_STDCALL contextUnmap(void *face, void *resource, u32) {
+  ContextObject *context = asContext(face);
+  if (!resource || !context)
+    return E_INVALIDARG;
+  ResourceObject *object = asResource(resource);
+  if (context->mapped.get() == object && context->mappedType != abi11::D3D11_MAP_READ)
+    syncResource(context, object);
+  context->mapped.reset();
+  context->mappedType = 0;
+  return S_OK;
 }
 
 HRESULT OV_STDCALL contextIASetVertexBuffers(void *face, u32 startSlot, u32 count, void **buffers,
@@ -361,16 +946,77 @@ HRESULT OV_STDCALL contextIASetVertexBuffers(void *face, u32 startSlot, u32 coun
   ContextObject *context = asContext(face);
   if (startSlot != 0 || count > 1 || !buffers || !buffers[0])
     return E_INVALIDARG;
-  if (strides && *strides < sizeof(Vertex))
+  if (strides && *strides < sizeof(BackendVertex))
     return E_INVALIDARG;
   if (offsets && *offsets != 0)
     return E_INVALIDARG;
   ResourceObject *buffer = asResource(buffers[0]);
-  if (buffer->dimension != abi11::D3D11_RESOURCE_DIMENSION_BUFFER)
+  if (buffer->dimension != abi11::D3D11_RESOURCE_DIMENSION_BUFFER ||
+      !(buffer->bufferDesc.bindFlags & abi11::D3D11_BIND_VERTEX_BUFFER))
     return E_INVALIDARG;
   context->vertexBuffer = buffer->keeper;
-  context->stride = strides ? *strides : static_cast<u32>(sizeof(Vertex));
+  context->stride = strides ? *strides : static_cast<u32>(sizeof(BackendVertex));
   return S_OK;
+}
+
+HRESULT OV_STDCALL contextIASetIndexBuffer(void *face, void *bufferFace, u32 format, u32 offset) {
+  if (!bufferFace || (format != DXGI_FORMAT_R16_UINT && format != DXGI_FORMAT_R32_UINT))
+    return E_INVALIDARG;
+  ResourceObject *buffer = asResource(bufferFace);
+  if (buffer->dimension != abi11::D3D11_RESOURCE_DIMENSION_BUFFER ||
+      !(buffer->bufferDesc.bindFlags & D3D11_BIND_INDEX_BUFFER))
+    return E_INVALIDARG;
+  ContextObject *context = asContext(face);
+  context->indexBuffer = buffer->keeper;
+  context->indexFormat = format;
+  context->indexOffset = offset;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL contextIASetInputLayout(void *face, void *layoutFace) {
+  ContextObject *context = asContext(face);
+  context->inputLayout.reset();
+  if (!layoutFace)
+    return S_OK;
+  StateObject *layout = asState(layoutFace);
+  if (layout->kind != ObjectInputLayout)
+    return E_INVALIDARG;
+  context->inputLayout = layout->keeper;
+  return S_OK;
+}
+
+void OV_STDCALL contextVSSetShader(void *face, void *shaderFace, void *, u32) {
+  ContextObject *context = asContext(face);
+  context->vertexShader.reset();
+  if (shaderFace && asState(shaderFace)->kind == ObjectVertexShader)
+    context->vertexShader = asState(shaderFace)->keeper;
+}
+
+void OV_STDCALL contextPSSetShader(void *face, void *shaderFace, void *, u32) {
+  ContextObject *context = asContext(face);
+  context->pixelShader.reset();
+  if (shaderFace && asState(shaderFace)->kind == ObjectPixelShader)
+    context->pixelShader = asState(shaderFace)->keeper;
+}
+
+void OV_STDCALL contextPSSetShaderResources(void *face, u32 startSlot, u32 count, void **views) {
+  ContextObject *context = asContext(face);
+  if (startSlot != 0 || count > 1)
+    return;
+  context->shaderResource.reset();
+  if (count && views && views[0] && asView(views[0])->kind == ViewShaderResource)
+    context->shaderResource = asView(views[0])->keeper;
+  applyBackendState(context);
+}
+
+void OV_STDCALL contextPSSetSamplers(void *face, u32 startSlot, u32 count, void **samplers) {
+  ContextObject *context = asContext(face);
+  if (startSlot != 0 || count > 1)
+    return;
+  context->sampler.reset();
+  if (count && samplers && samplers[0] && asState(samplers[0])->kind == ObjectSampler)
+    context->sampler = asState(samplers[0])->keeper;
+  applyBackendState(context);
 }
 
 HRESULT OV_STDCALL contextIASetPrimitiveTopology(void *face, u32 topology) {
@@ -379,69 +1025,117 @@ HRESULT OV_STDCALL contextIASetPrimitiveTopology(void *face, u32 topology) {
 }
 
 HRESULT OV_STDCALL contextOMSetRenderTargets(void *face, u32 count, void **views, void *depthView) {
-  (void)depthView;
   if (count > 1 || (count && !views))
     return E_INVALIDARG;
   ContextObject *context = asContext(face);
   context->renderTarget.reset();
+  context->depthView.reset();
   if (count && views[0]) {
     ViewObject *view = asView(views[0]);
     if (view->kind != ViewRenderTarget)
       return E_INVALIDARG;
     context->renderTarget = view->keeper;
   }
+  if (depthView && asView(depthView)->kind == ViewDepthStencil)
+    context->depthView = asView(depthView)->keeper;
   return S_OK;
+}
+
+void OV_STDCALL contextOMSetBlendState(void *face, void *stateFace, const float *, u32) {
+  ContextObject *context = asContext(face);
+  context->blend.reset();
+  if (stateFace && asState(stateFace)->kind == ObjectBlend)
+    context->blend = asState(stateFace)->keeper;
+  applyBackendState(context);
+}
+
+void OV_STDCALL contextOMSetDepthStencilState(void *face, void *stateFace, u32) {
+  ContextObject *context = asContext(face);
+  context->depthState.reset();
+  if (stateFace && asState(stateFace)->kind == ObjectDepthStencil)
+    context->depthState = asState(stateFace)->keeper;
+  applyBackendState(context);
+}
+
+void OV_STDCALL contextRSSetState(void *face, void *stateFace) {
+  ContextObject *context = asContext(face);
+  context->rasterState.reset();
+  if (stateFace && asState(stateFace)->kind == ObjectRasterizer)
+    context->rasterState = asState(stateFace)->keeper;
+  applyBackendState(context);
 }
 
 HRESULT OV_STDCALL contextRSSetViewports(void *face, u32 count, const abi11::Viewport *viewports) {
   if (count > 16 || !viewports)
     return E_INVALIDARG;
-  DeviceObject *device = asContext(face)->device;
-  if (!device)
-    return E_FAIL;
-  if (count == 0)
-    return S_OK;
-  const abi11::Viewport &vp = viewports[0];
-  const int x = static_cast<int>(vp.topLeftX);
-  const int y = static_cast<int>(vp.topLeftY);
-  const int w = static_cast<int>(vp.width);
-  const int h = static_cast<int>(vp.height);
-  if (w <= 0 || h <= 0)
-    return E_INVALIDARG;
-  device->raster.setViewport({x, y, x + w, y + h});
+  ContextObject *context = asContext(face);
+  context->viewportCount = count;
+  if (count) {
+    const abi11::Viewport &vp = viewports[0];
+    if (vp.width <= 0 || vp.height <= 0)
+      return E_INVALIDARG;
+    context->viewport = vp;
+  }
+  applyBackendState(context);
   return S_OK;
 }
 
-u8 colorByte(float value) {
-  if (!(value > 0.0f))
-    return 0;
-  if (value >= 1.0f)
-    return 255;
-  return static_cast<u8>(value * 255.0f + 0.5f);
+void OV_STDCALL contextRSSetScissorRects(void *face, u32 count, const Rect *rects) {
+  ContextObject *context = asContext(face);
+  context->scissorCount = count;
+  if (count && rects)
+    context->scissor = rects[0];
+  applyBackendState(context);
 }
 
 HRESULT OV_STDCALL contextClearRenderTargetView(void *face, void *viewFace, const float *color) {
-  if (!viewFace || !color)
+  if (!viewFace || !color || !face)
     return E_INVALIDARG;
+  ContextObject *context = asContext(face);
   ViewObject *view = asView(viewFace);
-  if (view->kind != ViewRenderTarget || !view->resource || !view->resource->surface)
+  if (view->kind != ViewRenderTarget || !view->resource || !context->device)
     return E_INVALIDARG;
-  (void)face;
-  view->resource->surface->clear({colorByte(color[0]), colorByte(color[1]), colorByte(color[2]),
-                                  colorByte(color[3])});
-  return S_OK;
+  applyBackendState(context);
+  const Color clearColor{colorByte(color[0]), colorByte(color[1]), colorByte(color[2]),
+                         colorByte(color[3])};
+  const HRESULT status = asHresult(context->device->backend->clear(clearColor, 1.0f));
+  // Hardware backends own their output target; only the in-shim software
+  // fallback needs the offscreen RTV mirror updated after a clear.
+  if (status == S_OK && context->device->localBackend && view->resource->surface) {
+    Surface *target = context->device->backend->frontSurface();
+    if (target && view->resource->surface != target)
+      view->resource->surface->clear(clearColor);
+  }
+  return status;
 }
 
-HRESULT OV_STDCALL contextUpdateSubresource(void *, void *resource, u32, const void *box,
-                                            const void *data, u32 rowPitch, u32) {
-  (void)box;
-  if (!resource || !data)
+HRESULT OV_STDCALL contextClearDepthStencilView(void *face, void *viewFace, u32 flags, float depth,
+                                                u8) {
+  if (!viewFace || !face)
     return E_INVALIDARG;
-  ResourceObject *object = asResource(resource);
+  ContextObject *context = asContext(face);
+  ViewObject *view = asView(viewFace);
+  if (view->kind != ViewDepthStencil || !view->resource || !context->device)
+    return E_INVALIDARG;
+  if (flags & abi11::D3D11_CLEAR_STENCIL)
+    return E_NOTIMPL; // Backend has no stencil buffer.
+  if (!(flags & abi11::D3D11_CLEAR_DEPTH))
+    return S_OK;
+  applyBackendState(context);
+  return asHresult(context->device->backend->clear({0, 0, 0, 0}, depth));
+}
+
+HRESULT OV_STDCALL contextUpdateSubresource(void *face, void *resourceFace, u32, const void *,
+                                            const void *data, u32 rowPitch, u32) {
+  if (!face || !resourceFace || !data)
+    return E_INVALIDARG;
+  ContextObject *context = asContext(face);
+  ResourceObject *object = asResource(resourceFace);
   if (object->dimension == abi11::D3D11_RESOURCE_DIMENSION_BUFFER) {
     if (object->bytes.size() < object->bufferDesc.byteWidth)
       return E_INVALIDARG;
     std::memcpy(object->bytes.data(), data, object->bufferDesc.byteWidth);
+    syncResource(context, object);
     return S_OK;
   }
   if (!object->surface)
@@ -452,37 +1146,119 @@ HRESULT OV_STDCALL contextUpdateSubresource(void *, void *resource, u32, const v
   const u8 *src = static_cast<const u8 *>(data);
   for (int y = 0; y < object->surface->height(); ++y)
     std::memcpy(object->surface->row(y), src + static_cast<size_t>(y) * rowPitch, rowBytes);
+  syncResource(context, object);
   return S_OK;
 }
 
-HRESULT OV_STDCALL contextDraw(void *face, u32 vertexCount, u32 startVertex) {
-  ContextObject *context = asContext(face);
+HRESULT drawVertices(ContextObject *context, u32 vertexCount, u32 startVertex, const u32 *indices,
+                     size_t indexCount) {
   if (!context->vertexBuffer || !vertexCount || !context->device)
     return abi11::DXGI_ERROR_INVALID_CALL;
   const std::vector<u8> &bytes = context->vertexBuffer->bytes;
-  const size_t stride = context->stride;
-  if (stride < sizeof(Vertex) || startVertex > bytes.size() / stride ||
+  const size_t stride = context->stride ? context->stride : sizeof(BackendVertex);
+  if (stride < sizeof(BackendVertex) || startVertex > bytes.size() / stride ||
       vertexCount > (bytes.size() - static_cast<size_t>(startVertex) * stride) / stride)
     return abi11::DXGI_ERROR_INVALID_CALL;
-  std::vector<Vertex> vertices;
+  std::vector<BackendVertex> vertices;
   vertices.reserve(vertexCount);
   const u8 *base = bytes.data() + static_cast<size_t>(startVertex) * stride;
   for (u32 i = 0; i < vertexCount; ++i) {
-    Vertex vertex;
+    BackendVertex vertex;
     std::memcpy(&vertex, base + static_cast<size_t>(i) * stride, sizeof(vertex));
     vertices.push_back(vertex);
   }
-  if (context->topology == abi11::D3D_PRIMITIVE_TOPOLOGY_POINTLIST)
-    context->device->raster.drawPoints(vertices.data(), vertices.size());
-  else if (context->topology == abi11::D3D_PRIMITIVE_TOPOLOGY_LINELIST)
-    context->device->raster.drawLines(vertices.data(), vertices.size());
-  else
-    context->device->raster.drawTriangles(vertices.data(), vertices.size());
-  return S_OK;
+  applyBackendState(context);
+  return asHresult(context->device->backend->draw(
+      toPrimitive(context->topology), vertices.data(), vertices.size(),
+      context->vertexBuffer->backendHandle, indices, indexCount));
 }
 
+HRESULT OV_STDCALL contextDraw(void *face, u32 vertexCount, u32 startVertex) {
+  return drawVertices(asContext(face), vertexCount, startVertex, nullptr, 0);
+}
+
+HRESULT OV_STDCALL contextDrawIndexed(void *face, u32 indexCount, u32 startIndex, i32 baseVertex) {
+  ContextObject *context = asContext(face);
+  if (!context->indexBuffer || !indexCount || !context->device)
+    return abi11::DXGI_ERROR_INVALID_CALL;
+  const std::vector<u8> &bytes = context->indexBuffer->bytes;
+  const size_t width = context->indexFormat == DXGI_FORMAT_R16_UINT ? 2 : 4;
+  const size_t offset = context->indexOffset + static_cast<size_t>(startIndex) * width;
+  if (offset > bytes.size() ||
+      indexCount > (bytes.size() - offset) / width ||
+      !context->vertexBuffer || context->stride == 0)
+    return abi11::DXGI_ERROR_INVALID_CALL;
+  std::vector<u32> indices;
+  indices.reserve(indexCount);
+  const u8 *base = bytes.data() + offset;
+  for (u32 i = 0; i < indexCount; ++i) {
+    u32 index = width == 2 ? (base[i * 2] | (static_cast<u32>(base[i * 2 + 1]) << 8))
+                           : *reinterpret_cast<const u32 *>(base + static_cast<size_t>(i) * 4);
+    index = static_cast<u32>(static_cast<long long>(index) + baseVertex);
+    indices.push_back(index);
+  }
+  return drawVertices(context, context->vertexBuffer->bufferDesc.byteWidth / context->stride,
+                      0, indices.data(), indices.size());
+}
+
+void OV_STDCALL contextIAGetPrimitiveTopology(void *face, u32 *topology) {
+  if (topology)
+    *topology = asContext(face)->topology;
+}
+
+void OV_STDCALL contextRSGetViewports(void *face, u32 *count, abi11::Viewport *viewports) {
+  ContextObject *context = asContext(face);
+  if (!count)
+    return;
+  const u32 requested = *count;
+  if (requested && viewports && context->viewportCount)
+    viewports[0] = context->viewport;
+  *count = context->viewportCount;
+}
+
+void OV_STDCALL contextRSGetScissorRects(void *face, u32 *count, Rect *rects) {
+  ContextObject *context = asContext(face);
+  if (!count)
+    return;
+  const u32 requested = *count;
+  if (requested && rects && context->scissorCount)
+    rects[0] = context->scissor;
+  *count = context->scissorCount;
+}
+
+void OV_STDCALL contextClearState(void *face) {
+  ContextObject *context = asContext(face);
+  context->vertexBuffer.reset();
+  context->indexBuffer.reset();
+  context->mapped.reset();
+  context->renderTarget.reset();
+  context->depthView.reset();
+  context->shaderResource.reset();
+  context->blend.reset();
+  context->depthState.reset();
+  context->rasterState.reset();
+  context->sampler.reset();
+  context->inputLayout.reset();
+  context->vertexShader.reset();
+  context->pixelShader.reset();
+  context->stride = 0;
+  context->indexOffset = 0;
+  context->topology = abi11::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+  context->viewportCount = 0;
+  context->scissorCount = 0;
+  context->scissor = {0, 0, 0, 0};
+  context->viewport = {0, 0, 0, 0, 0, 1};
+  if (context->device)
+    context->backendState = context->device->initialState;
+  applyBackendState(context);
+}
+
+u32 OV_STDCALL contextGetType(void *) { return D3D11_DEVICE_CONTEXT_IMMEDIATE; }
+
+u32 OV_STDCALL contextGetContextFlags(void *face) { return asDevice(asContext(face)->device)->flags & D3D11_CREATE_DEVICE_SINGLETHREADED_LOCAL; }
+
 HRESULT OV_STDCALL contextFlush(void *face) {
-  (void)face;
+  applyBackendState(asContext(face));
   return S_OK;
 }
 
@@ -519,6 +1295,12 @@ HRESULT OV_STDCALL resourceGetType(void *face, u32 *dimension) {
     return E_INVALIDARG;
   *dimension = asResource(face)->dimension;
   return S_OK;
+}
+
+void OV_STDCALL resourceGetDevice(void *face, void **result) {
+  (void)face;
+  if (result)
+    *result = nullptr;
 }
 
 HRESULT OV_STDCALL bufferGetDesc(void *face, abi11::BufferDesc *desc) {
@@ -562,16 +1344,21 @@ ULONG OV_STDCALL viewRelease(void *face) {
   return refs;
 }
 
+void OV_STDCALL viewGetResource(void *face, void **result) {
+  if (!result)
+    return;
+  ViewObject *view = asView(face);
+  *result = view->resource ? &view->resource->face : nullptr;
+  if (*result)
+    resourceAddRef(*result);
+}
+
 HRESULT OV_STDCALL stateQuery(void *face, const Guid &iid, void **result) {
   if (!result)
     return E_INVALIDARG;
   *result = nullptr;
   StateObject *state = asState(face);
-  const Guid &specific = state->kind == StateBlend       ? abi11::IID_ID3D11BlendState
-                         : state->kind == StateDepthStencil ? abi11::IID_ID3D11DepthStencilState
-                         : state->kind == StateRasterizer   ? abi11::IID_ID3D11RasterizerState
-                                                            : abi11::IID_ID3D11SamplerState;
-  if (iid == IID_IUnknown || iid == abi11::IID_ID3D11DeviceChild || iid == specific) {
+  if (iid == IID_IUnknown || iid == abi11::IID_ID3D11DeviceChild || iid == objectIid(state->kind)) {
     *result = face;
     stateAddRef(face);
     return S_OK;
@@ -587,6 +1374,12 @@ ULONG OV_STDCALL stateRelease(void *face) {
   if (refs == 0)
     state->keeper.reset();
   return refs;
+}
+
+void OV_STDCALL stateGetDevice(void *face, void **result) {
+  (void)face;
+  if (result)
+    *result = nullptr;
 }
 
 HRESULT OV_STDCALL swapQuery(void *face, const Guid &iid, void **result) {
@@ -635,10 +1428,17 @@ HRESULT OV_STDCALL swapGetDevice(void *face, const Guid &iid, void **result) {
 
 HRESULT OV_STDCALL swapPresent(void *face, u32, u32) {
   SwapChainObject *swap = asSwapChain(face);
-  if (!swap->device || !swap->front)
+  if (!swap->device || !swap->device->backend)
     return E_FAIL;
-  std::swap(swap->device->target, *swap->front);
-  return S_OK;
+  if (swap->device->localBackend) {
+    Surface *target = swap->device->backend->frontSurface();
+    if (!target || !swap->front)
+      return E_FAIL;
+    std::swap(*target, *swap->front);
+    return S_OK;
+  }
+  // Hardware path: never copy through ov::Surface; the backend owns presentation.
+  return asHresult(swap->device->backend->present());
 }
 
 HRESULT OV_STDCALL swapGetBuffer(void *face, u32 index, const Guid &iid, void **result) {
@@ -673,6 +1473,20 @@ u32 selectLevel(const u32 *levels, u32 count) {
   return best;
 }
 
+std::unique_ptr<Backend> selectBackend(u32 driverType) {
+  if (driverType != abi11::D3D_DRIVER_TYPE_SOFTWARE) {
+    auto factory = &ov::createBestBackend;
+    if (factory) {
+      BackendKind kind = BackendKind::Software;
+      const char *reason = nullptr;
+      std::unique_ptr<Backend> backend = factory(&kind, &reason);
+      if (backend && backend->available())
+        return backend;
+    }
+  }
+  return std::unique_ptr<Backend>(new SoftwareBackend());
+}
+
 // Slot counts and arities transcribed from Wine's d3d11.idl/dxgi.idl and checked
 // against the MinGW-w64 d3d11.h/dxgi.h vtable declarations.
 const int deviceArity[43] = {
@@ -697,7 +1511,7 @@ const int contextArity[115] = {
     0, 0, 0, 0, 2,
 };
 const int swapArity[18] = {
-    2, 0, 0, 3, 2, 3, 4, 2, 2, 3,
+    2, 0, 0, 3, 2, 3, 2, 2, 2, 3,
     2, 2, 1, 5, 1, 1, 1, 1,
 };
 const int resourceArity[11] = {
@@ -716,6 +1530,7 @@ void initResourceVtbl(Vtbl &table) {
   set<0>(table, resourceQuery);
   set<1>(table, resourceAddRef);
   set<2>(table, resourceRelease);
+  set<3>(table, resourceGetDevice);
   set<7>(table, resourceGetType);
 }
 
@@ -724,6 +1539,7 @@ void initViewVtbl(Vtbl &table) {
   set<0>(table, viewQuery);
   set<1>(table, viewAddRef);
   set<2>(table, viewRelease);
+  set<7>(table, viewGetResource);
 }
 
 void initStateVtbl(Vtbl &table) {
@@ -731,6 +1547,7 @@ void initStateVtbl(Vtbl &table) {
   set<0>(table, stateQuery);
   set<1>(table, stateAddRef);
   set<2>(table, stateRelease);
+  set<3>(table, stateGetDevice);
 }
 
 void initVtables() {
@@ -742,10 +1559,16 @@ void initVtables() {
   set<5>(DeviceObject::vtbl, deviceCreateTexture2D);
   set<7>(DeviceObject::vtbl, deviceCreateShaderResourceView);
   set<9>(DeviceObject::vtbl, deviceCreateRenderTargetView);
+  set<10>(DeviceObject::vtbl, deviceCreateDepthStencilView);
+  set<11>(DeviceObject::vtbl, deviceCreateInputLayout);
+  set<12>(DeviceObject::vtbl, deviceCreateVertexShader);
+  set<15>(DeviceObject::vtbl, deviceCreatePixelShader);
   set<20>(DeviceObject::vtbl, deviceCreateBlendState);
   set<21>(DeviceObject::vtbl, deviceCreateDepthStencilState);
   set<22>(DeviceObject::vtbl, deviceCreateRasterizerState);
   set<23>(DeviceObject::vtbl, deviceCreateSamplerState);
+  set<24>(DeviceObject::vtbl, deviceCreateQuery);
+  set<30>(DeviceObject::vtbl, deviceCheckMultisampleQualityLevels);
   set<37>(DeviceObject::vtbl, deviceGetFeatureLevel);
   set<38>(DeviceObject::vtbl, deviceGetCreationFlags);
   set<39>(DeviceObject::vtbl, deviceGetDeviceRemovedReason);
@@ -756,16 +1579,34 @@ void initVtables() {
   set<1>(ContextObject::vtbl, contextAddRef);
   set<2>(ContextObject::vtbl, contextRelease);
   set<3>(ContextObject::vtbl, contextGetDevice);
+  set<8>(ContextObject::vtbl, contextPSSetShaderResources);
+  set<9>(ContextObject::vtbl, contextPSSetShader);
+  set<10>(ContextObject::vtbl, contextPSSetSamplers);
+  set<11>(ContextObject::vtbl, contextVSSetShader);
+  set<12>(ContextObject::vtbl, contextDrawIndexed);
   set<13>(ContextObject::vtbl, contextDraw);
   set<14>(ContextObject::vtbl, contextMap);
   set<15>(ContextObject::vtbl, contextUnmap);
+  set<17>(ContextObject::vtbl, contextIASetInputLayout);
   set<18>(ContextObject::vtbl, contextIASetVertexBuffers);
+  set<19>(ContextObject::vtbl, contextIASetIndexBuffer);
   set<24>(ContextObject::vtbl, contextIASetPrimitiveTopology);
   set<33>(ContextObject::vtbl, contextOMSetRenderTargets);
+  set<35>(ContextObject::vtbl, contextOMSetBlendState);
+  set<36>(ContextObject::vtbl, contextOMSetDepthStencilState);
+  set<43>(ContextObject::vtbl, contextRSSetState);
   set<44>(ContextObject::vtbl, contextRSSetViewports);
+  set<45>(ContextObject::vtbl, contextRSSetScissorRects);
   set<48>(ContextObject::vtbl, contextUpdateSubresource);
   set<50>(ContextObject::vtbl, contextClearRenderTargetView);
+  set<53>(ContextObject::vtbl, contextClearDepthStencilView);
+  set<83>(ContextObject::vtbl, contextIAGetPrimitiveTopology);
+  set<95>(ContextObject::vtbl, contextRSGetViewports);
+  set<96>(ContextObject::vtbl, contextRSGetScissorRects);
+  set<110>(ContextObject::vtbl, contextClearState);
   set<111>(ContextObject::vtbl, contextFlush);
+  set<112>(ContextObject::vtbl, contextGetType);
+  set<113>(ContextObject::vtbl, contextGetContextFlags);
 
   fillStubs(SwapChainObject::vtbl, swapArity, 18);
   set<0>(SwapChainObject::vtbl, swapQuery);
@@ -787,6 +1628,10 @@ void initVtables() {
   initStateVtbl(StateObject::depthStencilVtbl);
   initStateVtbl(StateObject::rasterizerVtbl);
   initStateVtbl(StateObject::samplerVtbl);
+  initStateVtbl(StateObject::inputLayoutVtbl);
+  initStateVtbl(StateObject::vertexShaderVtbl);
+  initStateVtbl(StateObject::pixelShaderVtbl);
+  initStateVtbl(StateObject::queryVtbl);
 }
 
 bool validCreation(u32 sdkVersion, u32 *featureLevel, void **device, void **context) {
@@ -816,6 +1661,10 @@ Vtbl StateObject::blendVtbl{};
 Vtbl StateObject::depthStencilVtbl{};
 Vtbl StateObject::rasterizerVtbl{};
 Vtbl StateObject::samplerVtbl{};
+Vtbl StateObject::inputLayoutVtbl{};
+Vtbl StateObject::vertexShaderVtbl{};
+Vtbl StateObject::pixelShaderVtbl{};
+Vtbl StateObject::queryVtbl{};
 
 } // namespace d3d11
 
@@ -823,7 +1672,6 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDevice(
     void *adapter, u32 driverType, void *software, u32 flags, const u32 *featureLevels,
     u32 levelCount, u32 sdkVersion, void **device, u32 *featureLevel, void **immediateContext) {
   (void)adapter;
-  (void)driverType;
   (void)software;
   if (!d3d11::validCreation(sdkVersion, featureLevel, device, immediateContext))
     return E_INVALIDARG;
@@ -832,7 +1680,7 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDevice(
     return E_INVALIDARG;
   d3d11::initVtables();
   *featureLevel = level;
-  auto *object = new d3d11::DeviceObject();
+  auto *object = new d3d11::DeviceObject(d3d11::selectBackend(driverType));
   object->flags = flags;
   object->level = level;
   auto *context = new d3d11::ContextObject(object);
@@ -855,7 +1703,8 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   if (!swapChainDesc || swapChainDesc->bufferCount == 0 ||
       swapChainDesc->bufferDesc.width == 0 || swapChainDesc->bufferDesc.height == 0 ||
       swapChainDesc->bufferDesc.width > d3d11::MaxTextureDimension ||
-      swapChainDesc->bufferDesc.height > d3d11::MaxTextureDimension)
+      swapChainDesc->bufferDesc.height > d3d11::MaxTextureDimension ||
+      swapChainDesc->sampleDesc.count != 1)
     return E_INVALIDARG;
   const HRESULT result = D3D11CreateDevice(adapter, driverType, software, flags, featureLevels,
                                            levelCount, sdkVersion, device, featureLevel,
@@ -866,7 +1715,10 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
       static_cast<d3d11::Face *>(*device)->object);
   const int width = static_cast<int>(swapChainDesc->bufferDesc.width);
   const int height = static_cast<int>(swapChainDesc->bufferDesc.height);
-  if (!owner->target.create(width, height, PixelFormat::ARGB8888)) {
+  owner->width = width;
+  owner->height = height;
+  if (owner->backend->initialize({width, height, PixelFormat::ARGB8888}) != Status::Ok ||
+      owner->backend->saveState(&owner->initialState) != Status::Ok) {
     d3d11::destroyFresh(owner,
                         static_cast<d3d11::ContextObject *>(
                             static_cast<d3d11::Face *>(*immediateContext)->object));
@@ -874,10 +1726,20 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
     *immediateContext = nullptr;
     return E_OUTOFMEMORY;
   }
-  owner->raster.resize();
+  d3d11::ContextObject *context = static_cast<d3d11::ContextObject *>(
+      static_cast<d3d11::Face *>(*immediateContext)->object);
+  context->backendState = owner->initialState;
+  u64 handle = 0;
+  if (owner->backend->createTexture(width, height, PixelFormat::ARGB8888, nullptr, &handle) !=
+      Status::Ok) {
+    d3d11::destroyFresh(owner, context);
+    *device = nullptr;
+    *immediateContext = nullptr;
+    return E_OUTOFMEMORY;
+  }
   auto front = std::unique_ptr<Surface>(new Surface(width, height, PixelFormat::ARGB8888));
   front->clear(makeColor(0xff000000));
-  auto *back = d3d11::makeObject<d3d11::ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D);
+  auto *back = d3d11::makeResource<d3d11::ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D);
   back->textureDesc.width = static_cast<u32>(width);
   back->textureDesc.height = static_cast<u32>(height);
   back->textureDesc.mipLevels = 1;
@@ -886,7 +1748,8 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   back->textureDesc.sampleDesc.count = 1;
   back->textureDesc.usage = abi11::D3D11_USAGE_DEFAULT;
   back->textureDesc.bindFlags = abi11::D3D11_BIND_RENDER_TARGET;
-  back->surface = &owner->target;
+  back->backendHandle = handle;
+  back->surface = owner->localBackend ? owner->backend->frontSurface() : nullptr;
   auto *swap = new d3d11::SwapChainObject(owner, *swapChainDesc, std::move(front), back->keeper);
   swap->face = {&d3d11::SwapChainObject::vtbl, swap};
   owner->refs++; // swapchain holds a device reference
