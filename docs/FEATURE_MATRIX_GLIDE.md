@@ -1,8 +1,22 @@
-# Glide 2.x / 3.x compatibility matrix
+# Glide 2.x-compatible ABI matrix
 
 Scope: `src/glide.cpp`, the exported surface in `include/ov/compat/glide_abi.h`, and the additional
-Glide entry points exported from the same object. The published header and its symbol signatures are
-unchanged; every function in it is exported unmangled from `libopenvoodoo.so`.
+Glide entry points exported from the same object. Public signatures and shared structs follow the
+Glide 2.x SDK; where 2.x and 3.x conflict, this tree deliberately resolves to 2.x. Every function is
+exported unmangled from `libopenvoodoo.so`. This is not an exact Glide 3.x ABI and no dgVoodoo2
+equivalence is claimed. The software path is a CPU fallback, not a hardware Glide driver.
+
+## ABI scope and residual gaps
+
+| Gap | Current behavior | App impact |
+| --- | --- | --- |
+| 3.x contiguous draw name | Only the 2.x `grDrawVertexArrayLinear` is exported. | 3.x callers of `grDrawVertexArrayContiguous` fail at load/link with an unresolved symbol. |
+| 3.x context calls | `grSstWinOpen` is `FxBool` with seven arguments and `grSstWinClose` is zero-argument `void`; no `GrContext_t` or `grSelectContext` support. | 3.x code cannot pass a context to close/select or use the returned handle; window setup is 2.x-only. |
+| `grGet` selectors | `FxBool` with the 2.x values only: viewport, busy, pending swaps, depth/RGBA bits, fog entries, max texture size and TMU count. | Other 2.x selectors return `FXFALSE`; 3.x selector values are not served. |
+| Texture-format constants | The header does not declare `GR_TEXFMT_*`; the implementation accepts private numeric tokens 0..6, and `grTexDownloadTable` accepts only `type == 0`. | SDK format tokens such as `RGB_565` (0xa) are unknown and decode as magenta; SDK palette-table token 2 is rejected; apps using SDK constants cannot compile against this header. |
+| `GR_PARAM_*` semantics | Constants exist, but `grVertexLayout` still treats the first argument as a classic `GrVertex` word index and the third as enable/disable (0 or 1). | 3.x attribute-bitmask layouts (e.g. `GR_PARAM_ST0` 0x40) are rejected; callers get the fixed word-offset layout, not 3.x vertex parameters. |
+| Software LFB behavior | LFB is a CPU mirror with `grLfbReadRegion` ARGB8888 rows only; front/back reads alias the current target; lock type and pixel pipeline are ignored; unlock writes the CPU copy back. | No hardware-visible LFB, real readback formats, per-lock metadata or hardware back-buffer reads; writes stay in the CPU mirror. |
+| Hardware / WSI validation | No hardware GPU ICD; `present()` is offscreen and SwiftShader is software-only. | No window-system swap, hardware LFB readback or GPU/driver behavior was validated; software output is reported as software. |
 
 ## Backend policy
 
@@ -26,11 +40,11 @@ All vertex data, textures and render state go through `ov::Backend` (`include/ov
 
 - Vertex positions are screen-space pixels in Glide coordinates. `x`, `y` are converted to NDC;
   `z` in `[0,1]` is mapped to the rasteriser depth range. Vertex colour components are floats in
-  `[0,255]` to match the shipped ABI behaviour (not the normalized `[0,1]` convention).
-- `grVertexLayout` treats the classic `GrVertex` word offsets as the base layout. An enabled
-  parameter redirects that field to a different 32-bit word; a disabled parameter falls back to the
-  classic word. Offsets are limited to 0..255 words. This preserves old callers that disable fields
-  while still supporting compact/custom layouts.
+  `[0,255]` to match the Glide vertex-colour convention (not the normalized `[0,1]` convention).
+- `grVertexLayout` takes `void(FxU32 param, FxI32 offset, FxU32 mode)` and treats `param` as a
+  classic `GrVertex` word offset, not a 3.x `GR_PARAM_*` bitmask. An enabled parameter redirects
+  that field to a different 32-bit word; disabled falls back to the classic word. Offsets are
+  limited to 0..255 words. The declared `GR_PARAM_*` constants are not full bitmask semantics.
 - Only the most recently bound TMU (`grTexSource`) supplies texture coordinates and filtering.
   Each TMU keeps its own filter, clamp, bound address and texture handle; simultaneous
   multitexturing is not available in `ov::Backend`.
@@ -38,9 +52,9 @@ All vertex data, textures and render state go through `ov::Backend` (`include/ov
   8192), `aspectRatio` reduces the height (1:1, 2:1, 4:1, 8:1, 16:1 for 0..4, higher values
   clamped). Mip levels below the base, `evenOdd` interleaving and `info` in `grTexSource` are
   ignored.
-- Supported texture formats: `ARGB8888` (5), `RGB565` (4), `ARGB1555` (0), `ARGB4444` (1),
-  index-8 with a palette from `grTexDownloadTable` (3), and alpha-intensity 88 (6). Unknown formats
-  produce magenta and an error.
+- Supported texture tokens (private numeric values, not SDK `GR_TEXFMT_*`): `ARGB8888` (5),
+  `RGB565` (4), `ARGB1555` (0), `ARGB4444` (1), index-8 with a palette from `grTexDownloadTable`
+  (3), and alpha-intensity 88 (6). Unknown formats decode as magenta.
 - W-buffer converts `oow` to `1 - clamp(oow,0,1)` so the existing LESS comparison still means
   "nearer wins". When `GR_VERTEX_OOW_OFFSET` is not enabled, Z is used instead.
 - Depth comparisons: LESS and ALWAYS are exact. GREATER, GEQUAL and LEQUAL invert the depth value
@@ -66,18 +80,18 @@ All vertex data, textures and render state go through `ov::Backend` (`include/ov
 
 | Entry point | Status | Notes |
 | --- | --- | --- |
-| `grGlideInit` | Implemented | Selects hardware or software backend; resets effects. |
+| `grGlideInit` | Implemented | `void` return; selects hardware or software backend; resets effects. |
 | `grGlideShutdown` | Implemented | Releases backend resources. |
-| `grSstWinOpen` | Partial | Known enums 0x0..0xF and packed `width<<16\|height`; ignores `hWnd`, refresh, colour format, origin and buffer counts. |
-| `grSstWinClose` | No-op | Kept for ABI compatibility; rendering state survives. |
+| `grSstWinOpen` | Partial | 2.x `FxBool` with seven arguments, no context handle; known enums 0x0..0xF and packed `width<<16\|height`; ignores `hWnd`, refresh, colour format, origin and buffer counts. |
+| `grSstWinClose` | No-op | 2.x zero-argument `void`; no 3.x context argument; rendering state survives. |
 | `grColorPackRGBA` | Implemented | Packs low 8 bits of each argument. |
-| `grVertexLayout` | Implemented | Field redirection; offsets 0..255; classic layout is the fallback. |
+| `grVertexLayout` | Implemented | `void(FxU32,FxI32,FxU32)`; word-offset redirection, offsets 0..255; classic layout is the fallback; see `GR_PARAM_*` gap. |
 | `grDrawPoint` | Implemented | No texture/fog sampling for points. |
 | `grDrawLine` | Implemented | No texture/fog sampling for lines. |
 | `grDrawTriangle` | Implemented | Textured, fogged, clipped via backend. |
 | `grDrawVertexArray` | Implemented | Array of vertex pointers. |
-| `grDrawVertexArrayLinear` | Implemented | `stride` is bytes between vertices. |
-| `guDrawTriangleWithClip` | Implemented | Same path as `grDrawTriangle`. |
+| `grDrawVertexArrayLinear` | Implemented | 2.x name; `stride` is bytes between vertices; 3.x `grDrawVertexArrayContiguous` is not exported. |
+| `guDrawTriangleWithClip` | Implemented | `void` return; same path as `grDrawTriangle`. |
 | `grBufferClear` | Implemented | FARTHEST=0 => depth 1, NEAREST=0xffff => depth 0. |
 | `grBufferNumPending` | Implemented | Always 0 (synchronous). |
 | `grBufferSwap` | Implemented | Calls `present()`, records interval and swap count. |
@@ -103,7 +117,7 @@ All vertex data, textures and render state go through `ov::Backend` (`include/ov
 | `grFogMode` | Partial | All modes share one fog path; no iterated-alpha/z variant. |
 | `grTexClampMode` | Partial | Per-TMU WRAP/CLAMP; one axis is enough to select CLAMP. |
 | `grTexFilterMode` | Partial | Per-TMU POINT/BILINEAR; min and mag collapse to one mode. |
-| `grGet` | Implemented | Every `pname` in the header, including viewport and limits. |
+| `grGet` | Partial | 2.x selector values only; viewport, busy, pending swaps, depth/RGBA bits, fog entries, max texture size and TMU count. Other selectors return `FXFALSE`. |
 | `grGetString` | Implemented | Vendor/renderer/version; renderer identifies software vs hardware. |
 | `grViewport` | Implemented | Bounds-checked against the surface. |
 | `grLfbReadRegion` | Partial | ARGB8888 rows only; both buffers alias the CPU mirror. |
@@ -114,17 +128,17 @@ All vertex data, textures and render state go through `ov::Backend` (`include/ov
 
 | Entry point | Status | Notes |
 | --- | --- | --- |
-| `grTexDownloadMipMap(tmu,startAddress,evenOdd,info)` | Implemented | Base level only; `info` is the Glide 3.x `GrTexInfo` layout below. |
-| `grTexSource(tmu,startAddress,evenOdd,info)` | Implemented | Binds a previously downloaded address; `evenOdd`/`info` ignored. |
-| `grTexDownloadTable(tmu,type,data)` | Partial | `type == 0`, 256 packed ARGB8888 palette entries. |
+| `grTexDownloadMipMap(tmu,startAddress,evenOdd,info)` | Implemented | Base level only; `info` is the SDK 2.x `GrTexInfo` layout below (24 bytes, `data` at offset 16 on 64-bit). |
+| `grTexSource(tmu,startAddress,evenOdd,info)` | Implemented | SDK 2.x `GrTexInfo`; binds a previously downloaded address; `evenOdd`/`info` ignored. |
+| `grTexDownloadTable(tmu,type,data)` | Partial | 2.x signature; only `type == 0` accepted, 256 packed ARGB8888 palette entries; SDK palette token 2 is rejected. |
 | `grTexCalcMemRequired(smallLod,largeLod,aspect,format)` | Implemented | Bytes for the base level; 0 for invalid inputs. |
 | `grTexMinAddress(tmu)` / `grTexMaxAddress(tmu)` | Approximated | Fixed flat address range 0..0x100000; no bound-texture address mapping. |
 | `grTexMultibase(tmu,enable)` | Tracked only | Records the flag and sets an error; no multibase addressing. |
 | `grTexLodBiasValue(tmu,bias)` | Tracked only | Records the bias and sets an error; no LOD selection. |
 | `grFogTable(table)` | Partial | 64 entries; converted to linear fog range. |
-| `grLfbLock(writeMode,buffer,origin,streaming,pipeline,info)` | Partial | Locks a CPU copy; 565/1555/888/8888 formats; origin/streaming/pipeline ignored. |
-| `grLfbUnlock(buffer,info)` | Implemented | Writes the CPU copy back when `writable`. |
-| `grLfbWriteRegion(...)` | Implemented | 565/1555/888/8888 source formats, byte stride. |
+| `grLfbLock(type,buffer,writeMode,origin,pipeline,info)` | Partial | 2.x argument order and SDK LFB format values; locks a CPU copy; `type` and pixel pipeline ignored; `info` fields are filled by the shim. |
+| `grLfbUnlock(type,buffer)` | Implemented | 2.x signature; writes the CPU copy back when `lfbPtr` still matches the internal mirror. |
+| `grLfbWriteRegion(dst_buffer,dst_x,dst_y,src_format,src_width,src_height,src_stride,src_data)` | Implemented | 2.x signature with `FxI32 src_stride`; SDK `GR_LFB_SRC_FMT_*` values 0/1/2/4/5 for 565/555/1555/888/8888. |
 | `grLfbConstantAlpha(alpha)` / `grLfbConstantDepth(depth)` | Tracked only | Stored for LFB writes; no constant-fill path is exported. |
 | `grLoadGammaTable(...)` | Unsupported | Sets `grLoadGammaTable is unsupported by the backend`. |
 | `grChromakeyMode(mode)` / `grChromakeyValue(value)` | Unsupported | Set an explicit error; no colour-key path. |
@@ -133,29 +147,35 @@ All vertex data, textures and render state go through `ov::Backend` (`include/ov
 
 ### `GrTexInfo` layout used by `grTexDownloadMipMap`
 
+SDK Glide 2.x layout: four `FxI32` fields then a pointer, 24 bytes with `data` at offset 16 on 64-bit
+(20 bytes on 32-bit).
+
 | Offset (bytes) | Type | Field |
 | --- | --- | --- |
-| 0 | `FxU8` | `smallLod` |
-| 1 | `FxU8` | `largeLod` |
-| 2 | `FxU8` | `aspectRatio` |
-| 3 | `FxU8` | `format` |
-| 4 | 4 bytes padding | alignment for the pointer |
-| 8 | `void *` | `data` (on 64-bit; offset 4 on 32-bit) |
+| 0 | `GrLOD_t` (`FxI32`) | `smallLod` |
+| 4 | `GrLOD_t` (`FxI32`) | `largeLod` |
+| 8 | `GrAspectRatio_t` (`FxI32`) | `aspectRatio` |
+| 12 | `GrTextureFormat_t` (`FxI32`) | `format` |
+| 16 | `void *` | `data` |
 
 ### `GrLfbInfo_t` layout used by `grLfbLock` / `grLfbUnlock`
 
-`FxU32 strategy; FxBool writable; FxU32 width; FxU32 height; FxU32 stride; void *lfbPtr;`
+`int size; void *lfbPtr; FxU32 strideInBytes; GrLfbWriteMode_t writeMode; GrOriginLocation_t origin;`
 
-`lfbPtr` points to a CPU copy of the surface in the requested write format. Writing through it and
-calling `grLfbUnlock` copies the pixels back.
+SDK Glide 2.x layout on 64-bit: `size` at 0, `lfbPtr` at 8, `strideInBytes` at 16, `writeMode` at 20,
+`origin` at 24, `sizeof(GrLfbInfo_t) == 32`. `grLfbLock` fills these fields; `lfbPtr` points to a CPU
+copy of the surface in the requested write format and `grLfbUnlock` copies it back. This is a CPU
+mirror, not a hardware-visible LFB.
 
 ## Unsupported entry points (not exported, no stub)
 
-These Glide 2.x/3.x entry points are deliberately absent. Calling them by name fails at load/link
-time with an unresolved symbol instead of silently doing nothing.
+These additional Glide 2.x/3.x entry points are deliberately absent from this 2.x-shaped ABI.
+Calling them by name fails at load/link time with an unresolved symbol instead of silently doing
+nothing.
 
 | Family | Entry points | Reason |
 | --- | --- | --- |
+| Glide 3 draws / context | `grDrawVertexArrayContiguous`, `grSelectContext` | Only 2.x `grDrawVertexArrayLinear` is exported; no 3.x context management. |
 | Texture download | `grTexDownloadMipMapLevel`, `grTexDownloadTablePartial`, `grTexTextureMemRequired`, `grTexTableAddress`, `grTexConfigInit`, `grTexConfigDiscontinuity` | No per-level or table-range upload in `ov::Backend`. |
 | Multibase / LOD | `grTexMultibaseAddress`, `grTexDetailControl`, `grTexCombine` | Not representable by the single-texture backend state. |
 | Combiners | `grAlphaCombine`, `grColorCombine`, `guColorCombineFunction` | Rasteriser has fixed modulate/combine behaviour. |
@@ -167,4 +187,6 @@ time with an unresolved symbol instead of silently doing nothing.
 
 ## Verification
 
-See the commit message for the exact commands and results recorded with this change.
+This docs-only re-scope ran `git diff --check` and overclaim/stale-claim greps; no build was run.
+Statuses above describe the local software/hardware-routing implementation, not SDK or hardware
+validation.
