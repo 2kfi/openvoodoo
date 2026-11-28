@@ -1,3 +1,4 @@
+#include "ov/compat/d3d12_abi.h"
 #include "ov/compat/d3d_abi.h"
 #include "ov/compat/glide_abi.h"
 #include "ov/compat/win32_abi.h"
@@ -581,6 +582,239 @@ void testD3d7StateBlocks() {
   CHECK(method<Release>(d3d7, 2)(d3d7) == 0);
 }
 
+void testD3d12Abi() {
+  using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+  using AddRef = ov::ULONG (*)(void *);
+  using Release = ov::ULONG (*)(void *);
+  using NoArgs = ov::HRESULT (*)(void *);
+  using GetNodeCount = ov::UINT (*)(void *);
+  using CreateQueue = ov::HRESULT (*)(void *, const ov::abi::D3D12CommandQueueDesc *,
+                                      const ov::Guid &, void **);
+  using CreateAllocator = ov::HRESULT (*)(void *, ov::u32, const ov::Guid &, void **);
+  using CreateList = ov::HRESULT (*)(void *, ov::UINT, ov::u32, void *, void *, const ov::Guid &,
+                                     void **);
+  using CreateHeap = ov::HRESULT (*)(void *, const ov::abi::D3D12DescriptorHeapDesc *,
+                                     const ov::Guid &, void **);
+  using HandleIncrement = ov::UINT (*)(void *, ov::u32);
+  using CreateRtv = void (*)(void *, void *, const void *, ov::abi::D3D12CpuDescriptorHandle);
+  using CreateResource = ov::HRESULT (*)(void *, const ov::abi::D3D12HeapProperties *, ov::u32,
+                                         const ov::abi::D3D12ResourceDesc *, ov::u32,
+                                         const void *, const ov::Guid &, void **);
+  using Map = ov::HRESULT (*)(void *, ov::UINT, const ov::abi::D3D12Range *, void **);
+  using Unmap = void (*)(void *, ov::UINT, const ov::abi::D3D12Range *);
+  using GetCpu = ov::abi::D3D12CpuDescriptorHandle (*)(void *);
+  using ListReset = ov::HRESULT (*)(void *, void *, void *);
+  using Topology = void (*)(void *, ov::u32);
+  using Viewports = void (*)(void *, ov::UINT, const ov::abi::D3D12Viewport *);
+  using VertexBuffers = void (*)(void *, ov::UINT, ov::UINT,
+                                 const ov::abi::D3D12VertexBufferView *);
+  using RenderTargets = void (*)(void *, ov::UINT, const ov::abi::D3D12CpuDescriptorHandle *,
+                                 ov::BOOL, const ov::abi::D3D12CpuDescriptorHandle *);
+  using Clear = void (*)(void *, ov::abi::D3D12CpuDescriptorHandle, const float *, ov::UINT,
+                         const ov::Rect *);
+  using Draw = void (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::UINT);
+  using Execute = void (*)(void *, ov::UINT, void *const *);
+  using EnableDebug = void (*)(void *);
+
+  const ov::Guid deviceLiteral = {0x189819f1, 0x1db6, 0x4b57,
+                                  {0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7}};
+  const ov::Guid debugLiteral = {0x344488b7, 0x6846, 0x474b,
+                                 {0xb9, 0x89, 0xf0, 0x27, 0x44, 0x82, 0x45, 0xe0}};
+  const ov::Guid resourceLiteral = {0x696442be, 0xa72e, 0x4059,
+                                    {0xbc, 0x79, 0x5b, 0x5c, 0x98, 0x04, 0x0f, 0xad}};
+  const ov::Guid listLiteral = {0x5b160d0f, 0xac1b, 0x4185,
+                                {0x8b, 0xa8, 0xb3, 0xae, 0x42, 0xa5, 0xa4, 0x55}};
+  CHECK(ov::abi::IID_ID3D12Device == deviceLiteral);
+  CHECK(ov::abi::IID_ID3D12Debug == debugLiteral);
+  CHECK(ov::abi::IID_ID3D12Resource == resourceLiteral);
+  CHECK(ov::abi::IID_ID3D12GraphicsCommandList == listLiteral);
+  CHECK(ov::abi::D3D12_SDK_VERSION == 602);
+  CHECK(ov::abi::DXGI_FORMAT_R8G8B8A8_UNORM == 0x1c);
+  CHECK(ov::abi::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST == 4);
+  CHECK(ov::abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV == 2);
+
+  const ov::Guid badIid = {1, 2, 3, {1, 2, 3, 4, 5, 6, 7, 8}};
+  void *badDevice = reinterpret_cast<void *>(1);
+  CHECK(ov::D3D12CreateDevice(nullptr, ov::abi::D3D12_SDK_VERSION, ov::abi::IID_ID3D12Device,
+                              nullptr) == ov::E_INVALIDARG);
+  CHECK(ov::D3D12CreateDevice(nullptr, ov::abi::D3D12_SDK_VERSION, badIid, &badDevice) ==
+        ov::E_NOINTERFACE);
+  CHECK(badDevice == nullptr);
+  void *badDebug = reinterpret_cast<void *>(1);
+  CHECK(ov::D3D12GetDebugInterface(badIid, &badDebug) == ov::E_NOINTERFACE);
+  CHECK(badDebug == nullptr);
+  CHECK(ov::D3D12GetDebugInterface(ov::abi::IID_ID3D12Debug, nullptr) == ov::E_INVALIDARG);
+
+  void *device = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, ov::abi::D3D12_SDK_VERSION, ov::abi::IID_ID3D12Device,
+                              &device) == ov::S_OK);
+  void *qi = nullptr;
+  CHECK(method<Query>(device, 0)(device, ov::IID_IUnknown, &qi) == ov::S_OK);
+  CHECK(qi == device);
+  CHECK(method<Release>(qi, 2)(qi) == 1);
+  CHECK(method<AddRef>(device, 1)(device) == 2);
+  CHECK(method<Release>(device, 2)(device) == 1);
+  qi = device;
+  CHECK(method<Query>(device, 0)(device, badIid, &qi) == ov::E_NOINTERFACE);
+  CHECK(qi == nullptr);
+  CHECK(method<Query>(device, 0)(device, ov::IID_IUnknown, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetNodeCount>(device, 7)(device) == 1);
+  CHECK(method<NoArgs>(device, 37)(device) == ov::E_NOTIMPL);
+
+  void *debug = nullptr;
+  CHECK(ov::D3D12GetDebugInterface(ov::abi::IID_ID3D12Debug, &debug) == ov::S_OK);
+  void *debugUnknown = nullptr;
+  CHECK(method<Query>(debug, 0)(debug, ov::IID_IUnknown, &debugUnknown) == ov::S_OK);
+  CHECK(method<Release>(debugUnknown, 2)(debugUnknown) == 1);
+  method<EnableDebug>(debug, 3)(debug);
+  CHECK(method<Query>(debug, 0)(debug, ov::abi::IID_ID3D12Device, &debugUnknown) ==
+        ov::E_NOINTERFACE);
+  CHECK(method<Release>(debug, 2)(debug) == 0);
+
+  ov::abi::D3D12CommandQueueDesc queueDesc{};
+  queueDesc.type = ov::abi::D3D12_COMMAND_LIST_TYPE_DIRECT;
+  void *queue = nullptr;
+  CHECK(method<CreateQueue>(device, 8)(device, &queueDesc, ov::abi::IID_ID3D12CommandQueue,
+                                       &queue) == ov::S_OK);
+  void *queueQi = nullptr;
+  CHECK(method<Query>(queue, 0)(queue, ov::abi::IID_ID3D12Pageable, &queueQi) == ov::S_OK);
+  CHECK(method<Release>(queueQi, 2)(queueQi) == 1);
+  void *badQueue = reinterpret_cast<void *>(1);
+  ov::abi::D3D12CommandQueueDesc badQueueDesc = queueDesc;
+  badQueueDesc.type = 1;
+  CHECK(method<CreateQueue>(device, 8)(device, &badQueueDesc, ov::abi::IID_ID3D12CommandQueue,
+                                       &badQueue) == ov::E_INVALIDARG);
+  CHECK(badQueue == nullptr);
+  CHECK(method<CreateQueue>(device, 8)(device, nullptr, ov::abi::IID_ID3D12CommandQueue,
+                                       &badQueue) == ov::E_INVALIDARG);
+
+  void *allocator = nullptr;
+  CHECK(method<CreateAllocator>(device, 9)(device, ov::abi::D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                           ov::abi::IID_ID3D12CommandAllocator, &allocator) ==
+        ov::S_OK);
+  CHECK(method<NoArgs>(allocator, 8)(allocator) == ov::S_OK);
+
+  void *list = nullptr;
+  CHECK(method<CreateList>(device, 12)(device, 0, ov::abi::D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                       allocator, nullptr,
+                                       ov::abi::IID_ID3D12GraphicsCommandList, &list) == ov::S_OK);
+  void *listQi = nullptr;
+  CHECK(method<Query>(list, 0)(list, ov::abi::IID_ID3D12CommandList, &listQi) == ov::S_OK);
+  CHECK(method<Release>(listQi, 2)(listQi) == 1);
+  void *badList = reinterpret_cast<void *>(1);
+  CHECK(method<CreateList>(device, 12)(device, 0, ov::abi::D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                       allocator, nullptr, badIid, &badList) == ov::E_NOINTERFACE);
+  CHECK(badList == nullptr);
+  CHECK(method<ListReset>(list, 10)(list, nullptr, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<ListReset>(list, 10)(list, allocator, nullptr) == ov::S_OK);
+
+  ov::abi::D3D12DescriptorHeapDesc heapDesc{};
+  heapDesc.type = ov::abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+  heapDesc.numDescriptors = 2;
+  void *heap = nullptr;
+  CHECK(method<CreateHeap>(device, 14)(device, &heapDesc, ov::abi::IID_ID3D12DescriptorHeap,
+                                       &heap) == ov::S_OK);
+  const ov::UINT increment = method<HandleIncrement>(device, 15)(
+      device, ov::abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+  CHECK(increment > 0);
+  const ov::abi::D3D12CpuDescriptorHandle cpuStart = method<GetCpu>(heap, 9)(heap);
+  CHECK(cpuStart.ptr != 0);
+  ov::abi::D3D12CpuDescriptorHandle cpuSecond = cpuStart;
+  cpuSecond.ptr += increment;
+  void *badHeap = reinterpret_cast<void *>(1);
+  heapDesc.numDescriptors = 0;
+  CHECK(method<CreateHeap>(device, 14)(device, &heapDesc, ov::abi::IID_ID3D12DescriptorHeap,
+                                       &badHeap) == ov::E_INVALIDARG);
+  CHECK(badHeap == nullptr);
+
+  ov::abi::D3D12HeapProperties properties{};
+  properties.type = ov::abi::D3D12_HEAP_TYPE_DEFAULT;
+  ov::abi::D3D12ResourceDesc targetDesc{};
+  targetDesc.dimension = ov::abi::D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  targetDesc.width = 64;
+  targetDesc.height = 64;
+  targetDesc.depthOrArraySize = 1;
+  targetDesc.mipLevels = 1;
+  targetDesc.format = ov::abi::DXGI_FORMAT_R8G8B8A8_UNORM;
+  targetDesc.sampleDesc.count = 1;
+  targetDesc.layout = ov::abi::D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  targetDesc.flags = ov::abi::D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+  void *target = nullptr;
+  CHECK(method<CreateResource>(device, 27)(device, &properties, ov::abi::D3D12_HEAP_FLAG_NONE,
+                                           &targetDesc, ov::abi::D3D12_RESOURCE_STATE_COMMON,
+                                           nullptr, ov::abi::IID_ID3D12Resource, &target) ==
+        ov::S_OK);
+
+  ov::abi::D3D12ResourceDesc bufferDesc{};
+  bufferDesc.dimension = ov::abi::D3D12_RESOURCE_DIMENSION_BUFFER;
+  bufferDesc.width = 30;
+  bufferDesc.height = 1;
+  bufferDesc.format = ov::abi::DXGI_FORMAT_R8G8B8A8_UNORM;
+  bufferDesc.sampleDesc.count = 1;
+  bufferDesc.layout = ov::abi::D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  void *vertexBuffer = nullptr;
+  CHECK(method<CreateResource>(device, 27)(device, &properties, ov::abi::D3D12_HEAP_FLAG_NONE,
+                                           &bufferDesc, ov::abi::D3D12_RESOURCE_STATE_COMMON,
+                                           nullptr, ov::abi::IID_ID3D12Resource, &vertexBuffer) ==
+        ov::S_OK);
+  void *badResource = reinterpret_cast<void *>(1);
+  ov::abi::D3D12ResourceDesc badResourceDesc = targetDesc;
+  badResourceDesc.format = 0;
+  CHECK(method<CreateResource>(device, 27)(device, &properties, ov::abi::D3D12_HEAP_FLAG_NONE,
+                                           &badResourceDesc, ov::abi::D3D12_RESOURCE_STATE_COMMON,
+                                           nullptr, ov::abi::IID_ID3D12Resource, &badResource) ==
+        ov::E_INVALIDARG);
+  CHECK(badResource == nullptr);
+
+  void *bytes = nullptr;
+  CHECK(method<Map>(vertexBuffer, 8)(vertexBuffer, 0, nullptr, &bytes) == ov::S_OK);
+  CHECK(bytes != nullptr);
+  float vertices[30] = {-1, -1, 0, 1, 0, 0, 1, 0, 0,  0,
+                        1,  -1, 0, 1, 0, 0, 1, 0, 1,  0,
+                        0,  1,  0, 1, 0, 0, 1, 0, 0.5f, 1};
+  const ov::u32 red = 0xffff0000;
+  for (int i = 0; i < 3; ++i)
+    std::memcpy(&vertices[i * 10 + 7], &red, sizeof(red));
+  std::memcpy(bytes, vertices, sizeof(vertices));
+  method<Unmap>(vertexBuffer, 9)(vertexBuffer, 0, nullptr);
+
+  method<CreateRtv>(device, 20)(device, target, nullptr, cpuStart);
+  method<Topology>(list, 20)(list, ov::abi::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  const ov::abi::D3D12Viewport viewport = {0, 0, 64, 64, 0, 1};
+  method<Viewports>(list, 21)(list, 1, &viewport);
+  ov::abi::D3D12VertexBufferView view{};
+  view.bufferLocation = reinterpret_cast<ov::u64>(bytes);
+  view.sizeInBytes = sizeof(vertices);
+  view.strideInBytes = 10 * sizeof(float);
+  method<VertexBuffers>(list, 44)(list, 0, 1, &view);
+  const ov::abi::D3D12CpuDescriptorHandle targets[1] = {cpuStart};
+  method<RenderTargets>(list, 46)(list, 1, targets, 0, nullptr);
+  const float green[4] = {0, 1, 0, 1};
+  method<Clear>(list, 48)(list, cpuStart, green, 0, nullptr);
+  method<Draw>(list, 12)(list, 3, 1, 0, 0);
+  CHECK(method<NoArgs>(list, 9)(list) == ov::S_OK);
+  CHECK(method<NoArgs>(list, 9)(list) == ov::E_FAIL);
+  void *lists[1] = {list};
+  method<Execute>(queue, 10)(queue, 1, lists);
+
+  void *pixels = nullptr;
+  CHECK(method<Map>(target, 8)(target, 0, nullptr, &pixels) == ov::S_OK);
+  const auto *words = static_cast<const ov::u32 *>(pixels);
+  CHECK(words[32 * 64 + 32] == 0xffff0000);
+  CHECK(words[0] == 0xff00ff00);
+  CHECK(method<Map>(target, 8)(target, 1, nullptr, &pixels) == ov::E_INVALIDARG);
+  CHECK(method<Map>(target, 8)(target, 0, nullptr, nullptr) == ov::E_INVALIDARG);
+  method<Unmap>(target, 9)(target, 0, nullptr);
+
+  CHECK(method<Release>(list, 2)(list) == 0);
+  CHECK(method<Release>(allocator, 2)(allocator) == 0);
+  CHECK(method<Release>(queue, 2)(queue) == 0);
+  CHECK(method<Release>(heap, 2)(heap) == 0);
+  CHECK(method<Release>(target, 2)(target) == 0);
+  CHECK(method<Release>(vertexBuffer, 2)(vertexBuffer) == 0);
+  CHECK(method<Release>(device, 2)(device) == 0);
+}
+
 void testDrawCaps() {
   using GetCaps = ov::HRESULT (*)(void *, void *, void *);
   using Release = ov::ULONG (*)(void *);
@@ -751,6 +985,7 @@ int main() {
   testD3dAbi();
   testD3d7VertexBuffer();
   testD3d7StateBlocks();
+  testD3d12Abi();
   testGlideAbi();
   if (failures != 0) {
     std::fprintf(stderr, "%d checks failed\n", failures);
