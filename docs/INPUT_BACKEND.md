@@ -21,8 +21,10 @@ g++ -std=c++17 -Iinclude src/input_backend.cpp tests/test_input_backend.cpp \
 Clang uses the same command with `clang++`. The factory wrappers
 `createBestInputBackend()` / `createSoftwareInputBackend()` are inline; callers that
 use them must link the translation unit providing `ov::createBackend()` and
-`ov::createBestBackend()`. At this commit that implementation is not in the tree,
-so the tests inject a fake `ov::Backend` and never reference the factories.
+`ov::createBestBackend()`. That implementation is in `src/backend.cpp` and is
+linked into `ov_core`; `tests/test_input_backend.cpp` is registered as
+`ov_input_tests` (ctest name `input`). The tests still inject a fake
+`ov::Backend` and never reference the factories.
 
 ## Hardware-preferred selection and software fallback
 
@@ -117,12 +119,13 @@ adapter are tracked: destroyed handles, zero handles and out-of-range draws retu
 
 ## Known integration gaps
 
-* The backend factory implementation (`createBackend`/`createBestBackend`) is not
-  merged yet. Factory wrappers are header-inline so this adapter compiles and tests
-  standalone; linking a caller that uses them needs the future backend object.
-* `CMakeLists.txt` is outside this adapter's ownership. Integration must add
-  `src/input_backend.cpp` to `ov_core` and, if desired, an `ov_input_tests` target
-  for `tests/test_input_backend.cpp`. The manual commands above work today.
+* The backend factory implementation (`createBackend`/`createBestBackend`) lives
+  in `src/backend.cpp`. Factory wrappers are header-inline so this adapter also
+  compiles and tests standalone; linked callers get the implementation from
+  `ov_core`.
+* CMake integration is present: `src/input_backend.cpp` is part of `ov_core` and
+  `tests/test_input_backend.cpp` is registered as `ov_input_tests` (ctest name
+  `input`). The manual commands above remain available.
 * `src/d3d.cpp` uses nonstandard numeric values for D3D cull and blend states
   (for example `1/2` for clockwise/counter-clockwise and `2/1` for alpha blend).
   This adapter uses published D3D constants (`CullNone=1`, `CullClockwise=2`,

@@ -2,7 +2,7 @@
 
 This file records what the current source implements. COM vtables keep the upstream method order and argument count. Unimplemented methods return `E_NOTIMPL` through a shared stub table.
 
-For a per-slot, per-export inventory with status and evidence, see [FEATURE_MATRIX.md](FEATURE_MATRIX.md). All shims are merged: DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, plus D3D10/11/12, Glide and the app corpus; the runtime-loaded Vulkan backend merged at `ae0236e`. Row statuses remain the authoritative inventory carried through those merges and were not re-scored in this docs-only pass. This is a source-and-ABI inventory, not a claim of dgVoodoo2 equivalence.
+For a per-slot, per-export inventory with status and evidence pointers, see [FEATURE_MATRIX.md](FEATURE_MATRIX.md). All shims are merged: DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, plus D3D10/11/12, Glide and the app corpus; the runtime-loaded Vulkan backend merged at `ae0236e`. Row statuses were carried through those merges; selected placeholder getters and fixed-value methods were re-scored in this docs-only pass. Evidence line numbers are approximate historical pointers, not exact reproducible locations. This is a source-and-ABI inventory, not a claim of dgVoodoo2 equivalence.
 
 | Area | Entry points | What works | What is not covered |
 | --- | --- | --- | --- |

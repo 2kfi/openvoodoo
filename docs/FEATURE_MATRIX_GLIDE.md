@@ -118,7 +118,7 @@ All vertex data, textures and render state go through `ov::Backend` (`include/ov
 | `grTexSource(tmu,startAddress,evenOdd,info)` | Implemented | Binds a previously downloaded address; `evenOdd`/`info` ignored. |
 | `grTexDownloadTable(tmu,type,data)` | Partial | `type == 0`, 256 packed ARGB8888 palette entries. |
 | `grTexCalcMemRequired(smallLod,largeLod,aspect,format)` | Implemented | Bytes for the base level; 0 for invalid inputs. |
-| `grTexMinAddress(tmu)` / `grTexMaxAddress(tmu)` | Implemented | Flat address range 0..0x100000. |
+| `grTexMinAddress(tmu)` / `grTexMaxAddress(tmu)` | Approximated | Fixed flat address range 0..0x100000; no bound-texture address mapping. |
 | `grTexMultibase(tmu,enable)` | Tracked only | Records the flag and sets an error; no multibase addressing. |
 | `grTexLodBiasValue(tmu,bias)` | Tracked only | Records the bias and sets an error; no LOD selection. |
 | `grFogTable(table)` | Partial | 64 entries; converted to linear fog range. |

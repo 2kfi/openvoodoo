@@ -66,9 +66,13 @@ below.
 - Immediate context: 0-3, 8-19, 24, 33, 35-36, 43-45, 48, 50, 53, 83, 95-96,
   110-113.
 - Swapchain: 0-3, 7-9, 12.
-- Resource: 0-3, 7, 10 (`GetDesc` on buffer/texture objects).
-- View: 0-3, 7.
-- State/input-layout/shader/query objects: 0-3.
+- Resource: 0-2, 7, 10 (`GetDesc` on buffer/texture objects).
+- View: 0-2, 7.
+- State/input-layout/shader/query objects: 0-2.
+
+Slot 3 (`GetDevice`) is assigned on buffers, textures and state/layout/shader/
+query objects but writes `nullptr`; the matrix scores those rows `Approximated`,
+so the slot is assigned but does not return an owning device.
 
 `QueryInterface` supports `IID_IUnknown`, `ID3D11Device`, `ID3D11DeviceContext`,
 `ID3D11DeviceChild`, `ID3D11Resource`, `ID3D11View`, the buffer/texture/view/
@@ -124,8 +128,9 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
 
 ## Tests
 
-`tests/test_d3d11.cpp` is not part of the existing CMake test target (CMake
-ownership is outside this worktree). Build and run manually, for example:
+`tests/test_d3d11.cpp` is registered in `CMakeLists.txt` as `ov_d3d11_tests`
+(ctest name `d3d11`). Run it with `ctest -R '^d3d11$'`. It can also be built
+manually, for example:
 
 ```
 g++ -std=c++17 -Wall -Wextra -Wpedantic -rdynamic -Iinclude \
