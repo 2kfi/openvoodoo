@@ -2,6 +2,8 @@
 
 This file records what the current source implements. COM vtables keep the upstream method order and argument count. Unimplemented methods return `E_NOTIMPL` through a shared stub table.
 
+For a per-slot, per-export inventory with status and evidence, see [FEATURE_MATRIX.md](FEATURE_MATRIX.md).
+
 | Area | Entry points | What works | What is not covered |
 | --- | --- | --- | --- |
 | Core rasterizer | `ov::Rasterizer`, `ov::Surface` | PAL8, L8, RGB555, RGB565, RGB888, ARGB8888 surfaces; blits with color keys and stretching; clipping; depth testing and writes; nearest/bilinear textures; fog; alpha, additive, and multiply blending; directional and point lights; points, lines, and triangles | Hardware acceleration, shaders, mipmap chains, multisampling |
