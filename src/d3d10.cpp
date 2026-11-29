@@ -1240,21 +1240,8 @@ void OV_STDCALL deviceClearRenderTargetView(void *face, void *rtvFace, const flo
 }
 
 void OV_STDCALL deviceClearDepthStencilView(void *face, void *dsvFace, UINT clearFlags, float depth, u8 stencil) {
-  (void)stencil;
-  DeviceObject *device = asDevice(face);
-  if (device->backend && dsvFace) {
-    // Backend clear takes depth; route through backend when we have a bound backbuffer target.
-    if ((clearFlags & abi10::D3D10_CLEAR_DEPTH) && device->state.rtvs[0] && isBackBufferRTV(device->state.rtvs[0].get(), device)) {
-      // Preserve color by clearing with current backbuffer? backend.clear clears color+depth.
-      // Best-effort: clear depth only by drawing a full-screen? No. Use backend clear with transparent black is wrong.
-      // Instead, re-clear using existing surface color is not available. Document limitation.
-      // We'll call clear with black and rely on subsequent draws; better to just clear depth via rasterizer state if possible.
-      // For our local software backend, clear() clears both. We accept this limitation.
-      BackendState bs = buildBackendState(device);
-      device->backend->restoreState(bs);
-      device->backend->clear(Color{0, 0, 0, 255}, depth);
-    }
-  }
+  (void)face; (void)dsvFace; (void)clearFlags; (void)depth; (void)stencil;
+  // No depth-stencil buffer; Backend::clear would also clear the bound color target.
 }
 
 void OV_STDCALL deviceOMSetRenderTargets(void *face, UINT numViews, void *const *rtvs, void *dsv) {

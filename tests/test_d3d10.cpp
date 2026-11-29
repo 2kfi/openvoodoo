@@ -719,6 +719,69 @@ static void test_injected_present_mirror_pixels() {
   std::printf("ok injected mirror pixels\n");
 }
 
+static void test_clear_depth_keeps_color() {
+  using namespace ov;
+  using namespace ov::abi10;
+  g_injected = nullptr;
+  ov::d3d10::setBackendFactoryForTests(&mirroredFactory);
+
+  void *device = nullptr, *sc = nullptr;
+  DXGI_SWAP_CHAIN_DESC desc{};
+  desc.bufferDesc.width = 8; desc.bufferDesc.height = 8; desc.bufferDesc.format = 28;
+  desc.sampleDesc.count = 1; desc.bufferCount = 1; desc.bufferUsage = 0x20;
+  assert(D3D10CreateDeviceAndSwapChain(nullptr,1,nullptr,0,D3D10_SDK_VERSION,&desc,&sc,&device) == S_OK);
+  assert(g_injected && g_injected->kindValue == BackendKind::Software);
+
+  using GB = HRESULT(OV_STDCALL*)(void*,UINT,const Guid&,void**);
+  void *bb = nullptr;
+  assert(m<GB>(sc,9)(sc,0,IID_ID3D10Texture2D,&bb) == S_OK && bb);
+  using CreateView = HRESULT(OV_STDCALL*)(void*,void*,void*,void**);
+  void *rtv = nullptr, *dsv = nullptr;
+  assert(m<CreateView>(device,76)(device,bb,nullptr,&rtv) == S_OK && rtv);
+  assert(m<CreateView>(device,77)(device,bb,nullptr,&dsv) == S_OK && dsv);
+  using OMSetRT = void(OV_STDCALL*)(void*,UINT,void*const*,void*);
+  void *rtvs[1] = {rtv};
+  m<OMSetRT>(device,24)(device,1,rtvs,dsv);
+
+  float greenRGBA[4] = {0,1,0,1};
+  using ClearRTV = void(OV_STDCALL*)(void*,void*,const float*);
+  m<ClearRTV>(device,35)(device,rtv,greenRGBA);
+  using ClearDSV = void(OV_STDCALL*)(void*,void*,UINT,float,u8);
+  m<ClearDSV>(device,36)(device,dsv,D3D10_CLEAR_DEPTH,0.25f,0);
+
+  // A depth clear must not submit another color clear to the backend.
+  assert(g_injected->clears.size() == 1);
+  const Color &clearColor = g_injected->clears[0];
+  assert(clearColor.r == 0 && clearColor.g == 255 && clearColor.b == 0 && clearColor.a == 255);
+
+  using MapTex = HRESULT(OV_STDCALL*)(void*,UINT,UINT,UINT,void*);
+  using UnmapTex = void(OV_STDCALL*)(void*,UINT);
+  D3D10_MAPPED_TEXTURE2D mt{};
+  auto expectGreen = [&]() {
+    assert(m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data);
+    const u8 *px = static_cast<const u8*>(mt.data) + 4 * mt.rowPitch + 4 * 4;
+    assert(px[1] > 200 && px[0] < 50 && px[2] < 50); // BGRA green
+    m<UnmapTex>(bb,11)(bb,0);
+  };
+  expectGreen();
+
+  // Keep the injected front surface green so the presented surface is checked too.
+  g_injected->mirror.clear(Color{0,255,0,255});
+  using Present = HRESULT(OV_STDCALL*)(void*,UINT,UINT);
+  assert(m<Present>(sc,8)(sc,0,0) == S_OK);
+  expectGreen();
+  const Surface *front = g_injected->frontSurface();
+  assert(front && front->valid());
+  const Color frontPixel = front->get(4,4);
+  assert(frontPixel.r == 0 && frontPixel.g > 200 && frontPixel.b == 0);
+
+  auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
+  rel(dsv); rel(rtv); rel(bb); rel(sc); rel(device);
+  ov::d3d10::setBackendFactoryForTests(nullptr);
+  g_injected = nullptr;
+  std::printf("ok clear depth keeps color\n");
+}
+
 static void test_injected_hardware_present() {
   using namespace ov;
   using namespace ov::abi10;
@@ -1020,6 +1083,7 @@ int main() {
   test_private_data();
   test_draw_present_path();
   test_injected_present_mirror_pixels();
+  test_clear_depth_keeps_color();
   test_injected_hardware_present();
   std::printf("all d3d10 checks passed\\n");
   return 0;
