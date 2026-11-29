@@ -3,12 +3,18 @@
 #include "ov/types.h"
 #include <functional>
 
-#if defined(_WIN32) && !defined(_WIN64)
-#define OV_STDCALL __stdcall
+#ifndef OV_EXPORT
+#if defined(_WIN32)
 #define OV_EXPORT __declspec(dllexport)
 #else
-#define OV_STDCALL
 #define OV_EXPORT
+#endif
+#endif
+
+#if defined(_WIN32) && !defined(_WIN64)
+#define OV_STDCALL __stdcall
+#else
+#define OV_STDCALL
 #endif
 
 namespace ov {
