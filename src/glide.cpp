@@ -1464,13 +1464,13 @@ void grChromakeyValue(GrColor_t value) {
   setErrorLocked("grChromakeyValue is unsupported by the backend");
 }
 
-const char *ov_glideLastError(void) {
+OV_EXPORT const char *ov_glideLastError(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
   const GlideState &s = state();
   return s.lastError.empty() ? nullptr : s.lastError.c_str();
 }
 
-const char *ov_glideDiagnostics(void) {
+OV_EXPORT const char *ov_glideDiagnostics(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
   const GlideState &s = state();
   static thread_local char buffer[2048];

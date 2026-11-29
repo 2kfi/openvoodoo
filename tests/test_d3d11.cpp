@@ -1,11 +1,11 @@
 #include "ov/backend.h"
 #include "ov/compat/d3d11_abi.h"
 #include "ov/types.h"
+#include "test_loader.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <dlfcn.h>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -378,16 +378,9 @@ void testAbiAndExports() {
   assert(A::DXGI_FORMAT_R8G8B8A8_UNORM == 0x1c);
   assert(A::DXGI_ERROR_INVALID_CALL == static_cast<ov::HRESULT>(0x887a0001u));
 
-  auto *create = reinterpret_cast<ov::HRESULT (*)(void *, u32, void *, u32, const u32 *, u32, u32,
-                                                 void **, u32 *, void **)>(
-      dlsym(RTLD_DEFAULT, "D3D11CreateDevice"));
-  assert(create != nullptr);
-  auto *createSwap = reinterpret_cast<ov::HRESULT (*)(void *, u32, void *, u32, const u32 *, u32,
-                                                      u32, const A::SwapChainDesc *, void **,
-                                                      void **, u32 *, void **)>(
-      dlsym(RTLD_DEFAULT, "D3D11CreateDeviceAndSwapChain"));
-  assert(createSwap != nullptr);
-  assert(dlsym(RTLD_DEFAULT, "_ZN2ov16D3D11CreateDeviceEPvjPvjPKjjjPPvPjPS0_") == nullptr);
+  assert(ovtest::hasExport("D3D11CreateDevice"));
+  assert(ovtest::hasExport("D3D11CreateDeviceAndSwapChain"));
+  assert(!ovtest::hasExport("_ZN2ov16D3D11CreateDeviceEPvjPvjPKjjjPPvPjPS0_"));
 }
 
 void testHardwareResourcesAndState() {

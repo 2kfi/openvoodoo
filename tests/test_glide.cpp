@@ -1,8 +1,8 @@
 #include "ov/compat/glide_abi.h"
 #include "ov/backend.h"
+#include "test_loader.h"
 
 #include <assert.h>
-#include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <cstddef>
@@ -180,12 +180,12 @@ void testExports() {
       "grTexMultibase", "grTexLodBiasValue", "grLoadGammaTable", "grChromakeyMode",
       "grChromakeyValue", "ov_glideLastError", "ov_glideDiagnostics"};
   for (const char *name : names)
-    assert(dlsym(RTLD_DEFAULT, name) != nullptr);
+    assert(ovtest::hasExport(name));
   // docs/FEATURE_MATRIX_GLIDE.md lists these as deliberately absent, not stubbed.
   static const char *absent[] = {"grTexDownloadMipMapLevel", "grAlphaCombine", "grLfbGetReadPtr",
                                  "grSstSelect"};
   for (const char *name : absent)
-    assert(dlsym(RTLD_DEFAULT, name) == nullptr);
+    assert(!ovtest::hasExport(name));
 }
 
 bool isChannelDominant(FxU32 pixel, int channel) {

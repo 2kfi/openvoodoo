@@ -1,6 +1,7 @@
 #include "ov/backend.h"
 #include "ov/compat/com_stubs.h"
 #include "ov/compat/d3d12_abi.h"
+#include "test_loader.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
@@ -8,10 +9,6 @@
 #include <memory>
 #include <utility>
 #include <vector>
-
-#if defined(__linux__)
-#include <dlfcn.h>
-#endif
 
 #define CHECK(expr)                                                                                \
   do {                                                                                             \
@@ -939,16 +936,8 @@ void testPresentSelection() {
 void testUnmangledExports() {
   CHECK(&ov::D3D12CreateDevice != nullptr);
   CHECK(&ov::D3D12GetDebugInterface != nullptr);
-#if defined(__linux__)
-  void *lib = dlopen("./libopenvoodoo.so", RTLD_NOW | RTLD_LOCAL);
-  void *handle = lib ? lib : RTLD_DEFAULT;
-  void *create = dlsym(handle, "D3D12CreateDevice");
-  void *debug = dlsym(handle, "D3D12GetDebugInterface");
-  CHECK(create == reinterpret_cast<void *>(&ov::D3D12CreateDevice));
-  CHECK(debug == reinterpret_cast<void *>(&ov::D3D12GetDebugInterface));
-  if (lib)
-    dlclose(lib);
-#endif
+  CHECK(ovtest::hasExport("D3D12CreateDevice"));
+  CHECK(ovtest::hasExport("D3D12GetDebugInterface"));
 }
 
 } // namespace

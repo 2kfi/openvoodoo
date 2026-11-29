@@ -62,6 +62,8 @@ ov_config_save
 ov_config_set_bool
 ov_config_set_int
 ov_config_set_string
+ov_glideDiagnostics
+ov_glideLastError
 ov_rasterizer_clear
 ov_rasterizer_create
 ov_rasterizer_destroy
