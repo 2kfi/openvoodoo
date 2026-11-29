@@ -729,6 +729,46 @@ std::unique_ptr<ov::Backend> fakeBackendFactory(ov::BackendKind *kind, const cha
   return backend;
 }
 
+void testChildMethodsAfterDeviceRelease() {
+  using UpdateTexture = ov::HRESULT (*)(void *, void *, void *);
+  using AddDirtyRect = ov::HRESULT (*)(void *, const ov::Rect *);
+
+  void *localD3D = ov::Direct3DCreate8(ov::abi::D3D_SDK_VERSION_8);
+  assert(localD3D != nullptr);
+  ov::abi::D3DPresentParameters pp = presentParameters();
+  void *owner = nullptr;
+  assert(method<CreateDevice>(localD3D, 15)(localD3D, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                            ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                            &owner) == ov::S_OK);
+  void *caller = nullptr;
+  assert(method<CreateDevice>(localD3D, 15)(localD3D, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                            ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                            &caller) == ov::S_OK);
+
+  void *texture = nullptr;
+  assert(method<CreateTexture>(owner, 20)(owner, 4, 4, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                          &texture) == ov::S_OK);
+  void *surface = nullptr;
+  assert(method<Query>(texture, 0)(texture, ov::abi::IID_IDirect3DSurface8, &surface) == ov::S_OK);
+  void *buffer = nullptr;
+  const ov::DWORD fvf = ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE;
+  assert(method<CreateBuffer>(owner, 23)(owner, 4, 0, fvf, 0, &buffer) == ov::S_OK);
+  assert(method<Release>(owner, 2)(owner) == 0);
+
+  // Children must skip backend calls once the shared alive flag is cleared.
+  assert(method<Unlock>(surface, 10)(surface) == ov::S_OK);
+  const ov::Rect dirty{0, 0, 4, 4};
+  assert(method<AddDirtyRect>(texture, 18)(texture, &dirty) == ov::E_FAIL);
+  assert(method<UpdateTexture>(caller, 29)(caller, texture, texture) ==
+         ov::abi::D3DERR_INVALIDCALL);
+
+  assert(method<Release>(buffer, 2)(buffer) == 0);
+  assert(method<Release>(surface, 2)(surface) == 1);
+  assert(method<Release>(texture, 2)(texture) == 0);
+  assert(method<Release>(caller, 2)(caller) == 0);
+  assert(method<Release>(localD3D, 2)(localD3D) == 0);
+}
+
 void testInjectedBackend() {
   fakeBackendInstance = nullptr;
   ov::d3d::setD3D8BackendFactoryForTests(fakeBackendFactory);
@@ -824,6 +864,7 @@ int main() {
   assert(deadDevice == nullptr);
   assert(method<Release>(orphanBackBuffer, 2)(orphanBackBuffer) == 0);
   assert(method<Release>(d3d8, 2)(d3d8) == 0);
+  testChildMethodsAfterDeviceRelease();
   testInjectedBackend();
   std::puts("d3d8 tests passed");
   return 0;

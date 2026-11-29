@@ -1829,8 +1829,8 @@ HRESULT OV_STDCALL deviceUpdateTexture8(void *, void *sourceFace, void *destinat
     return E_INVALIDARG;
   TextureObject *source = asTexture(sourceFace);
   TextureObject *destination = asTexture(destinationFace);
-  if (!destination->device || !destination->backendHandle ||
-      source->surface.width() != destination->surface.width() ||
+  if (!destination->device || !destination->deviceAlive || !*destination->deviceAlive ||
+      !destination->backendHandle || source->surface.width() != destination->surface.width() ||
       source->surface.height() != destination->surface.height())
     return abi::D3DERR_INVALIDCALL;
   return static_cast<D3D8Backend *>(destination->device->backend.get())
@@ -3562,7 +3562,8 @@ HRESULT OV_STDCALL deviceGetIndices9(void *face, void **indices) {
 
 HRESULT OV_STDCALL bufferUnlock9(void *face) {
   BufferObject *buffer = asBuffer(face);
-  if (buffer->device && buffer->device->version == 9)
+  if (buffer->device && buffer->deviceAlive && *buffer->deviceAlive &&
+      buffer->device->version == 9)
     updateBuffer9(buffer);
   return S_OK;
 }
@@ -4573,7 +4574,8 @@ HRESULT OV_STDCALL surfaceLockRect(void *face, abi::D3DLockedRect *locked, const
 
 HRESULT OV_STDCALL surfaceUnlockRect8(void *face) {
   TextureObject *texture = asSurface(face);
-  if (texture->version == 8 && texture->device && texture->backendHandle) {
+  if (texture->version == 8 && texture->device && texture->deviceAlive &&
+      *texture->deviceAlive && texture->backendHandle) {
     static_cast<D3D8Backend *>(texture->device->backend.get())
         ->updateTexture(texture->backendHandle, texture->surface.width(),
                         texture->surface.height(), texture->surface.pixels());
@@ -4668,7 +4670,8 @@ HRESULT OV_STDCALL textureUnlockRect8(void *face, DWORD level) {
 HRESULT OV_STDCALL textureAddDirtyRect8(void *face, const Rect *dirty) {
   (void)dirty;
   TextureObject *texture = asTexture(face);
-  if (!texture->device || !texture->backendHandle)
+  if (!texture->device || !texture->deviceAlive || !*texture->deviceAlive ||
+      !texture->backendHandle)
     return E_FAIL;
   static_cast<D3D8Backend *>(texture->device->backend.get())
       ->updateTexture(texture->backendHandle, texture->surface.width(), texture->surface.height(),
@@ -5109,7 +5112,8 @@ ULONG OV_STDCALL textureRelease(void *face) {
   TextureObject *texture = asTexture(face);
   const ULONG refs = --texture->refs;
   if (refs == 0) {
-    if (texture->version == 8 && texture->device && texture->backendHandle)
+    if (texture->version == 8 && texture->device && texture->deviceAlive &&
+        *texture->deviceAlive && texture->backendHandle)
       static_cast<D3D8Backend *>(texture->device->backend.get())
           ->destroyResource(texture->backendHandle);
     if (texture->version == 9)
@@ -5146,10 +5150,11 @@ ULONG OV_STDCALL bufferRelease(void *face) {
   BufferObject *buffer = asBuffer(face);
   const ULONG refs = --buffer->refs;
   if (refs == 0) {
-    if (buffer->device && buffer->backendHandle)
+    const bool deviceLive = buffer->device && buffer->deviceAlive && *buffer->deviceAlive;
+    if (deviceLive && buffer->backendHandle)
       static_cast<D3D8Backend *>(buffer->device->backend.get())
           ->destroyResource(buffer->backendHandle);
-    if (buffer->device && buffer->device->version == 9)
+    if (deviceLive && buffer->device->version == 9)
       unregisterBuffer9(buffer);
     buffer->keeper.reset();
   }
@@ -5542,7 +5547,8 @@ HRESULT OV_STDCALL d3dEvictManagedTextures7(void *) {
 
 HRESULT OV_STDCALL bufferUnlock8(void *face) {
   BufferObject *buffer = asBuffer(face);
-  if (buffer->version == 8 && buffer->device && buffer->backendHandle)
+  if (buffer->version == 8 && buffer->device && buffer->deviceAlive && *buffer->deviceAlive &&
+      buffer->backendHandle)
     static_cast<D3D8Backend *>(buffer->device->backend.get())
         ->updateBuffer(buffer->backendHandle, buffer->bytes.data(), buffer->bytes.size());
   return S_OK;
