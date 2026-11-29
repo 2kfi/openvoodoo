@@ -816,7 +816,13 @@ int main() {
   testResources(device);
   testPrivateData();
 
+  void *orphanBackBuffer = nullptr;
+  assert(method<GetBackBuffer>(device, 16)(device, 0, 0, &orphanBackBuffer) == ov::S_OK);
   assert(method<Release>(device, 2)(device) == 0);
+  void *deadDevice = reinterpret_cast<void *>(1);
+  assert(method<GetDevice>(orphanBackBuffer, 3)(orphanBackBuffer, &deadDevice) == ov::E_FAIL);
+  assert(deadDevice == nullptr);
+  assert(method<Release>(orphanBackBuffer, 2)(orphanBackBuffer) == 0);
   assert(method<Release>(d3d8, 2)(d3d8) == 0);
   testInjectedBackend();
   std::puts("d3d8 tests passed");

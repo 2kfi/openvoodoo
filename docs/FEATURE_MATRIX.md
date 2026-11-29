@@ -16,14 +16,14 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | DirectDraw | 195 | 3 | 198 | 82 | 97 | 19 | 0 |
 | Direct3D 7 | 66 | 1 | 67 | 43 | 16 | 8 | 0 |
 | Direct3D 8 | 157 | 1 | 158 | 85 | 34 | 39 | 0 |
-| Direct3D 9 | 189 | 1 | 190 | 83 | 23 | 84 | 0 |
+| Direct3D 9 | 189 | 1 | 190 | 84 | 23 | 83 | 0 |
 | Direct3D 10 | 201 | 2 | 203 | 95 | 26 | 78 | 4 |
 | Direct3D 11 | 289 | 2 | 291 | 132 | 34 | 121 | 4 |
 | Direct3D 12 | 207 | 2 | 209 | 85 | 19 | 84 | 21 |
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **690** | **282** | **436** | **29** |
+| **Total** | **1304** | **133** | **1437** | **691** | **282** | **435** | **29** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the CPU-side draw shim methods from `7e28ea3` are reflected below, with notes from `docs/FEATURE_MATRIX_DRAW.md`. Evidence line numbers are approximate historical pointers.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
@@ -557,7 +557,7 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 15 | `GetNumberOfSwapChains` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 16 | `Reset` | Implemented | `src/d3d.cpp:6068` `deviceReset9` | Resizes the CPU target, clears bindings and reinitializes the backend; no GPU reset |
 | Direct3D 9 device | 17 | `Present` | Approximated | `src/d3d.cpp:6069` `devicePresent9` | Calls backend->present() and copies the front surface; offscreen/CPU path only, no WSI/window output |
-| Direct3D 9 device | 18 | `GetBackBuffer` | Unsupported | `src/d3d.cpp:4832` `deviceUnavailableOut4` | Wired but returns D3DERR_NOTAVAILABLE; no back-buffer view |
+| Direct3D 9 device | 18 | `GetBackBuffer` | Implemented | `src/d3d.cpp:4775` `deviceGetBackBuffer9` | Returns a CPU-mirror snapshot surface of the front buffer; only swap chain 0, buffer 0 and MONO accepted; no swap-chain/WSI behavior |
 | Direct3D 9 device | 19 | `GetRasterStatus` | Unsupported | `src/d3d.cpp:4823` `deviceUnavailableIn2` | Wired but returns D3DERR_NOTAVAILABLE; no raster status |
 | Direct3D 9 device | 20 | `SetDialogBoxMode` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 21 | `SetGammaRamp` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
