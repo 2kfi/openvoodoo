@@ -1736,7 +1736,7 @@ No dgVoodoo2 binaries, runtime traces or equivalence suite were used. This matri
 ## Gaps and risk flags
 - DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, D3D10/11/12, Glide and the app corpus are all merged; their rows were carried forward, and selected placeholder methods were re-scored here. DDraw5 still shares the IDirectDraw4 vtable; DDraw1-4 surface/palette interfaces are not separate from the shared 49-slot surface table.
 - D3D10 has no shaders, effects, input-layout semantics, depth buffer, multisampling, UAVs, queries or window output; Draw/DrawIndexed consume bound buffers with fixed layout only, and Present copies to an internal front surface only.
-- D3D11 has opaque shaders, no compute/deferred contexts, no real depth/stencil buffer, fixed vertex decoding and CPU-mirror `Map(READ)`. Slot 3/7 swapchain assignment mismatch is recorded in the rows and needs an ABI fix.
+- D3D11 has opaque shaders, no compute/deferred contexts, no real depth/stencil buffer, fixed vertex decoding and CPU-mirror `Map(READ)`. The swapchain follows the SDK slot order: `SetPrivateData` at slot 3 and `GetDevice` at slot 7.
 - D3D12 has no GPU execution or GPU timeline. Fence signal/wait and heaps are CPU-side objects; descriptor handles are CPU address tokens; there is no swapchain/DXGI, shader compilation, real resolve or GPU query result.
 - Glide uses redirected but fixed `GrVertex`, one bound TMU, a shared RGB blend mode, a linearized fog table, no real retrace and no WSI buffer swap. `grBufferSwap` submits through `Backend::present` only.
 - D3D7/8/9 state blocks capture render states, texture-stage states and FVF only; D3D9 queries return a zeroed DWORD and ignore issue/get-data flags.
