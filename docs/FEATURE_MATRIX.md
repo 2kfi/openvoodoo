@@ -802,8 +802,8 @@ D3D10 device, DXGI swapchain, buffer, Texture2D, RTV/DSV/SRV and four state-obje
 | D3D10 device | 66 | `GetPrivateData` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; helper exists but is not wired to this slot |
 | D3D10 device | 67 | `SetPrivateData` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; helper exists but is not wired to this slot |
 | D3D10 device | 68 | `SetPrivateDataInterface` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; helper exists but is not wired to this slot |
-| D3D10 device | 69 | `ClearState` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 70 | `Flush` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
+| D3D10 device | 69 | `ClearState` | Approximated | `src/d3d10.cpp:1482` `deviceClearState`; `1550` vtbl | Resets shim `DeviceState` only; no real GPU/backend state reset. |
+| D3D10 device | 70 | `Flush` | Approximated | `src/d3d10.cpp:1486` `deviceFlush`; `1551` vtbl | Explicit no-op because replay is synchronous; no GPU timeline is modeled. |
 | D3D10 device | 71 | `CreateBuffer` | Implemented | `src/d3d10.cpp:739` `deviceCreateBuffer` | Creates a limited software D3D11 buffer |
 | D3D10 device | 72 | `CreateTexture1D` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 73 | `CreateTexture2D` | Implemented | `src/d3d10.cpp:750` `deviceCreateTexture2D` | Creates a limited RGBA8 D3D11 Texture2D |
