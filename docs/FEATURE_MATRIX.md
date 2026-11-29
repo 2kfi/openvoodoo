@@ -557,7 +557,7 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 15 | `GetNumberOfSwapChains` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 16 | `Reset` | Implemented | `src/d3d.cpp:6068` `deviceReset9` | Resizes the CPU target, clears bindings and reinitializes the backend; no GPU reset |
 | Direct3D 9 device | 17 | `Present` | Approximated | `src/d3d.cpp:6069` `devicePresent9` | Calls backend->present() and copies the front surface; offscreen/CPU path only, no WSI/window output |
-| Direct3D 9 device | 18 | `GetBackBuffer` | Implemented | `src/d3d.cpp:4775` `deviceGetBackBuffer9` | Returns a CPU-mirror snapshot surface of the front buffer; only swap chain 0, buffer 0 and MONO accepted; no swap-chain/WSI behavior |
+| Direct3D 9 device | 18 | `GetBackBuffer` | Implemented | `src/d3d.cpp:4775` `deviceGetBackBuffer9` | Returns a CPU-mirror snapshot surface of the front buffer; only swap chain 0, buffer 0 and D3DFMT_UNKNOWN (0) accepted; no swap-chain/WSI behavior |
 | Direct3D 9 device | 19 | `GetRasterStatus` | Unsupported | `src/d3d.cpp:4823` `deviceUnavailableIn2` | Wired but returns D3DERR_NOTAVAILABLE; no raster status |
 | Direct3D 9 device | 20 | `SetDialogBoxMode` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 21 | `SetGammaRamp` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |

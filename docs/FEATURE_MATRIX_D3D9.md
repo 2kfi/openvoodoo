@@ -53,7 +53,7 @@ Slot numbers are zero-based Wine `IDirect3DDevice9` vtable slots.
 | Device lifecycle | 3-7, 16, 17 | Cooperative level, texture memory, caps/display mode, `Reset`, `Present`. |
 | Textures and buffers | 23, 26, 27, 36 | `CreateTexture`, vertex/index buffer, offscreen plain surface; registered with backend. |
 | Surface copies | 30-35 | Update surface/texture, render-target and front-buffer data, stretch rect, colour fill. |
-| Back-buffer view | 18 | `GetBackBuffer` returns a CPU-mirror snapshot surface; only swap chain 0, buffer 0 and MONO are accepted. No swap-chain or WSI behavior. |
+| Back-buffer view | 18 | `GetBackBuffer` returns a CPU-mirror snapshot surface; only swap chain 0, buffer 0 and D3DFMT_UNKNOWN (0) are accepted. No swap-chain or WSI behavior. |
 | State | 41-69, 75, 76 | Scene, transforms, viewport, material, lights, render states, clip status, textures, texture-stage/sampler state, scissor rect. |
 | State blocks | 59-61 | `CreateStateBlock` captures the full state (render/stage states, FVF, backend state, clip status, light enables, sampler states). Legacy `BeginStateBlock`/`EndStateBlock` records render/stage state only, matching the shared D3D7/8 test contract. |
 | FVF and vertices | 89, 90, 100, 101, 104, 105 | FVF decode for `XYZ`/`XYZRHW`, normal, diffuse, specular and texture coordinates; stream source and indices. |
