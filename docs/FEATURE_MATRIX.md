@@ -15,7 +15,7 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | DirectDraw | 195 | 3 | 198 | 82 | 97 | 19 | 0 |
 | Direct3D 7 | 66 | 1 | 67 | 43 | 16 | 8 | 0 |
-| Direct3D 8 | 157 | 1 | 158 | 83 | 35 | 40 | 0 |
+| Direct3D 8 | 157 | 1 | 158 | 85 | 34 | 39 | 0 |
 | Direct3D 9 | 189 | 1 | 190 | 83 | 23 | 84 | 0 |
 | Direct3D 10 | 201 | 2 | 203 | 95 | 26 | 78 | 4 |
 | Direct3D 11 | 289 | 2 | 291 | 132 | 34 | 121 | 4 |
@@ -23,7 +23,7 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **688** | **283** | **437** | **29** |
+| **Total** | **1304** | **133** | **1437** | **690** | **282** | **436** | **29** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the CPU-side draw shim methods from `7e28ea3` are reflected below, with notes from `docs/FEATURE_MATRIX_DRAW.md`. Evidence line numbers are approximate historical pointers.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
@@ -430,7 +430,7 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 device | 68 | `SetCurrentTexturePalette` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 69 | `GetCurrentTexturePalette` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 70 | `DrawPrimitive` | Implemented | `src/d3d.cpp:976` `deviceDrawPrimitive` | FVF-decoded software draw path |
-| Direct3D 8 device | 71 | `DrawIndexedPrimitive` | Approximated | `src/d3d.cpp:3784` `drawIndexed8` | Decodes and submits bound-index draws, but D3D8 `SetIndices` (slot 85) is a stub so no index buffer can be bound via D3D8 |
+| Direct3D 8 device | 71 | `DrawIndexedPrimitive` | Implemented | `src/d3d.cpp:3846` `drawIndexed8` | Decodes and submits 16/32-bit bound indices with base vertex offset on the software draw path |
 | Direct3D 8 device | 72 | `DrawPrimitiveUP` | Implemented | `src/d3d.cpp:992` `deviceDrawPrimitiveUP` | FVF-decoded software draw path |
 | Direct3D 8 device | 73 | `DrawIndexedPrimitiveUP` | Implemented | `src/d3d.cpp:3821` `drawIndexedUP8` | Validates ranges and submits an FVF-decoded indexed software draw from user pointers |
 | Direct3D 8 device | 74 | `ProcessVertices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -444,8 +444,8 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 device | 82 | `GetVertexShaderFunction` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 83 | `SetStreamSource` | Implemented | `src/d3d.cpp:824` `deviceSetStreamSource` | Binds stream source for draw path |
 | Direct3D 8 device | 84 | `GetStreamSource` | Implemented | `src/d3d.cpp:6060` `deviceGetStreamSource8` | Returns the bound stream source with stride and a COM reference |
-| Direct3D 8 device | 85 | `SetIndices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 86 | `GetIndices` | Implemented | `src/d3d.cpp:6061` `deviceGetIndices8` | Returns bound index buffer data, though D3D8 SetIndices (slot 85) is a stub |
+| Direct3D 8 device | 85 | `SetIndices` | Implemented | `src/d3d.cpp:3559` `deviceSetIndices8` | Validates and stores a D3D8 16/32-bit index buffer, format and base vertex index; null clears the buffer and format |
+| Direct3D 8 device | 86 | `GetIndices` | Implemented | `src/d3d.cpp:3577` `deviceGetIndices8` | Returns the bound index buffer and base vertex index with a COM reference |
 | Direct3D 8 device | 87 | `CreatePixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 88 | `SetPixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 89 | `GetPixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |

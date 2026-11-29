@@ -22,7 +22,8 @@
   No authoritative Microsoft `d3d8.h` was found in the checked sources; these rows are
   MinGW-w64-derived and exact ABI parity is UNVERIFIED, not claimed.
 - Device: cooperative level, texture memory, `GetDirect3D`, caps, display mode, creation
-  parameters, reset, present, back-buffer views, raster status, gamma ramp, info, and validation.
+  parameters, reset, present, back-buffer views, raster status, gamma ramp, info, validation,
+  and index-buffer binding with a base vertex index.
 - Resources: single-level ARGB8888/X8R8G8B8 textures, vertex buffers with FVF decoding, 16- and
   32-bit index buffers, render-target/depth/image surface views, `CopyRects`, `UpdateTexture`,
   and front-buffer copies.
@@ -33,12 +34,13 @@
   to clear a tag. The device interface has no private-data slots in this header, so no device
   rows are affected.
 - State: transforms, viewport, material, lights, clip planes, render states, texture-stage
-  states, textures, streams, clip status, and shading.
+  states, textures, streams, bound indices and index format, clip status, and shading.
 - Drawing: `DrawPrimitive`, `DrawIndexedPrimitive`, `DrawPrimitiveUP`, and
   `DrawIndexedPrimitiveUP`; primitive counts are D3D8 primitive counts, not vertex counts.
 - State blocks: slots 52–57 are implemented. `BeginStateBlock`/`EndStateBlock` keep legacy
   render-state-only behavior. `CreateStateBlock` captures the full state (transforms, lights,
-  viewport, material, texture, stream, indices) and holds COM references while it exists.
+  viewport, material, texture, stream, indices, index format) and holds COM references while it
+  exists.
   `CaptureStateBlock` keeps the original block's full/legacy flag; `DeleteStateBlock` releases
   captured references.
 
@@ -52,13 +54,14 @@
 | 66–69 | palette entry/state calls | stub |
 | 74–75 | `ProcessVertices`, `CreateVertexShader` | stub |
 | 78–82 | vertex shader constants/declaration/function and delete | stub |
-| 85 | `SetIndices` | stub for legacy test/vtable compatibility |
 | 87–96 | pixel shaders, patches, and patch deletion | stub |
 
-`DrawIndexedPrimitive` (slot 71) decodes and submits bound-index draws; because slot 85
-(`SetIndices`) is a stub, a D3D8 caller cannot bind an index buffer, so the matrix scores it
-`Approximated`. `DrawIndexedPrimitiveUP` (slot 73) takes indices directly and is fully usable.
-`GetIndices` (slot 86) reports no buffer.
+`SetIndices` (slot 85) validates a D3D8 16- or 32-bit index buffer, stores it with its index
+format and base vertex index, and clears the binding and format for a null buffer. Non-index or
+non-D3D8 buffer faces return `D3DERR_INVALIDCALL`. `DrawIndexedPrimitive` (slot 71) decodes and
+submits draws from that binding; `GetIndices` (slot 86) returns the bound buffer and base vertex
+index. `DrawIndexedPrimitiveUP` (slot 73) takes indices directly. These are software draw paths;
+no hardware parity is claimed.
 
 Other approximations:
 
@@ -83,7 +86,8 @@ Other approximations:
 ## Verification
 
 `tests/test_d3d8.cpp` checks layouts, vtables and stub arities, backend/kind agreement with
-`ov::createBestBackend`, software caps, resources, drawing, state blocks, private data (binary
+`ov::createBestBackend`, software caps, resources, bound-index drawing, index-buffer binding/clearing and rejection of non-index
+buffers, state blocks, private data (binary
 round trip, interface refcounts, absent-GUID and size errors, replacement/clear), and a
 test-only injected fake backend. The fake verifies that resource creation, clear, state
 restore, draw, and present are delegated without asserting any `VkResult` value. Tests do not
