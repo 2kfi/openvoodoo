@@ -21,6 +21,12 @@ scripts/verify.sh            # full: GCC, Clang, ASan/UBSan, Rust, ABI/export ch
 scripts/verify.sh --quick    # same, but skips ASan/UBSan build and test
 ```
 
+`scripts/check_windows_exports.sh` is a separate Windows evidence gate: it
+cross-compiles `libopenvoodoo.dll` with MinGW and inspects the PE export table
+against `scripts/expected_exports.txt`. This is cross-compilation and export
+inspection only; it does not run the DLL on Windows or exercise a runtime/GPU
+path.
+
 Each check prints `PASS` or `FAIL` as it completes. A failing check prints its captured log.
 The script continues through all checks, prints a summary, and exits nonzero if any check
 failed. A clean run ends with `VERIFICATION PASSED`.
@@ -59,6 +65,9 @@ not WSI/window presentation.
 - **unmangled exports** — requires every expected DirectDraw, Direct3D 7/8/9/10/11/12,
   Glide, and `ov_version` symbol to appear as an exact, unmangled dynamic export. It does not
   require zero mangled symbols; the shared library legitimately exports C++ symbols too.
+- **windows cross-compile exports** — `scripts/check_windows_exports.sh` builds
+  `libopenvoodoo.dll` with the MinGW toolchain and checks its PE export table against
+  `scripts/expected_exports.txt`. This is export inspection only, not Windows runtime execution.
 - **ldd -r** — relocates the shared library and fails on any `undefined symbol` line.
 - **git diff --check** — catches whitespace errors in the working tree.
 
@@ -88,7 +97,7 @@ historical evidence only, not a report of the final gate. The baseline ran one C
 - ASan/UBSan build and `ctest`: `100% tests passed, 0 tests failed out of 1` (20.49 s).
 - Rust: `cargo fmt --check` clean, `cargo clippy -- -D warnings` clean, 4 unit tests passed,
   release build succeeded.
-- `nm -D --defined-only` found every unmangled export listed in `scripts/verify.sh`;
+- `nm -D --defined-only` found every unmangled export listed in `scripts/expected_exports.txt`;
   `ldd -r` reported no undefined symbols.
 
 ## Caps layout (corrected)

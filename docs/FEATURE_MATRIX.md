@@ -291,8 +291,8 @@ D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are sof
 | Direct3D 7 device | 19 | `GetLight` | Implemented | `src/d3d.cpp:407` `deviceGetLight` | Returns stored light |
 | Direct3D 7 device | 20 | `SetRenderState` | Implemented | `src/d3d.cpp:477` `deviceSetRenderState` | Stores/returns render state |
 | Direct3D 7 device | 21 | `GetRenderState` | Implemented | `src/d3d.cpp:485` `deviceGetRenderState` | Stores/returns render state |
-| Direct3D 7 device | 22 | `BeginStateBlock` | Approximated | `src/d3d.cpp:570` `deviceBeginStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 7 device | 23 | `EndStateBlock` | Approximated | `src/d3d.cpp:578` `deviceEndStateBlock` | Captures render states, texture-stage states and FVF only |
+| Direct3D 7 device | 22 | `BeginStateBlock` | Approximated | `src/d3d.cpp:6014` `deviceBeginStateBlock7` | Starts recording; end captures D3D7 render state, viewport/scissor, clip state, bound texture and stride |
+| Direct3D 7 device | 23 | `EndStateBlock` | Approximated | `src/d3d.cpp:6015` `deviceEndStateBlock7` | Captures D3D7 render state, viewport/scissor, clip state, bound texture and stride |
 | Direct3D 7 device | 24 | `PreLoad` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 7 device | 25 | `DrawPrimitive` | Implemented | `src/d3d.cpp:913` `deviceDrawPrimitive7` | FVF-decoded software draw path |
 | Direct3D 7 device | 26 | `DrawIndexedPrimitive` | Implemented | `src/d3d.cpp:3910` `deviceDrawIndexedPrimitive7` | Validates 16-bit indices and submits an FVF-decoded indexed software draw |
@@ -308,10 +308,10 @@ D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are sof
 | Direct3D 7 device | 36 | `GetTextureStageState` | Implemented | `src/d3d.cpp:5985` `deviceGetTextureStageState` | Stores/returns texture-stage state |
 | Direct3D 7 device | 37 | `SetTextureStageState` | Implemented | `src/d3d.cpp:5986` `deviceSetTextureStageState7` | Stores/returns texture-stage state and mirrors supported D3D7 states into backend state |
 | Direct3D 7 device | 38 | `ValidateDevice` | Approximated | `src/d3d.cpp:5987` `deviceValidateDevice7` | Always reports one pass without GPU validation |
-| Direct3D 7 device | 39 | `ApplyStateBlock` | Approximated | `src/d3d.cpp:608` `deviceApplyStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 7 device | 40 | `CaptureStateBlock` | Approximated | `src/d3d.cpp:621` `deviceCaptureStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 7 device | 41 | `DeleteStateBlock` | Approximated | `src/d3d.cpp:632` `deviceDeleteStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 7 device | 42 | `CreateStateBlock` | Approximated | `src/d3d.cpp:592` `deviceCreateStateBlock` | Captures render states, texture-stage states and FVF only |
+| Direct3D 7 device | 39 | `ApplyStateBlock` | Approximated | `src/d3d.cpp:6030` `deviceApplyStateBlock7` | Restores D3D7 state; transforms and lights stay current |
+| Direct3D 7 device | 40 | `CaptureStateBlock` | Approximated | `src/d3d.cpp:6031` `deviceCaptureStateBlock7` | Recaptures D3D7 render state, viewport/scissor, clip state, bound texture and stride |
+| Direct3D 7 device | 41 | `DeleteStateBlock` | Approximated | `src/d3d.cpp:6032` `deviceDeleteStateBlock` | Deletes the recorded block |
+| Direct3D 7 device | 42 | `CreateStateBlock` | Approximated | `src/d3d.cpp:6033` `deviceCreateStateBlock7` | Captures D3D7 render state, viewport/scissor, clip state, bound texture and stride |
 | Direct3D 7 device | 43 | `Load` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 7 device | 44 | `LightEnable` | Implemented | `src/d3d.cpp:5992` `deviceLightEnable7` | Stores/returns light enable state and updates backend lighting |
 | Direct3D 7 device | 45 | `GetLightEnable` | Implemented | `src/d3d.cpp:5993` `deviceGetLightEnable7` | Returns stored light enable state |
@@ -411,12 +411,12 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 device | 49 | `GetClipPlane` | Implemented | `src/d3d.cpp:6036` `deviceGetClipPlane8` | Stores/returns clip planes |
 | Direct3D 8 device | 50 | `SetRenderState` | Implemented | `src/d3d.cpp:477` `deviceSetRenderState` | Stores/returns render state |
 | Direct3D 8 device | 51 | `GetRenderState` | Implemented | `src/d3d.cpp:485` `deviceGetRenderState` | Stores/returns render state |
-| Direct3D 8 device | 52 | `BeginStateBlock` | Approximated | `src/d3d.cpp:570` `deviceBeginStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 8 device | 53 | `EndStateBlock` | Approximated | `src/d3d.cpp:578` `deviceEndStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 8 device | 54 | `ApplyStateBlock` | Approximated | `src/d3d.cpp:608` `deviceApplyStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 8 device | 55 | `CaptureStateBlock` | Approximated | `src/d3d.cpp:621` `deviceCaptureStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 8 device | 56 | `DeleteStateBlock` | Approximated | `src/d3d.cpp:632` `deviceDeleteStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 8 device | 57 | `CreateStateBlock` | Approximated | `src/d3d.cpp:592` `deviceCreateStateBlock` | Captures render states, texture-stage states and FVF only |
+| Direct3D 8 device | 52 | `BeginStateBlock` | Approximated | `src/d3d.cpp:6081` `deviceBeginStateBlock8` | Starts legacy recording; end captures render states, texture-stage states and FVF only |
+| Direct3D 8 device | 53 | `EndStateBlock` | Approximated | `src/d3d.cpp:6082` `deviceEndStateBlock8` | Legacy capture: render states, texture-stage states and FVF only |
+| Direct3D 8 device | 54 | `ApplyStateBlock` | Approximated | `src/d3d.cpp:6083` `deviceApplyStateBlock8` | Applies captured state; full blocks restore transforms, viewport, material, stream and indices |
+| Direct3D 8 device | 55 | `CaptureStateBlock` | Approximated | `src/d3d.cpp:6084` `deviceCaptureStateBlock8` | Recaptures using the block's original full/legacy flag |
+| Direct3D 8 device | 56 | `DeleteStateBlock` | Approximated | `src/d3d.cpp:6085` `deviceDeleteStateBlock8` | Releases captured references and deletes the block |
+| Direct3D 8 device | 57 | `CreateStateBlock` | Approximated | `src/d3d.cpp:6086` `deviceCreateStateBlock8` | Full capture: transforms, viewport, material, texture, stream, indices and index format |
 | Direct3D 8 device | 58 | `SetClipStatus` | Implemented | `src/d3d.cpp:6045` `deviceSetClipStatus` | Stores/returns clip status |
 | Direct3D 8 device | 59 | `GetClipStatus` | Implemented | `src/d3d.cpp:6046` `deviceGetClipStatus` | Stores/returns clip status |
 | Direct3D 8 device | 60 | `GetTexture` | Implemented | `src/d3d.cpp:492` `deviceGetTexture` | Returns/sets texture stage binding |
@@ -515,7 +515,7 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 | `Direct3DCreate8` | Implemented | `src/d3d.cpp:1607` `Direct3DCreate8` | Creates a D3D8 shim object; sdkVersion ignored |
 ## Direct3D 9 — merged
 Direct3D 9 landed at `6266573`; the GUID-keyed private data from `e966850` is reflected below. Evidence line numbers are approximate historical pointers.
-D3D9 object, 119-slot device, texture, texture-surface, state-block and query vtables. Queries return a zeroed DWORD after Issue; pixel shaders have no shim path.
+D3D9 object, 119-slot device, texture, texture-surface, state-block and query vtables. Queries validate types and flags and return a serial-derived result for type 8 (EVENT); pixel shaders have no shim path.
 ### IDirect3D9
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
@@ -598,7 +598,7 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 56 | `GetClipPlane` | Unsupported | `src/d3d.cpp:4823` `deviceUnavailableIn2` | Wired but returns D3DERR_NOTAVAILABLE; no clip planes |
 | Direct3D 9 device | 57 | `SetRenderState` | Implemented | `src/d3d.cpp:477` `deviceSetRenderState` | Stores/returns render state |
 | Direct3D 9 device | 58 | `GetRenderState` | Implemented | `src/d3d.cpp:485` `deviceGetRenderState` | Stores/returns render state |
-| Direct3D 9 device | 59 | `CreateStateBlock` | Approximated | `src/d3d.cpp:646` `deviceCreateStateBlock9` | Captures render states, texture-stage states and FVF only |
+| Direct3D 9 device | 59 | `CreateStateBlock` | Approximated | `src/d3d.cpp:3250` `deviceCreateStateBlock9` | Full capture: render/stage states, FVF, transforms, lights, viewport, scissor, textures, sampler states and backend state |
 | Direct3D 9 device | 60 | `BeginStateBlock` | Approximated | `src/d3d.cpp:653` `deviceBeginStateBlock9` | Captures render states, texture-stage states and FVF only |
 | Direct3D 9 device | 61 | `EndStateBlock` | Approximated | `src/d3d.cpp:655` `deviceEndStateBlock9` | Captures render states, texture-stage states and FVF only |
 | Direct3D 9 device | 62 | `SetClipStatus` | Implemented | `src/d3d.cpp:6112` `deviceSetClipStatus` | Stores/returns clip status |
@@ -710,8 +710,8 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 state blocks | 1 | `AddRef` | Implemented | `src/d3d.cpp:160` `stateBlockAddRef` | Shared software refcount |
 | Direct3D 9 state blocks | 2 | `Release` | Implemented | `src/d3d.cpp:686` `stateBlockRelease` | Shared software refcount |
 | Direct3D 9 state blocks | 3 | `GetDevice` | Implemented | `src/d3d.cpp:699` `stateBlockGetDevice` | Returns owning device from state block/query |
-| Direct3D 9 state blocks | 4 | `Capture` | Approximated | `src/d3d.cpp:711` `stateBlockCapture` | Captures render states, texture-stage states and FVF only |
-| Direct3D 9 state blocks | 5 | `Apply` | Approximated | `src/d3d.cpp:719` `stateBlockApply` | Captures render states, texture-stage states and FVF only |
+| Direct3D 9 state blocks | 4 | `Capture` | Approximated | `src/d3d.cpp:3320` `stateBlockCapture` | Captures full D3D9 state, including transforms, lights, viewport, scissor, textures and backend state |
+| Direct3D 9 state blocks | 5 | `Apply` | Approximated | `src/d3d.cpp:3331` `stateBlockApply` | Restores full D3D9 state, including backend state |
 ### IDirect3DQuery9
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
@@ -719,10 +719,10 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 queries | 1 | `AddRef` | Implemented | `src/d3d.cpp:161` `queryAddRef` | Shared software refcount |
 | Direct3D 9 queries | 2 | `Release` | Implemented | `src/d3d.cpp:760` `queryRelease` | Shared software refcount |
 | Direct3D 9 queries | 3 | `GetDevice` | Implemented | `src/d3d.cpp:773` `queryGetDevice` | Returns owning device from state block/query |
-| Direct3D 9 queries | 4 | `GetType` | Approximated | `src/d3d.cpp:785` `queryGetType` | Passes type/data size through without validation |
-| Direct3D 9 queries | 5 | `GetDataSize` | Approximated | `src/d3d.cpp:790` `queryGetDataSize` | Passes type/data size through without validation |
-| Direct3D 9 queries | 6 | `Issue` | Approximated | `src/d3d.cpp:795` `queryIssue` | Sets a zeroed DWORD result; flags ignored |
-| Direct3D 9 queries | 7 | `GetData` | Approximated | `src/d3d.cpp:803` `queryGetData` | Sets a zeroed DWORD result; flags ignored |
+| Direct3D 9 queries | 4 | `GetType` | Approximated | `src/d3d.cpp:785` `queryGetType` | Returns the type validated at `CreateQuery` |
+| Direct3D 9 queries | 5 | `GetDataSize` | Approximated | `src/d3d.cpp:790` `queryGetDataSize` | Returns the size for the validated stored type |
+| Direct3D 9 queries | 6 | `Issue` | Approximated | `src/d3d.cpp:795` `queryIssue` | Accepts flags 1 (begin) and 2 (end); other flags return `D3DERR_INVALIDCALL` |
+| Direct3D 9 queries | 7 | `GetData` | Approximated | `src/d3d.cpp:803` `queryGetData` | Rejects invalid flags; type 8 (EVENT) returns a result derived from the device event serial, other types return `D3DERR_NOTAVAILABLE` |
 ### Exports
 | API/interface | Method/slot | Status | Evidence | Gap note |
 | --- | --- | --- | --- | --- |
@@ -1739,7 +1739,7 @@ No dgVoodoo2 binaries, runtime traces or equivalence suite were used. This matri
 - D3D11 has opaque shaders, no compute/deferred contexts, no real depth/stencil buffer, fixed vertex decoding and CPU-mirror `Map(READ)`. The swapchain follows the SDK slot order: `SetPrivateData` at slot 3 and `GetDevice` at slot 7.
 - D3D12 has no GPU execution or GPU timeline. Fence signal/wait and heaps are CPU-side objects; descriptor handles are CPU address tokens, including in `FLAG_SHADER_VISIBLE` heaps, and increments are shim strides rather than driver values; there is no swapchain/DXGI, shader compilation, real resolve or GPU query result.
 - Glide uses redirected but fixed `GrVertex`, one bound TMU, a shared RGB blend mode, a linearized fog table, no real retrace and no WSI buffer swap. `grBufferSwap` submits through `Backend::present` only.
-- D3D7/8/9 state blocks capture render states, texture-stage states and FVF only; D3D9 queries return a zeroed DWORD and ignore issue/get-data flags.
+- D3D7 state blocks restore render state, viewport/clip state and the bound texture but keep current transforms and lights; D3D8/9 legacy state blocks capture render states, texture-stage states and FVF only, while `CreateStateBlock` captures the full state. D3D9 queries validate types and flags, and type 8 (EVENT) returns a result derived from the device event serial, not general GPU timing.
 - Rust `Rasterizer::set_texture` does not pin texture lifetime; the caller must keep the surface alive.
 ## Slot-index sanity procedure
 `python3 /tmp/opencode/check_matrix.py` parses every `set<N>` assignment and every `fillStubs`/`fillSlots` count from `src/*.cpp`, groups matrix rows by concrete vtable section, and asserts that each section's slots are a unique contiguous `0..N-1` range, that every source fill count has a section of that size, and that every explicit source `set<N>` index appears in the matrix. Status totals are counted separately; see the report for this change. Results and commands are reported with this change; no dgVoodoo2 equivalence is claimed.
