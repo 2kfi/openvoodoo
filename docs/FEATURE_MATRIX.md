@@ -17,13 +17,13 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | Direct3D 7 | 66 | 1 | 67 | 43 | 16 | 8 | 0 |
 | Direct3D 8 | 157 | 1 | 158 | 84 | 34 | 40 | 0 |
 | Direct3D 9 | 189 | 1 | 190 | 84 | 22 | 84 | 0 |
-| Direct3D 10 | 201 | 2 | 203 | 95 | 24 | 80 | 4 |
+| Direct3D 10 | 201 | 2 | 203 | 95 | 26 | 78 | 4 |
 | Direct3D 11 | 289 | 2 | 291 | 132 | 34 | 121 | 4 |
-| Direct3D 12 | 207 | 2 | 209 | 85 | 19 | 88 | 17 |
+| Direct3D 12 | 207 | 2 | 209 | 85 | 19 | 84 | 21 |
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **690** | **279** | **443** | **25** |
+| **Total** | **1304** | **133** | **1437** | **690** | **281** | **437** | **29** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the CPU-side draw shim methods from `7e28ea3` are reflected below, with notes from `docs/FEATURE_MATRIX_DRAW.md`. Evidence line numbers are approximate historical pointers.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
