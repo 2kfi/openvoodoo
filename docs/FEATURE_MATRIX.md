@@ -13,17 +13,17 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 ## Counts
 | API / area | Vtable slots | Export/wrapper rows | Total rows | Implemented | Approximated | Unsupported | Hardware-only |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| DirectDraw | 195 | 3 | 198 | 69 | 87 | 42 | 0 |
-| Direct3D 7 | 66 | 1 | 67 | 35 | 11 | 21 | 0 |
-| Direct3D 8 | 157 | 1 | 158 | 47 | 18 | 92 | 1 |
-| Direct3D 9 | 189 | 1 | 190 | 52 | 19 | 118 | 1 |
+| DirectDraw | 195 | 3 | 198 | 82 | 97 | 19 | 0 |
+| Direct3D 7 | 66 | 1 | 67 | 43 | 16 | 8 | 0 |
+| Direct3D 8 | 157 | 1 | 158 | 84 | 34 | 40 | 0 |
+| Direct3D 9 | 189 | 1 | 190 | 84 | 22 | 84 | 0 |
 | Direct3D 10 | 201 | 2 | 203 | 95 | 24 | 80 | 4 |
 | Direct3D 11 | 289 | 2 | 291 | 132 | 34 | 121 | 4 |
 | Direct3D 12 | 207 | 2 | 209 | 85 | 19 | 88 | 17 |
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **600** | **245** | **565** | **27** |
+| **Total** | **1304** | **133** | **1437** | **690** | **279** | **443** | **25** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the CPU-side draw shim methods from `7e28ea3` are reflected below, with notes from `docs/FEATURE_MATRIX_DRAW.md`. Evidence line numbers are approximate historical pointers.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
@@ -39,11 +39,11 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw 1 | 6 | `CreateSurface` | Implemented | `src/ddraw.cpp:239` `drawCreateSurface` | Creates a software surface from version-specific desc |
 | DirectDraw 1 | 7 | `DuplicateSurface` | Implemented | `src/ddraw.cpp:631` `drawDuplicateSurface` | Copies pixels, palette, color keys, private data, priority and LOD into a new surface |
 | DirectDraw 1 | 8 | `EnumDisplayModes` | Approximated | `src/ddraw.cpp:1526` `drawEnumDisplayModes1` | Fixed 640x480/800x600/1024x768 list; validates descriptor size, filters width/height/bpp, no monitor enumeration |
-| DirectDraw 1 | 9 | `EnumSurfaces` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 1 | 9 | `EnumSurfaces` | Implemented | `src/ddraw.cpp:1719` `drawEnumSurfaces1` | Enumerates tracked surfaces; validates the filter and applies MATCH/NOMATCH caps; CANBECREATED reports none |
 | DirectDraw 1 | 10 | `FlipToGDISurface` | Approximated | `src/ddraw.cpp:1668` `drawFlipToGDISurface1` | Requires a primary surface, flips in-memory primary/back contents; no GDI surface |
 | DirectDraw 1 | 11 | `GetCaps` | Approximated | `src/ddraw.cpp:830` `drawGetCaps1` | Fixed driver/HEL capability bits only |
-| DirectDraw 1 | 12 | `GetDisplayMode` | Implemented | `src/ddraw.cpp:1591` `drawGetDisplayMode1` | Validates SDK descriptor size and returns stored width, height, pitch, format and refresh rate |
-| DirectDraw 1 | 13 | `GetFourCCCodes` | Approximated | `src/ddraw.cpp:870` `drawGetFourCCCodes1` | Reports no FourCC codes |
+| DirectDraw 1 | 12 | `GetDisplayMode` | Implemented | `src/ddraw.cpp:1591` `drawGetDisplayMode1` | Validates SDK descriptor size and returns stored width, height, pitch and pixel format; DDraw1-3 descriptors have no refresh-rate field |
+| DirectDraw 1 | 13 | `GetFourCCCodes` | Approximated | `src/ddraw.cpp:1706` `drawGetFourCCCodes1` | Validates count and reports zero FourCC codes |
 | DirectDraw 1 | 14 | `GetGDISurface` | Approximated | `src/ddraw.cpp:1608` `drawGetGDISurface1` | Returns the shim primary with a COM reference when present, E_FAIL otherwise |
 | DirectDraw 1 | 15 | `GetMonitorFrequency` | Approximated | `src/ddraw.cpp:1620` `drawGetMonitorFrequency1` | Returns the stored shim refresh rate (default 60 Hz); no monitor query |
 | DirectDraw 1 | 16 | `GetScanLine` | Approximated | `src/ddraw.cpp:1627` `drawGetScanLine1` | Always 0; no real scanout |
@@ -65,11 +65,11 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw 2 | 6 | `CreateSurface` | Implemented | `src/ddraw.cpp:239` `drawCreateSurface` | Creates a software surface from version-specific desc |
 | DirectDraw 2 | 7 | `DuplicateSurface` | Implemented | `src/ddraw.cpp:631` `drawDuplicateSurface` | Copies pixels, palette, color keys, private data, priority and LOD into a new surface |
 | DirectDraw 2 | 8 | `EnumDisplayModes` | Approximated | `src/ddraw.cpp:1526` `drawEnumDisplayModes1` | Fixed 640x480/800x600/1024x768 list; validates descriptor size, filters width/height/bpp, no monitor enumeration |
-| DirectDraw 2 | 9 | `EnumSurfaces` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 2 | 9 | `EnumSurfaces` | Implemented | `src/ddraw.cpp:1719` `drawEnumSurfaces1` | Enumerates tracked surfaces; validates the filter and applies MATCH/NOMATCH caps; CANBECREATED reports none |
 | DirectDraw 2 | 10 | `FlipToGDISurface` | Approximated | `src/ddraw.cpp:1668` `drawFlipToGDISurface1` | Requires a primary surface, flips in-memory primary/back contents; no GDI surface |
 | DirectDraw 2 | 11 | `GetCaps` | Approximated | `src/ddraw.cpp:300` `drawGetCaps` | Fixed driver/HEL capability bits only |
-| DirectDraw 2 | 12 | `GetDisplayMode` | Implemented | `src/ddraw.cpp:1591` `drawGetDisplayMode1` | Validates SDK descriptor size and returns stored width, height, pitch, format and refresh rate |
-| DirectDraw 2 | 13 | `GetFourCCCodes` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 2 | 12 | `GetDisplayMode` | Implemented | `src/ddraw.cpp:1591` `drawGetDisplayMode1` | Validates SDK descriptor size and returns stored width, height, pitch and pixel format; DDraw1-3 descriptors have no refresh-rate field |
+| DirectDraw 2 | 13 | `GetFourCCCodes` | Approximated | `src/ddraw.cpp:1706` `drawGetFourCCCodes1` | Validates count and reports zero FourCC codes |
 | DirectDraw 2 | 14 | `GetGDISurface` | Approximated | `src/ddraw.cpp:1608` `drawGetGDISurface1` | Returns the shim primary with a COM reference when present, E_FAIL otherwise |
 | DirectDraw 2 | 15 | `GetMonitorFrequency` | Approximated | `src/ddraw.cpp:1620` `drawGetMonitorFrequency1` | Returns the stored shim refresh rate (default 60 Hz); no monitor query |
 | DirectDraw 2 | 16 | `GetScanLine` | Approximated | `src/ddraw.cpp:1627` `drawGetScanLine1` | Always 0; no real scanout |
@@ -92,11 +92,11 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw 3 | 6 | `CreateSurface` | Implemented | `src/ddraw.cpp:239` `drawCreateSurface` | Creates a software surface from version-specific desc |
 | DirectDraw 3 | 7 | `DuplicateSurface` | Implemented | `src/ddraw.cpp:631` `drawDuplicateSurface` | Copies pixels, palette, color keys, private data, priority and LOD into a new surface |
 | DirectDraw 3 | 8 | `EnumDisplayModes` | Approximated | `src/ddraw.cpp:1526` `drawEnumDisplayModes1` | Fixed 640x480/800x600/1024x768 list; validates descriptor size, filters width/height/bpp, no monitor enumeration |
-| DirectDraw 3 | 9 | `EnumSurfaces` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 3 | 9 | `EnumSurfaces` | Implemented | `src/ddraw.cpp:1719` `drawEnumSurfaces1` | Enumerates tracked surfaces; validates the filter and applies MATCH/NOMATCH caps; CANBECREATED reports none |
 | DirectDraw 3 | 10 | `FlipToGDISurface` | Approximated | `src/ddraw.cpp:1668` `drawFlipToGDISurface1` | Requires a primary surface, flips in-memory primary/back contents; no GDI surface |
 | DirectDraw 3 | 11 | `GetCaps` | Approximated | `src/ddraw.cpp:300` `drawGetCaps` | Fixed driver/HEL capability bits only |
-| DirectDraw 3 | 12 | `GetDisplayMode` | Implemented | `src/ddraw.cpp:1591` `drawGetDisplayMode1` | Validates SDK descriptor size and returns stored width, height, pitch, format and refresh rate |
-| DirectDraw 3 | 13 | `GetFourCCCodes` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 3 | 12 | `GetDisplayMode` | Implemented | `src/ddraw.cpp:1591` `drawGetDisplayMode1` | Validates SDK descriptor size and returns stored width, height, pitch and pixel format; DDraw1-3 descriptors have no refresh-rate field |
+| DirectDraw 3 | 13 | `GetFourCCCodes` | Approximated | `src/ddraw.cpp:1706` `drawGetFourCCCodes1` | Validates count and reports zero FourCC codes |
 | DirectDraw 3 | 14 | `GetGDISurface` | Approximated | `src/ddraw.cpp:1608` `drawGetGDISurface1` | Returns the shim primary with a COM reference when present, E_FAIL otherwise |
 | DirectDraw 3 | 15 | `GetMonitorFrequency` | Approximated | `src/ddraw.cpp:1620` `drawGetMonitorFrequency1` | Returns the stored shim refresh rate (default 60 Hz); no monitor query |
 | DirectDraw 3 | 16 | `GetScanLine` | Approximated | `src/ddraw.cpp:1627` `drawGetScanLine1` | Always 0; no real scanout |
@@ -120,11 +120,11 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw 4 | 6 | `CreateSurface` | Implemented | `src/ddraw.cpp:239` `drawCreateSurface` | Creates a software surface from version-specific desc |
 | DirectDraw 4 | 7 | `DuplicateSurface` | Implemented | `src/ddraw.cpp:631` `drawDuplicateSurface` | Copies pixels, palette, color keys, private data, priority and LOD into a new surface |
 | DirectDraw 4 | 8 | `EnumDisplayModes` | Approximated | `src/ddraw.cpp:802` `drawEnumDisplayModes` | Fixed 640x480/800x600/1024x768 list; validates descriptor size, filters width/height/bpp, no monitor enumeration |
-| DirectDraw 4 | 9 | `EnumSurfaces` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 4 | 9 | `EnumSurfaces` | Implemented | `src/ddraw.cpp:1721` `drawEnumSurfaces` | Enumerates tracked surfaces; validates the filter and applies MATCH/NOMATCH caps; CANBECREATED reports none |
 | DirectDraw 4 | 10 | `FlipToGDISurface` | Approximated | `src/ddraw.cpp:1668` `drawFlipToGDISurface1` | Requires a primary surface, flips in-memory primary/back contents; no GDI surface |
 | DirectDraw 4 | 11 | `GetCaps` | Approximated | `src/ddraw.cpp:300` `drawGetCaps` | Fixed driver/HEL capability bits only |
 | DirectDraw 4 | 12 | `GetDisplayMode` | Implemented | `src/ddraw.cpp:688` `drawGetDisplayMode` | Validates SDK descriptor size and returns stored width, height, pitch, format and refresh rate |
-| DirectDraw 4 | 13 | `GetFourCCCodes` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 4 | 13 | `GetFourCCCodes` | Approximated | `src/ddraw.cpp:1706` `drawGetFourCCCodes1` | Validates count and reports zero FourCC codes |
 | DirectDraw 4 | 14 | `GetGDISurface` | Approximated | `src/ddraw.cpp:1608` `drawGetGDISurface1` | Returns the shim primary with a COM reference when present, E_FAIL otherwise |
 | DirectDraw 4 | 15 | `GetMonitorFrequency` | Approximated | `src/ddraw.cpp:1620` `drawGetMonitorFrequency1` | Returns the stored shim refresh rate (default 60 Hz); no monitor query |
 | DirectDraw 4 | 16 | `GetScanLine` | Approximated | `src/ddraw.cpp:1627` `drawGetScanLine1` | Always 0; no real scanout |
@@ -151,11 +151,11 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw 7 | 6 | `CreateSurface` | Implemented | `src/ddraw.cpp:239` `drawCreateSurface` | Creates a software surface from version-specific desc |
 | DirectDraw 7 | 7 | `DuplicateSurface` | Implemented | `src/ddraw.cpp:631` `drawDuplicateSurface` | Copies pixels, palette, color keys, private data, priority and LOD into a new surface |
 | DirectDraw 7 | 8 | `EnumDisplayModes` | Approximated | `src/ddraw.cpp:802` `drawEnumDisplayModes` | Fixed 640x480/800x600/1024x768 list; validates descriptor size, filters width/height/bpp, no monitor enumeration |
-| DirectDraw 7 | 9 | `EnumSurfaces` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 7 | 9 | `EnumSurfaces` | Implemented | `src/ddraw.cpp:1721` `drawEnumSurfaces` | Enumerates tracked surfaces; validates the filter and applies MATCH/NOMATCH caps; CANBECREATED reports none |
 | DirectDraw 7 | 10 | `FlipToGDISurface` | Approximated | `src/ddraw.cpp:1668` `drawFlipToGDISurface1` | Requires a primary surface, flips in-memory primary/back contents; no GDI surface |
 | DirectDraw 7 | 11 | `GetCaps` | Approximated | `src/ddraw.cpp:300` `drawGetCaps` | Fixed driver/HEL capability bits only |
 | DirectDraw 7 | 12 | `GetDisplayMode` | Implemented | `src/ddraw.cpp:688` `drawGetDisplayMode` | Validates SDK descriptor size and returns stored width, height, pitch, format and refresh rate |
-| DirectDraw 7 | 13 | `GetFourCCCodes` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw 7 | 13 | `GetFourCCCodes` | Approximated | `src/ddraw.cpp:1706` `drawGetFourCCCodes1` | Validates count and reports zero FourCC codes |
 | DirectDraw 7 | 14 | `GetGDISurface` | Approximated | `src/ddraw.cpp:1608` `drawGetGDISurface1` | Returns the shim primary with a COM reference when present, E_FAIL otherwise |
 | DirectDraw 7 | 15 | `GetMonitorFrequency` | Approximated | `src/ddraw.cpp:1620` `drawGetMonitorFrequency1` | Returns the stored shim refresh rate (default 60 Hz); no monitor query |
 | DirectDraw 7 | 16 | `GetScanLine` | Approximated | `src/ddraw.cpp:1627` `drawGetScanLine1` | Always 0; no real scanout |
@@ -178,22 +178,22 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw surfaces | 0 | `QueryInterface` | Implemented | `src/ddraw.cpp:422` `surfaceQuery` | COM identity; supported IIDs share one refcount |
 | DirectDraw surfaces | 1 | `AddRef` | Implemented | `src/ddraw.cpp:420` `surfaceAddRef` | Shared software refcount |
 | DirectDraw surfaces | 2 | `Release` | Implemented | `src/ddraw.cpp:434` `surfaceRelease` | Shared software refcount |
-| DirectDraw surfaces | 3 | `AddAttachedSurface` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 3 | `AddAttachedSurface` | Implemented | `src/ddraw.cpp:1759` `surfaceAddAttached` | Stores an attached back buffer; rejects invalid or conflicting attachments |
 | DirectDraw surfaces | 4 | `AddOverlayDirtyRect` | Approximated | `src/ddraw.cpp:609` `surfaceAddOverlayDirtyRect` | Overlay state is stored but not composited |
 | DirectDraw surfaces | 5 | `Blt` | Implemented | `src/ddraw.cpp:442` `surfaceBlt` | Software blit with color-fill, color-key and stretch paths |
 | DirectDraw surfaces | 6 | `BltBatch` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DirectDraw surfaces | 7 | `BltFast` | Implemented | `src/ddraw.cpp:482` `surfaceBltFast` | Software blit with color-fill, color-key and stretch paths |
-| DirectDraw surfaces | 8 | `DeleteAttachedSurface` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| DirectDraw surfaces | 9 | `EnumAttachedSurfaces` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| DirectDraw surfaces | 10 | `EnumOverlayZOrders` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 8 | `DeleteAttachedSurface` | Implemented | `src/ddraw.cpp:1763` `surfaceDeleteAttached` | Removes the attached back buffer; E_FAIL when absent |
+| DirectDraw surfaces | 9 | `EnumAttachedSurfaces` | Implemented | `src/ddraw.cpp:1764` `surfaceEnumAttached` | Reports the attached back buffer to the callback |
+| DirectDraw surfaces | 10 | `EnumOverlayZOrders` | Implemented | `src/ddraw.cpp:1765` `surfaceEnumOverlayZOrders` | Reports visible overlay surfaces to the callback |
 | DirectDraw surfaces | 11 | `Flip` | Approximated | `src/ddraw.cpp:207` `surfaceFlip` | Swaps shim surface pointers; no scanout |
 | DirectDraw surfaces | 12 | `GetAttachedSurface` | Implemented | `src/ddraw.cpp:512` `surfaceGetAttached` | Returns attached back buffer; E_NOTIMPL if absent |
-| DirectDraw surfaces | 13 | `GetBltStatus` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 13 | `GetBltStatus` | Approximated | `src/ddraw.cpp:1768` `surfaceGetBltStatus` | Validates flags and always reports blit-ready; no real blit queue |
 | DirectDraw surfaces | 14 | `GetCaps` | Approximated | `src/ddraw.cpp:526` `surfaceGetCaps` | Fixed driver/HEL capability bits only |
-| DirectDraw surfaces | 15 | `GetClipper` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 15 | `GetClipper` | Implemented | `src/ddraw.cpp:1770` `surfaceGetClipper` | Returns the stored clipper with a COM reference; E_FAIL when absent |
 | DirectDraw surfaces | 16 | `GetColorKey` | Implemented | `src/ddraw.cpp:535` `surfaceGetColorKey` | Returns stored overlay color key |
-| DirectDraw surfaces | 17 | `GetDC` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| DirectDraw surfaces | 18 | `GetFlipStatus` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 17 | `GetDC` | Approximated | `src/ddraw.cpp:1772` `surfaceGetDC` | Returns the shim surface face as a software DC and tracks the reference; no GDI DC |
+| DirectDraw surfaces | 18 | `GetFlipStatus` | Approximated | `src/ddraw.cpp:1773` `surfaceGetFlipStatus` | Validates flags and always reports flip-ready; no scanout |
 | DirectDraw surfaces | 19 | `GetOverlayPosition` | Approximated | `src/ddraw.cpp:581` `surfaceGetOverlayPosition` | Overlay state is stored but not composited |
 | DirectDraw surfaces | 20 | `GetPalette` | Implemented | `src/ddraw.cpp:613` `surfaceGetPalette` | Returns attached palette |
 | DirectDraw surfaces | 21 | `GetPixelFormat` | Implemented | `src/ddraw.cpp:634` `surfaceGetPixelFormat` | Returns stored pixel format |
@@ -201,19 +201,19 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw surfaces | 23 | `Initialize` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DirectDraw surfaces | 24 | `IsLost` | Approximated | `src/ddraw.cpp:664` `surfaceIsLost` | No-op success; surfaces are never lost |
 | DirectDraw surfaces | 25 | `Lock` | Implemented | `src/ddraw.cpp:651` `surfaceLock` | Locks software pixels into the surface desc |
-| DirectDraw surfaces | 26 | `ReleaseDC` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 26 | `ReleaseDC` | Approximated | `src/ddraw.cpp:1780` `surfaceReleaseDC` | Removes the tracked DC and releases the shim reference |
 | DirectDraw surfaces | 27 | `Restore` | Approximated | `src/ddraw.cpp:665` `surfaceRestore` | No-op success; surfaces are never lost |
-| DirectDraw surfaces | 28 | `SetClipper` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 28 | `SetClipper` | Implemented | `src/ddraw.cpp:1782` `surfaceSetClipper` | Stores/releases the clipper with a COM reference |
 | DirectDraw surfaces | 29 | `SetColorKey` | Implemented | `src/ddraw.cpp:558` `surfaceSetColorKey` | Stores overlay color key |
 | DirectDraw surfaces | 30 | `SetOverlayPosition` | Approximated | `src/ddraw.cpp:590` `surfaceSetOverlayPosition` | Overlay state is stored but not composited |
 | DirectDraw surfaces | 31 | `SetPalette` | Implemented | `src/ddraw.cpp:624` `surfaceSetPalette` | Stores palette on surface |
-| DirectDraw surfaces | 32 | `Unlock` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 32 | `Unlock` | Implemented | `src/ddraw.cpp:1786` `surfaceUnlock` | Clears the lock and uploads software pixels; exercised at tests/test_ddraw.cpp:354 and :364 |
 | DirectDraw surfaces | 33 | `UpdateOverlay` | Approximated | `src/ddraw.cpp:597` `surfaceUpdateOverlay` | Overlay state is stored but not composited |
 | DirectDraw surfaces | 34 | `UpdateOverlayDisplay` | Approximated | `src/ddraw.cpp:610` `surfaceUpdateOverlayDisplay` | Overlay state is stored but not composited |
 | DirectDraw surfaces | 35 | `UpdateOverlayZOrder` | Approximated | `src/ddraw.cpp:611` `surfaceUpdateOverlayZOrder` | Overlay state is stored but not composited |
-| DirectDraw surfaces | 36 | `GetDDInterface` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| DirectDraw surfaces | 37 | `PageLock` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| DirectDraw surfaces | 38 | `PageUnlock` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DirectDraw surfaces | 36 | `GetDDInterface` | Implemented | `src/ddraw.cpp:1790` `surfaceGetDDInterface` | Returns the owning DirectDraw face with a COM reference |
+| DirectDraw surfaces | 37 | `PageLock` | Approximated | `src/ddraw.cpp:1791` `surfacePageLock` | No-op success; software surfaces are always page-locked |
+| DirectDraw surfaces | 38 | `PageUnlock` | Approximated | `src/ddraw.cpp:1792` `surfacePageUnlock` | No-op success; software surfaces are always page-locked |
 | DirectDraw surfaces | 39 | `SetSurfaceDesc` | Unsupported | `src/ddraw.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DirectDraw surfaces | 40 | `SetPrivateData` | Implemented | `src/ddraw.cpp:667` `surfaceSetPrivateData` | GUID-tagged binary private data |
 | DirectDraw surfaces | 41 | `GetPrivateData` | Implemented | `src/ddraw.cpp:679` `surfaceGetPrivateData` | GUID-tagged binary private data |
@@ -253,7 +253,7 @@ DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. T
 | DirectDraw | `DirectDrawCreateEx` | Implemented | `src/ddraw.cpp:1099` `DirectDrawCreateEx` | Dispatches supported DDraw1/2/3/4/7 IIDs; guid and outer ignored |
 | DirectDraw | `DirectDrawCreateClipper` | Implemented | `src/ddraw.cpp:1124` `DirectDrawCreateClipper` | Creates a software clipper; flags and outer ignored |
 ## Direct3D 7 — merged
-Direct3D 7 landed at `3ebfc14` with the Vulkan probe reason fix in `e6458d5`; the rows below remain the authoritative snapshot and were not re-scored in this docs-only pass.
+Direct3D 7 landed at `3ebfc14` with the Vulkan probe reason fix in `e6458d5`; statuses below were re-scored against current source in this docs-only pass. Evidence line numbers are approximate historical pointers.
 D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are software; state blocks capture render states only.
 ### IDirect3D7
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -261,11 +261,11 @@ D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are sof
 | Direct3D 7 object | 0 | `QueryInterface` | Implemented | `src/d3d.cpp:163` `d3dQuery` | COM identity; supported IIDs share one refcount |
 | Direct3D 7 object | 1 | `AddRef` | Implemented | `src/d3d.cpp:157` `d3dAddRef` | Shared software refcount |
 | Direct3D 7 object | 2 | `Release` | Implemented | `src/d3d.cpp:177` `d3dRelease` | Shared software refcount |
-| Direct3D 7 object | 3 | `EnumDevices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 7 object | 3 | `EnumDevices` | Approximated | `src/d3d.cpp:5919` `d3dEnumDevices7` | Reports fixed software device names with a zeroed device descriptor; no capability enumeration |
 | Direct3D 7 object | 4 | `CreateDevice` | Implemented | `src/d3d.cpp:234` `d3dCreateDevice7` | Creates a D3D7 device backed by the software rasterizer |
 | Direct3D 7 object | 5 | `CreateVertexBuffer` | Implemented | `src/d3d.cpp:1212` `d3dCreateVertexBuffer7` | Creates a software vertex buffer object |
 | Direct3D 7 object | 6 | `EnumZBufferFormats` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 object | 7 | `EvictManagedTextures` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 7 object | 7 | `EvictManagedTextures` | Unsupported | `src/d3d.cpp:5922` `d3dEvictManagedTextures7` | Explicit E_NOTIMPL; no managed texture pool |
 ### IDirect3DDevice7
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
@@ -273,12 +273,12 @@ D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are sof
 | Direct3D 7 device | 1 | `AddRef` | Implemented | `src/d3d.cpp:257` `deviceAddRef` | Shared software refcount |
 | Direct3D 7 device | 2 | `Release` | Implemented | `src/d3d.cpp:273` `deviceRelease` | Shared software refcount |
 | Direct3D 7 device | 3 | `GetCaps` | Approximated | `src/d3d.cpp:208` `deviceGetCaps` | Zeroed caps prefix |
-| Direct3D 7 device | 4 | `EnumTextureFormats` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 7 device | 4 | `EnumTextureFormats` | Approximated | `src/d3d.cpp:5954` `deviceEnumTextureFormats7` | Reports one fixed 32-bit RGB format |
 | Direct3D 7 device | 5 | `BeginScene` | Approximated | `src/d3d.cpp:294` `deviceBegin` | No-op scene begin/end |
 | Direct3D 7 device | 6 | `EndScene` | Approximated | `src/d3d.cpp:295` `deviceEnd` | No-op scene begin/end |
 | Direct3D 7 device | 7 | `GetDirect3D` | Implemented | `src/d3d.cpp:285` `deviceGetD3D` | Returns the owning D3D object |
-| Direct3D 7 device | 8 | `SetRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 device | 9 | `GetRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 7 device | 8 | `SetRenderTarget` | Implemented | `src/d3d.cpp:5958` `deviceSetRenderTarget7` | Copies surface pixels into the software target and binds it with a reference; size validated |
+| Direct3D 7 device | 9 | `GetRenderTarget` | Implemented | `src/d3d.cpp:5959` `deviceGetRenderTarget7` | Returns the bound surface or a software render-target face with a reference |
 | Direct3D 7 device | 10 | `Clear` | Implemented | `src/d3d.cpp:297` `deviceClear` | Software clear of the current surface |
 | Direct3D 7 device | 11 | `SetTransform` | Implemented | `src/d3d.cpp:336` `deviceSetTransform` | Stores/returns/multiplies transform matrices |
 | Direct3D 7 device | 12 | `GetTransform` | Implemented | `src/d3d.cpp:345` `deviceGetTransform` | Stores/returns/multiplies transform matrices |
@@ -302,22 +302,22 @@ D3D7 object, 49-slot device and 9-slot vertex-buffer vtables. Draw paths are sof
 | Direct3D 7 device | 30 | `DrawIndexedPrimitiveStrided` | Implemented | `src/d3d.cpp:1078` `deviceDrawIndexedPrimitiveStrided` | FVF-decoded software draw path |
 | Direct3D 7 device | 31 | `DrawPrimitiveVB` | Implemented | `src/d3d.cpp:932` `deviceDrawPrimitiveVB` | FVF-decoded software draw path |
 | Direct3D 7 device | 32 | `DrawIndexedPrimitiveVB` | Implemented | `src/d3d.cpp:947` `deviceDrawIndexedPrimitiveVB` | FVF-decoded software draw path |
-| Direct3D 7 device | 33 | `ComputeSphereVisibility` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 7 device | 33 | `ComputeSphereVisibility` | Approximated | `src/d3d.cpp:5982` `deviceComputeSphereVisibility7` | CPU frustum visibility for the supported flag subset; no GPU occlusion query |
 | Direct3D 7 device | 34 | `GetTexture` | Implemented | `src/d3d.cpp:492` `deviceGetTexture` | Returns/sets texture stage binding |
 | Direct3D 7 device | 35 | `SetTexture` | Implemented | `src/d3d.cpp:506` `deviceSetTexture` | Returns/sets texture stage binding |
-| Direct3D 7 device | 36 | `GetTextureStageState` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 device | 37 | `SetTextureStageState` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 device | 38 | `ValidateDevice` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 7 device | 36 | `GetTextureStageState` | Implemented | `src/d3d.cpp:5985` `deviceGetTextureStageState` | Stores/returns texture-stage state |
+| Direct3D 7 device | 37 | `SetTextureStageState` | Implemented | `src/d3d.cpp:5986` `deviceSetTextureStageState7` | Stores/returns texture-stage state and mirrors supported D3D7 states into backend state |
+| Direct3D 7 device | 38 | `ValidateDevice` | Approximated | `src/d3d.cpp:5987` `deviceValidateDevice7` | Always reports one pass without GPU validation |
 | Direct3D 7 device | 39 | `ApplyStateBlock` | Approximated | `src/d3d.cpp:608` `deviceApplyStateBlock` | Captures render states, texture-stage states and FVF only |
 | Direct3D 7 device | 40 | `CaptureStateBlock` | Approximated | `src/d3d.cpp:621` `deviceCaptureStateBlock` | Captures render states, texture-stage states and FVF only |
 | Direct3D 7 device | 41 | `DeleteStateBlock` | Approximated | `src/d3d.cpp:632` `deviceDeleteStateBlock` | Captures render states, texture-stage states and FVF only |
 | Direct3D 7 device | 42 | `CreateStateBlock` | Approximated | `src/d3d.cpp:592` `deviceCreateStateBlock` | Captures render states, texture-stage states and FVF only |
 | Direct3D 7 device | 43 | `Load` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 device | 44 | `LightEnable` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 device | 45 | `GetLightEnable` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 device | 46 | `SetClipPlane` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 device | 47 | `GetClipPlane` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 7 device | 48 | `GetInfo` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 7 device | 44 | `LightEnable` | Implemented | `src/d3d.cpp:5992` `deviceLightEnable7` | Stores/returns light enable state and updates backend lighting |
+| Direct3D 7 device | 45 | `GetLightEnable` | Implemented | `src/d3d.cpp:5993` `deviceGetLightEnable7` | Returns stored light enable state |
+| Direct3D 7 device | 46 | `SetClipPlane` | Implemented | `src/d3d.cpp:5994` `deviceSetClipPlane7` | Stores/returns clip planes |
+| Direct3D 7 device | 47 | `GetClipPlane` | Implemented | `src/d3d.cpp:5995` `deviceGetClipPlane7` | Stores/returns clip planes |
+| Direct3D 7 device | 48 | `GetInfo` | Approximated | `src/d3d.cpp:5996` `deviceGetInfo7` | Fixed texture-format/stage counts; other ids return E_NOTIMPL |
 ### IDirect3DVertexBuffer7
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
@@ -355,60 +355,60 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 object | 12 | `CheckDepthStencilMatch` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 object | 13 | `GetDeviceCaps` | Approximated | `src/d3d.cpp:207` `d3dGetCaps` | Zeroed caps prefix |
 | Direct3D 8 object | 14 | `GetAdapterMonitor` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 object | 15 | `CreateDevice` | Implemented | `src/d3d.cpp:241` `d3dCreateDevice89` | Creates a D3D7 device backed by the software rasterizer |
+| Direct3D 8 object | 15 | `CreateDevice` | Implemented | `src/d3d.cpp:1407` `d3dCreateDevice89` | Creates a version-8 device with software rasterizer and version-specific vtable/backend |
 ### IDirect3DDevice8
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
 | Direct3D 8 device | 0 | `QueryInterface` | Implemented | `src/d3d.cpp:259` `deviceQuery` | COM identity; supported IIDs share one refcount |
 | Direct3D 8 device | 1 | `AddRef` | Implemented | `src/d3d.cpp:257` `deviceAddRef` | Shared software refcount |
 | Direct3D 8 device | 2 | `Release` | Implemented | `src/d3d.cpp:273` `deviceRelease` | Shared software refcount |
-| Direct3D 8 device | 3 | `TestCooperativeLevel` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 4 | `GetAvailableTextureMem` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 3 | `TestCooperativeLevel` | Approximated | `src/d3d.cpp:5997` `deviceTestCooperativeLevel8` | No-op success; no device-loss tracking |
+| Direct3D 8 device | 4 | `GetAvailableTextureMem` | Approximated | `src/d3d.cpp:5998` `deviceGetAvailableTextureMem8` | Fixed 64 MiB software value |
 | Direct3D 8 device | 5 | `ResourceManagerDiscardBytes` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 6 | `GetDirect3D` | Implemented | `src/d3d.cpp:285` `deviceGetD3D` | Returns the owning D3D object |
 | Direct3D 8 device | 7 | `GetDeviceCaps` | Approximated | `src/d3d.cpp:208` `deviceGetCaps` | Zeroed caps prefix |
 | Direct3D 8 device | 8 | `GetDisplayMode` | Approximated | `src/d3d.cpp:210` `deviceDisplayMode` | Fixed software display mode |
-| Direct3D 8 device | 9 | `GetCreationParameters` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 9 | `GetCreationParameters` | Implemented | `src/d3d.cpp:6002` `deviceGetCreationParameters8` | Returns stored adapter, device type, window and behavior flags |
 | Direct3D 8 device | 10 | `SetCursorProperties` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 11 | `SetCursorPosition` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 12 | `ShowCursor` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 13 | `CreateAdditionalSwapChain` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 14 | `Reset` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 15 | `Present` | Hardware-only | `src/d3d.cpp:initVtables/fillStubs` | Correct behavior needs GPU/driver/WSI; no backend at this commit |
-| Direct3D 8 device | 16 | `GetBackBuffer` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 17 | `GetRasterStatus` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 18 | `SetGammaRamp` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 19 | `GetGammaRamp` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 14 | `Reset` | Implemented | `src/d3d.cpp:6003` `deviceReset8` | Resizes the CPU target and reinitializes the backend; no GPU device reset |
+| Direct3D 8 device | 15 | `Present` | Implemented | `src/d3d.cpp:6004` `devicePresent8` | Calls backend->present(); no hardware/WSI validation |
+| Direct3D 8 device | 16 | `GetBackBuffer` | Implemented | `src/d3d.cpp:6005` `deviceGetBackBuffer8` | Returns a software surface view of the backend front buffer |
+| Direct3D 8 device | 17 | `GetRasterStatus` | Approximated | `src/d3d.cpp:6006` `deviceGetRasterStatus8` | Zeroed scanline/vblank state; no real scanout |
+| Direct3D 8 device | 18 | `SetGammaRamp` | Implemented | `src/d3d.cpp:6007` `deviceSetGammaRamp8` | Stores the CPU gamma ramp; no hardware ramp |
+| Direct3D 8 device | 19 | `GetGammaRamp` | Implemented | `src/d3d.cpp:6008` `deviceGetGammaRamp8` | Returns the stored CPU gamma ramp |
 | Direct3D 8 device | 20 | `CreateTexture` | Implemented | `src/d3d.cpp:1187` `makeTexture8` | Creates a software texture object |
 | Direct3D 8 device | 21 | `CreateVolumeTexture` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 22 | `CreateCubeTexture` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 23 | `CreateVertexBuffer` | Implemented | `src/d3d.cpp:1238` `makeVertexBuffer8` | Creates a software vertex buffer object |
 | Direct3D 8 device | 24 | `CreateIndexBuffer` | Implemented | `src/d3d.cpp:4959` `makeIndexBuffer8` | Validates 16/32-bit format and creates an attached software index buffer |
-| Direct3D 8 device | 25 | `CreateRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 26 | `CreateDepthStencilSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 27 | `CreateImageSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 28 | `CopyRects` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 29 | `UpdateTexture` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 30 | `GetFrontBuffer` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 31 | `SetRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 32 | `GetRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 33 | `GetDepthStencilSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 25 | `CreateRenderTarget` | Implemented | `src/d3d.cpp:6012` `deviceCreateRenderTarget8` | Creates a software surface; no GPU render target |
+| Direct3D 8 device | 26 | `CreateDepthStencilSurface` | Approximated | `src/d3d.cpp:6013` `deviceCreateDepthStencilSurface8` | Creates a plain software surface; no depth/stencil semantics |
+| Direct3D 8 device | 27 | `CreateImageSurface` | Implemented | `src/d3d.cpp:6014` `deviceCreateSurface8` | Creates a software surface |
+| Direct3D 8 device | 28 | `CopyRects` | Implemented | `src/d3d.cpp:6015` `deviceCopyRects8` | Software blit with explicit rects; no GPU copy |
+| Direct3D 8 device | 29 | `UpdateTexture` | Implemented | `src/d3d.cpp:6016` `deviceUpdateTexture8` | Uploads source pixels through the backend texture; CPU-side |
+| Direct3D 8 device | 30 | `GetFrontBuffer` | Implemented | `src/d3d.cpp:6017` `deviceGetFrontBuffer8` | Copies the backend front surface into a software surface |
+| Direct3D 8 device | 31 | `SetRenderTarget` | Approximated | `src/d3d.cpp:6018` `deviceSetRenderTarget8` | Accepts only null; no render-target binding |
+| Direct3D 8 device | 32 | `GetRenderTarget` | Implemented | `src/d3d.cpp:6019` `deviceGetRenderTarget8` | Returns a software surface view of the backend front buffer |
+| Direct3D 8 device | 33 | `GetDepthStencilSurface` | Approximated | `src/d3d.cpp:6020` `deviceGetDepthStencilSurface8` | Always returns null; no depth/stencil surface can be bound |
 | Direct3D 8 device | 34 | `BeginScene` | Approximated | `src/d3d.cpp:294` `deviceBegin` | No-op scene begin/end |
 | Direct3D 8 device | 35 | `EndScene` | Approximated | `src/d3d.cpp:295` `deviceEnd` | No-op scene begin/end |
 | Direct3D 8 device | 36 | `Clear` | Implemented | `src/d3d.cpp:297` `deviceClear` | Software clear of the current surface |
 | Direct3D 8 device | 37 | `SetTransform` | Implemented | `src/d3d.cpp:336` `deviceSetTransform` | Stores/returns/multiplies transform matrices |
 | Direct3D 8 device | 38 | `GetTransform` | Implemented | `src/d3d.cpp:345` `deviceGetTransform` | Stores/returns/multiplies transform matrices |
-| Direct3D 8 device | 39 | `MultiplyTransform` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 39 | `MultiplyTransform` | Implemented | `src/d3d.cpp:6026` `deviceMultiplyTransform8` | Stores/returns/multiplies transform matrices and syncs backend |
 | Direct3D 8 device | 40 | `SetViewport` | Implemented | `src/d3d.cpp:416` `deviceSetViewport` | Stores/returns viewport |
 | Direct3D 8 device | 41 | `GetViewport` | Implemented | `src/d3d.cpp:428` `deviceGetViewport` | Stores/returns viewport |
-| Direct3D 8 device | 42 | `SetMaterial` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 43 | `GetMaterial` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 44 | `SetLight` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 45 | `GetLight` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 46 | `LightEnable` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 47 | `GetLightEnable` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 48 | `SetClipPlane` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 49 | `GetClipPlane` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 42 | `SetMaterial` | Implemented | `src/d3d.cpp:6029` `deviceSetMaterial8` | Stores/returns material and syncs backend |
+| Direct3D 8 device | 43 | `GetMaterial` | Implemented | `src/d3d.cpp:6030` `deviceGetMaterial` | Returns stored material |
+| Direct3D 8 device | 44 | `SetLight` | Implemented | `src/d3d.cpp:6031` `deviceSetLight8` | Stores point/spot/directional lights and syncs backend |
+| Direct3D 8 device | 45 | `GetLight` | Implemented | `src/d3d.cpp:6032` `deviceGetLight` | Returns stored light |
+| Direct3D 8 device | 46 | `LightEnable` | Implemented | `src/d3d.cpp:6033` `deviceLightEnable8` | Stores/returns light enable state and syncs backend |
+| Direct3D 8 device | 47 | `GetLightEnable` | Implemented | `src/d3d.cpp:6034` `deviceGetLightEnable8` | Returns stored light enable state |
+| Direct3D 8 device | 48 | `SetClipPlane` | Implemented | `src/d3d.cpp:6035` `deviceSetClipPlane8` | Stores/returns clip planes |
+| Direct3D 8 device | 49 | `GetClipPlane` | Implemented | `src/d3d.cpp:6036` `deviceGetClipPlane8` | Stores/returns clip planes |
 | Direct3D 8 device | 50 | `SetRenderState` | Implemented | `src/d3d.cpp:477` `deviceSetRenderState` | Stores/returns render state |
 | Direct3D 8 device | 51 | `GetRenderState` | Implemented | `src/d3d.cpp:485` `deviceGetRenderState` | Stores/returns render state |
 | Direct3D 8 device | 52 | `BeginStateBlock` | Approximated | `src/d3d.cpp:570` `deviceBeginStateBlock` | Captures render states, texture-stage states and FVF only |
@@ -417,14 +417,14 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 device | 55 | `CaptureStateBlock` | Approximated | `src/d3d.cpp:621` `deviceCaptureStateBlock` | Captures render states, texture-stage states and FVF only |
 | Direct3D 8 device | 56 | `DeleteStateBlock` | Approximated | `src/d3d.cpp:632` `deviceDeleteStateBlock` | Captures render states, texture-stage states and FVF only |
 | Direct3D 8 device | 57 | `CreateStateBlock` | Approximated | `src/d3d.cpp:592` `deviceCreateStateBlock` | Captures render states, texture-stage states and FVF only |
-| Direct3D 8 device | 58 | `SetClipStatus` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 59 | `GetClipStatus` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 58 | `SetClipStatus` | Implemented | `src/d3d.cpp:6045` `deviceSetClipStatus` | Stores/returns clip status |
+| Direct3D 8 device | 59 | `GetClipStatus` | Implemented | `src/d3d.cpp:6046` `deviceGetClipStatus` | Stores/returns clip status |
 | Direct3D 8 device | 60 | `GetTexture` | Implemented | `src/d3d.cpp:492` `deviceGetTexture` | Returns/sets texture stage binding |
 | Direct3D 8 device | 61 | `SetTexture` | Implemented | `src/d3d.cpp:506` `deviceSetTexture` | Returns/sets texture stage binding |
 | Direct3D 8 device | 62 | `GetTextureStageState` | Implemented | `src/d3d.cpp:544` `deviceGetTextureStageState` | Stores/returns texture-stage state |
 | Direct3D 8 device | 63 | `SetTextureStageState` | Implemented | `src/d3d.cpp:537` `deviceSetTextureStageState` | Stores/returns texture-stage state |
-| Direct3D 8 device | 64 | `ValidateDevice` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 65 | `GetInfo` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 64 | `ValidateDevice` | Approximated | `src/d3d.cpp:6051` `deviceValidateDevice8` | Always reports one pass without GPU validation |
+| Direct3D 8 device | 65 | `GetInfo` | Approximated | `src/d3d.cpp:6052` `deviceGetInfo8` | Zeroed info buffer; no device statistics |
 | Direct3D 8 device | 66 | `SetPaletteEntries` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 67 | `GetPaletteEntries` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 68 | `SetCurrentTexturePalette` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -436,16 +436,16 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 device | 74 | `ProcessVertices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 75 | `CreateVertexShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 76 | `SetVertexShader` | Implemented | `src/d3d.cpp:525` `deviceSetFVF` | Stores/returns FVF |
-| Direct3D 8 device | 77 | `GetVertexShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 77 | `GetVertexShader` | Implemented | `src/d3d.cpp:6058` `deviceGetVertexShader8` | Returns the stored FVF as the shader handle |
 | Direct3D 8 device | 78 | `DeleteVertexShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 79 | `SetVertexShaderConstant` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 80 | `GetVertexShaderConstant` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 81 | `GetVertexShaderDeclaration` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 82 | `GetVertexShaderFunction` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 83 | `SetStreamSource` | Implemented | `src/d3d.cpp:824` `deviceSetStreamSource` | Binds stream source for draw path |
-| Direct3D 8 device | 84 | `GetStreamSource` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 84 | `GetStreamSource` | Implemented | `src/d3d.cpp:6060` `deviceGetStreamSource8` | Returns the bound stream source with stride and a COM reference |
 | Direct3D 8 device | 85 | `SetIndices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 device | 86 | `GetIndices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 device | 86 | `GetIndices` | Implemented | `src/d3d.cpp:6061` `deviceGetIndices8` | Returns bound index buffer data, though D3D8 SetIndices (slot 85) is a stub |
 | Direct3D 8 device | 87 | `CreatePixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 88 | `SetPixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 device | 89 | `GetPixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -462,53 +462,53 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 textures | 0 | `QueryInterface` | Implemented | `src/d3d.cpp:1266` `textureQuery` | COM identity; supported IIDs share one refcount |
 | Direct3D 8 textures | 1 | `AddRef` | Implemented | `src/d3d.cpp:158` `textureAddRef` | Shared software refcount |
 | Direct3D 8 textures | 2 | `Release` | Implemented | `src/d3d.cpp:159` `textureRelease` | Shared software refcount |
-| Direct3D 8 textures | 3 | `GetDevice` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 textures | 3 | `GetDevice` | Implemented | `src/d3d.cpp:6187` `textureGetDevice8` | Returns the owning device with a COM reference; E_FAIL when absent |
 | Direct3D 8 textures | 4 | `SetPrivateData` | Implemented | `src/d3d.cpp:5173` `resourceSetPrivateData` | GUID-keyed CPU-side bytes; D3DSPD_IUNKNOWN AddRefs; null/zero-size clears |
 | Direct3D 8 textures | 5 | `GetPrivateData` | Implemented | `src/d3d.cpp:5178` `resourceGetPrivateData` | GUID-keyed CPU-side bytes; absent tag E_FAIL, short buffer E_INVALIDARG with needed size |
 | Direct3D 8 textures | 6 | `FreePrivateData` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 7 | `SetPriority` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 8 | `GetPriority` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 9 | `PreLoad` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 10 | `GetType` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 11 | `SetLOD` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 12 | `GetLOD` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 13 | `GetLevelCount` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 14 | `GetLevelDesc` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 textures | 7 | `SetPriority` | Approximated | `src/d3d.cpp:6188` `textureSetPriority8` | No-op success; no CPU priority state |
+| Direct3D 8 textures | 8 | `GetPriority` | Approximated | `src/d3d.cpp:6189` `textureGetPriority8` | Fixed zero priority |
+| Direct3D 8 textures | 9 | `PreLoad` | Approximated | `src/d3d.cpp:6190` `texturePreLoad8` | No-op; no managed texture pool |
+| Direct3D 8 textures | 10 | `GetType` | Approximated | `src/d3d.cpp:6191` `textureGetType8` | Fixed D3DRTYPE_TEXTURE |
+| Direct3D 8 textures | 11 | `SetLOD` | Approximated | `src/d3d.cpp:6192` `textureSetLOD8` | No-op success; no LOD state |
+| Direct3D 8 textures | 12 | `GetLOD` | Approximated | `src/d3d.cpp:6193` `textureGetLOD8` | Fixed zero LOD |
+| Direct3D 8 textures | 13 | `GetLevelCount` | Approximated | `src/d3d.cpp:6194` `textureGetLevelCount8` | Fixed one mip level; no mip chain |
+| Direct3D 8 textures | 14 | `GetLevelDesc` | Implemented | `src/d3d.cpp:6195` `textureGetLevelDesc8` | Returns the level-0 software surface desc; other levels rejected |
 | Direct3D 8 textures | 15 | `GetSurfaceLevel` | Implemented | `src/d3d.cpp:1163` `textureGetLevel` | Returns a texture surface level face |
-| Direct3D 8 textures | 16 | `LockRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 17 | `UnlockRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 textures | 18 | `AddDirtyRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 textures | 16 | `LockRect` | Implemented | `src/d3d.cpp:6197` `textureLockRect8` | Locks level-0 software texture pixels |
+| Direct3D 8 textures | 17 | `UnlockRect` | Implemented | `src/d3d.cpp:6198` `textureUnlockRect8` | Unlocks and uploads software pixels through the backend |
+| Direct3D 8 textures | 18 | `AddDirtyRect` | Implemented | `src/d3d.cpp:6199` `textureAddDirtyRect8` | Uploads the whole software texture through the backend; dirty rect ignored |
 ### IDirect3DSurface8
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
-| Direct3D 8 texture surfaces | 0 | `QueryInterface` | Implemented | `src/ddraw.cpp:422` `surfaceQuery` | COM identity; supported IIDs share one refcount |
-| Direct3D 8 texture surfaces | 1 | `AddRef` | Implemented | `src/ddraw.cpp:420` `surfaceAddRef` | Shared software refcount |
-| Direct3D 8 texture surfaces | 2 | `Release` | Implemented | `src/ddraw.cpp:434` `surfaceRelease` | Shared software refcount |
-| Direct3D 8 texture surfaces | 3 | `GetDevice` | Unsupported | `src/d3d.cpp:1118` `surfaceGetDevice` | Explicit E_NOTIMPL; texture surfaces expose no device here |
+| Direct3D 8 texture surfaces | 0 | `QueryInterface` | Implemented | `src/d3d.cpp:4462` `surfaceQuery` | COM identity; supported IIDs share one refcount |
+| Direct3D 8 texture surfaces | 1 | `AddRef` | Implemented | `src/d3d.cpp:4476` `surfaceAddRef` | Shared software refcount |
+| Direct3D 8 texture surfaces | 2 | `Release` | Implemented | `src/d3d.cpp:4478` `surfaceRelease` | Shared software refcount |
+| Direct3D 8 texture surfaces | 3 | `GetDevice` | Implemented | `src/d3d.cpp:6216` `surfaceGetDevice8` | Returns the owning device with a COM reference; E_FAIL when absent |
 | Direct3D 8 texture surfaces | 4 | `SetPrivateData` | Implemented | `src/d3d.cpp:5182` `textureSurfaceSetPrivateData` | GUID-keyed CPU-side bytes; D3DSPD_IUNKNOWN AddRefs; null/zero-size clears |
 | Direct3D 8 texture surfaces | 5 | `GetPrivateData` | Implemented | `src/d3d.cpp:5187` `textureSurfaceGetPrivateData` | GUID-keyed CPU-side bytes; absent tag E_FAIL, short buffer E_INVALIDARG with needed size |
 | Direct3D 8 texture surfaces | 6 | `FreePrivateData` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 texture surfaces | 7 | `GetContainer` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 texture surfaces | 8 | `GetDesc` | Implemented | `src/d3d.cpp:1125` `surfaceGetDesc8` | Returns D3D8/D3D9 surface desc |
 | Direct3D 8 texture surfaces | 9 | `LockRect` | Implemented | `src/d3d.cpp:1144` `surfaceLockRect` | Locks texture pixels |
-| Direct3D 8 texture surfaces | 10 | `UnlockRect` | Approximated | `src/d3d.cpp:1161` `surfaceUnlockRect` | Unlock is a no-op success |
+| Direct3D 8 texture surfaces | 10 | `UnlockRect` | Implemented | `src/d3d.cpp:6220` `surfaceUnlockRect8` | Uploads the software texture through the backend |
 ### IDirect3DVertexBuffer8
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
 | Direct3D 8 vertex buffers | 0 | `QueryInterface` | Implemented | `src/d3d.cpp:1297` `bufferQuery` | COM identity; supported IIDs share one refcount |
 | Direct3D 8 vertex buffers | 1 | `AddRef` | Implemented | `src/d3d.cpp:1287` `bufferAddRef` | Shared software refcount |
 | Direct3D 8 vertex buffers | 2 | `Release` | Implemented | `src/d3d.cpp:1289` `bufferRelease` | Shared software refcount |
-| Direct3D 8 vertex buffers | 3 | `GetDevice` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 vertex buffers | 3 | `GetDevice` | Implemented | `src/d3d.cpp:6238` `bufferGetDevice8` | Returns the owning device with a COM reference; E_FAIL when absent |
 | Direct3D 8 vertex buffers | 4 | `SetPrivateData` | Implemented | `src/d3d.cpp:5193` `bufferSetPrivateData` | GUID-keyed CPU-side bytes; D3DSPD_IUNKNOWN AddRefs; null/zero-size clears |
 | Direct3D 8 vertex buffers | 5 | `GetPrivateData` | Implemented | `src/d3d.cpp:5196` `bufferGetPrivateData` | GUID-keyed CPU-side bytes; absent tag E_FAIL, short buffer E_INVALIDARG with needed size |
 | Direct3D 8 vertex buffers | 6 | `FreePrivateData` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 vertex buffers | 7 | `SetPriority` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 vertex buffers | 8 | `GetPriority` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 vertex buffers | 9 | `PreLoad` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 vertex buffers | 10 | `GetType` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 vertex buffers | 7 | `SetPriority` | Approximated | `src/d3d.cpp:6239` `bufferSetPriority8` | No-op success; no CPU priority state |
+| Direct3D 8 vertex buffers | 8 | `GetPriority` | Approximated | `src/d3d.cpp:6240` `bufferGetPriority8` | Fixed zero priority |
+| Direct3D 8 vertex buffers | 9 | `PreLoad` | Approximated | `src/d3d.cpp:6241` `bufferPreLoad8` | No-op; no managed buffer pool |
+| Direct3D 8 vertex buffers | 10 | `GetType` | Implemented | `src/d3d.cpp:6242` `bufferGetType8` | Reports vertex/index type from the stored buffer format |
 | Direct3D 8 vertex buffers | 11 | `Lock` | Implemented | `src/d3d.cpp:1319` `bufferLock89` | Locks vertex-buffer bytes |
-| Direct3D 8 vertex buffers | 12 | `Unlock` | Approximated | `src/d3d.cpp:1327` `bufferUnlock` | Unlock is a no-op success |
-| Direct3D 8 vertex buffers | 13 | `GetDesc` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 vertex buffers | 12 | `Unlock` | Implemented | `src/d3d.cpp:6246` `bufferUnlock8` | Uploads the software buffer through the backend |
+| Direct3D 8 vertex buffers | 13 | `GetDesc` | Implemented | `src/d3d.cpp:6247` `bufferGetDesc8` | Returns stored format, type, size and FVF |
 ### Exports
 | API/interface | Method/slot | Status | Evidence | Gap note |
 | --- | --- | --- | --- | --- |
@@ -535,16 +535,16 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 object | 13 | `CheckDeviceFormatConversion` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 object | 14 | `GetDeviceCaps` | Approximated | `src/d3d.cpp:207` `d3dGetCaps` | Zeroed caps prefix |
 | Direct3D 9 object | 15 | `GetAdapterMonitor` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 object | 16 | `CreateDevice` | Implemented | `src/d3d.cpp:241` `d3dCreateDevice89` | Creates a D3D7 device backed by the software rasterizer |
+| Direct3D 9 object | 16 | `CreateDevice` | Implemented | `src/d3d.cpp:1407` `d3dCreateDevice89` | Creates a version-9 device with software rasterizer and version-specific vtable/backend |
 ### IDirect3DDevice9
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
 | Direct3D 9 device | 0 | `QueryInterface` | Implemented | `src/d3d.cpp:259` `deviceQuery` | COM identity; supported IIDs share one refcount |
 | Direct3D 9 device | 1 | `AddRef` | Implemented | `src/d3d.cpp:257` `deviceAddRef` | Shared software refcount |
 | Direct3D 9 device | 2 | `Release` | Implemented | `src/d3d.cpp:273` `deviceRelease` | Shared software refcount |
-| Direct3D 9 device | 3 | `TestCooperativeLevel` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 4 | `GetAvailableTextureMem` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 5 | `EvictManagedResources` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 3 | `TestCooperativeLevel` | Approximated | `src/d3d.cpp:6062` `deviceTestCooperativeLevel9` | No-op success; no device-loss tracking |
+| Direct3D 9 device | 4 | `GetAvailableTextureMem` | Approximated | `src/d3d.cpp:6063` `deviceAvailableTextureMem9` | Fixed 64 MiB software value |
+| Direct3D 9 device | 5 | `EvictManagedResources` | Approximated | `src/d3d.cpp:6064` `deviceEvictResources9` | No-op success; no managed resource pool |
 | Direct3D 9 device | 6 | `GetDirect3D` | Implemented | `src/d3d.cpp:285` `deviceGetD3D` | Returns the owning D3D object |
 | Direct3D 9 device | 7 | `GetDeviceCaps` | Approximated | `src/d3d.cpp:208` `deviceGetCaps` | Zeroed caps prefix |
 | Direct3D 9 device | 8 | `GetDisplayMode` | Approximated | `src/d3d.cpp:210` `deviceDisplayMode` | Fixed software display mode |
@@ -555,8 +555,8 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 13 | `CreateAdditionalSwapChain` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 14 | `GetSwapChain` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 15 | `GetNumberOfSwapChains` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 16 | `Reset` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 17 | `Present` | Hardware-only | `src/d3d.cpp:initVtables/fillStubs` | Correct behavior needs GPU/driver/WSI; no backend at this commit |
+| Direct3D 9 device | 16 | `Reset` | Implemented | `src/d3d.cpp:6068` `deviceReset9` | Resizes the CPU target, clears bindings and reinitializes the backend; no GPU reset |
+| Direct3D 9 device | 17 | `Present` | Implemented | `src/d3d.cpp:6069` `devicePresent9` | Calls backend->present() and copies the front surface; no hardware/WSI validation |
 | Direct3D 9 device | 18 | `GetBackBuffer` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 19 | `GetRasterStatus` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 20 | `SetDialogBoxMode` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -569,31 +569,31 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 27 | `CreateIndexBuffer` | Implemented | `src/d3d.cpp:4985` `makeIndexBuffer9` | Validates 16/32-bit format and creates/registers a software index buffer |
 | Direct3D 9 device | 28 | `CreateRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 29 | `CreateDepthStencilSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 30 | `UpdateSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 31 | `UpdateTexture` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 32 | `GetRenderTargetData` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 33 | `GetFrontBufferData` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 34 | `StretchRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 35 | `ColorFill` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 36 | `CreateOffscreenPlainSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 30 | `UpdateSurface` | Implemented | `src/d3d.cpp:6080` `deviceUpdateSurface9` | Software blit plus backend texture update; no GPU copy |
+| Direct3D 9 device | 31 | `UpdateTexture` | Implemented | `src/d3d.cpp:6081` `deviceUpdateTexture9` | Copies software pixels and uploads through the backend texture |
+| Direct3D 9 device | 32 | `GetRenderTargetData` | Implemented | `src/d3d.cpp:6082` `deviceGetRenderTargetData9` | Copies the CPU render target; no GPU readback |
+| Direct3D 9 device | 33 | `GetFrontBufferData` | Implemented | `src/d3d.cpp:6083` `deviceGetFrontBufferData9` | Copies the backend front surface into software pixels |
+| Direct3D 9 device | 34 | `StretchRect` | Implemented | `src/d3d.cpp:6084` `deviceStretchRect9` | Software stretch blit plus backend texture update; no GPU blit |
+| Direct3D 9 device | 35 | `ColorFill` | Implemented | `src/d3d.cpp:6085` `deviceColorFill9` | Fills software pixels and updates the backend texture |
+| Direct3D 9 device | 36 | `CreateOffscreenPlainSurface` | Implemented | `src/d3d.cpp:6086` `deviceCreateOffscreenSurface9` | Creates and registers a software texture surface |
 | Direct3D 9 device | 37 | `SetRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 38 | `GetRenderTarget` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 39 | `SetDepthStencilSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 40 | `GetDepthStencilSurface` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 41 | `BeginScene` | Approximated | `src/d3d.cpp:294` `deviceBegin` | No-op scene begin/end |
 | Direct3D 9 device | 42 | `EndScene` | Approximated | `src/d3d.cpp:295` `deviceEnd` | No-op scene begin/end |
-| Direct3D 9 device | 43 | `Clear` | Implemented | `src/d3d.cpp:297` `deviceClear` | Software clear of the current surface |
+| Direct3D 9 device | 43 | `Clear` | Implemented | `src/d3d.cpp:6093` `deviceClear9` | Software clear plus backend clear; no GPU semantics |
 | Direct3D 9 device | 44 | `SetTransform` | Implemented | `src/d3d.cpp:336` `deviceSetTransform` | Stores/returns/multiplies transform matrices |
 | Direct3D 9 device | 45 | `GetTransform` | Implemented | `src/d3d.cpp:345` `deviceGetTransform` | Stores/returns/multiplies transform matrices |
-| Direct3D 9 device | 46 | `MultiplyTransform` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 46 | `MultiplyTransform` | Implemented | `src/d3d.cpp:6096` `deviceMultiplyTransform9` | Stores/returns/multiplies transform matrices and syncs backend |
 | Direct3D 9 device | 47 | `SetViewport` | Implemented | `src/d3d.cpp:416` `deviceSetViewport` | Stores/returns viewport |
 | Direct3D 9 device | 48 | `GetViewport` | Implemented | `src/d3d.cpp:428` `deviceGetViewport` | Stores/returns viewport |
-| Direct3D 9 device | 49 | `SetMaterial` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 50 | `GetMaterial` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 51 | `SetLight` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 52 | `GetLight` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 53 | `LightEnable` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 54 | `GetLightEnable` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 49 | `SetMaterial` | Implemented | `src/d3d.cpp:6099` `deviceSetMaterial9` | Stores/returns material and syncs backend |
+| Direct3D 9 device | 50 | `GetMaterial` | Implemented | `src/d3d.cpp:6100` `deviceGetMaterial` | Returns stored material |
+| Direct3D 9 device | 51 | `SetLight` | Implemented | `src/d3d.cpp:6101` `deviceSetLight9` | Stores point/spot/directional lights and syncs backend |
+| Direct3D 9 device | 52 | `GetLight` | Implemented | `src/d3d.cpp:6102` `deviceGetLight` | Returns stored light |
+| Direct3D 9 device | 53 | `LightEnable` | Implemented | `src/d3d.cpp:6103` `deviceLightEnable9` | Stores/returns light enable state and syncs backend |
+| Direct3D 9 device | 54 | `GetLightEnable` | Implemented | `src/d3d.cpp:6104` `deviceGetLightEnable9` | Returns stored light enable state |
 | Direct3D 9 device | 55 | `SetClipPlane` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 56 | `GetClipPlane` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 57 | `SetRenderState` | Implemented | `src/d3d.cpp:477` `deviceSetRenderState` | Stores/returns render state |
@@ -601,21 +601,21 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 59 | `CreateStateBlock` | Approximated | `src/d3d.cpp:646` `deviceCreateStateBlock9` | Captures render states, texture-stage states and FVF only |
 | Direct3D 9 device | 60 | `BeginStateBlock` | Approximated | `src/d3d.cpp:653` `deviceBeginStateBlock9` | Captures render states, texture-stage states and FVF only |
 | Direct3D 9 device | 61 | `EndStateBlock` | Approximated | `src/d3d.cpp:655` `deviceEndStateBlock9` | Captures render states, texture-stage states and FVF only |
-| Direct3D 9 device | 62 | `SetClipStatus` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 63 | `GetClipStatus` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 62 | `SetClipStatus` | Implemented | `src/d3d.cpp:6112` `deviceSetClipStatus` | Stores/returns clip status |
+| Direct3D 9 device | 63 | `GetClipStatus` | Implemented | `src/d3d.cpp:6113` `deviceGetClipStatus` | Stores/returns clip status |
 | Direct3D 9 device | 64 | `GetTexture` | Implemented | `src/d3d.cpp:492` `deviceGetTexture` | Returns/sets texture stage binding |
 | Direct3D 9 device | 65 | `SetTexture` | Implemented | `src/d3d.cpp:506` `deviceSetTexture` | Returns/sets texture stage binding |
 | Direct3D 9 device | 66 | `GetTextureStageState` | Implemented | `src/d3d.cpp:544` `deviceGetTextureStageState` | Stores/returns texture-stage state |
 | Direct3D 9 device | 67 | `SetTextureStageState` | Implemented | `src/d3d.cpp:537` `deviceSetTextureStageState` | Stores/returns texture-stage state |
-| Direct3D 9 device | 68 | `GetSamplerState` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 69 | `SetSamplerState` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 70 | `ValidateDevice` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 68 | `GetSamplerState` | Implemented | `src/d3d.cpp:6118` `deviceGetSamplerState9` | Stores/returns sampler state |
+| Direct3D 9 device | 69 | `SetSamplerState` | Implemented | `src/d3d.cpp:6119` `deviceSetSamplerState9` | Stores/returns sampler state and syncs backend |
+| Direct3D 9 device | 70 | `ValidateDevice` | Approximated | `src/d3d.cpp:6120` `deviceValidateDevice9` | Always reports one pass without GPU validation |
 | Direct3D 9 device | 71 | `SetPaletteEntries` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 72 | `GetPaletteEntries` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 73 | `SetCurrentTexturePalette` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 74 | `GetCurrentTexturePalette` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 75 | `SetScissorRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 76 | `GetScissorRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 75 | `SetScissorRect` | Implemented | `src/d3d.cpp:6121` `deviceSetScissorRect9` | Stores the scissor rect and syncs backend; no GPU scissor validation |
+| Direct3D 9 device | 76 | `GetScissorRect` | Implemented | `src/d3d.cpp:6122` `deviceGetScissorRect9` | Returns stored scissor rect |
 | Direct3D 9 device | 77 | `SetSoftwareVertexProcessing` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 78 | `GetSoftwareVertexProcessing` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 79 | `SetNPatchMode` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -640,11 +640,11 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 device | 98 | `SetVertexShaderConstantB` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 99 | `GetVertexShaderConstantB` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 100 | `SetStreamSource` | Implemented | `src/d3d.cpp:828` `deviceSetStreamSource9` | Binds stream source for draw path |
-| Direct3D 9 device | 101 | `GetStreamSource` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 101 | `GetStreamSource` | Implemented | `src/d3d.cpp:6143` `deviceGetStreamSource9` | Returns the bound stream source with offset, stride and a COM reference |
 | Direct3D 9 device | 102 | `SetStreamSourceFreq` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 103 | `GetStreamSourceFreq` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 104 | `SetIndices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 device | 105 | `GetIndices` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 device | 104 | `SetIndices` | Implemented | `src/d3d.cpp:6144` `deviceSetIndices9` | Validates and stores the bound index buffer |
+| Direct3D 9 device | 105 | `GetIndices` | Implemented | `src/d3d.cpp:6145` `deviceGetIndices9` | Returns the bound index buffer with a COM reference |
 | Direct3D 9 device | 106 | `CreatePixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 107 | `SetPixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 device | 108 | `GetPixelShader` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -664,7 +664,7 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 textures | 0 | `QueryInterface` | Implemented | `src/d3d.cpp:1266` `textureQuery` | COM identity; supported IIDs share one refcount |
 | Direct3D 9 textures | 1 | `AddRef` | Implemented | `src/d3d.cpp:158` `textureAddRef` | Shared software refcount |
 | Direct3D 9 textures | 2 | `Release` | Implemented | `src/d3d.cpp:159` `textureRelease` | Shared software refcount |
-| Direct3D 9 textures | 3 | `GetDevice` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 textures | 3 | `GetDevice` | Implemented | `src/d3d.cpp:6200` `textureGetDevice9` | Returns the owning device with a COM reference; E_FAIL when absent |
 | Direct3D 9 textures | 4 | `SetPrivateData` | Implemented | `src/d3d.cpp:5173` `resourceSetPrivateData` | GUID-keyed CPU-side bytes; D3DSPD_IUNKNOWN AddRefs; null/zero-size clears |
 | Direct3D 9 textures | 5 | `GetPrivateData` | Implemented | `src/d3d.cpp:5178` `resourceGetPrivateData` | GUID-keyed CPU-side bytes; absent tag E_FAIL, short buffer E_INVALIDARG with needed size |
 | Direct3D 9 textures | 6 | `FreePrivateData` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -678,18 +678,18 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 textures | 14 | `SetAutoGenFilterType` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 textures | 15 | `GetAutoGenFilterType` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 textures | 16 | `GenerateMipSubLevels` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 textures | 17 | `GetLevelDesc` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 textures | 17 | `GetLevelDesc` | Implemented | `src/d3d.cpp:6201` `textureGetLevelDesc9` | Returns the level-0 software surface desc; other levels rejected |
 | Direct3D 9 textures | 18 | `GetSurfaceLevel` | Implemented | `src/d3d.cpp:1163` `textureGetLevel` | Returns a texture surface level face |
-| Direct3D 9 textures | 19 | `LockRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 textures | 20 | `UnlockRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 9 textures | 21 | `AddDirtyRect` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 9 textures | 19 | `LockRect` | Implemented | `src/d3d.cpp:6203` `textureLockRect9` | Locks level-0 software texture pixels |
+| Direct3D 9 textures | 20 | `UnlockRect` | Implemented | `src/d3d.cpp:6204` `textureUnlockRect9` | Unlocks and uploads the software texture through the backend |
+| Direct3D 9 textures | 21 | `AddDirtyRect` | Implemented | `src/d3d.cpp:6205` `textureAddDirtyRect9` | Uploads the software texture through the backend; dirty rect ignored |
 ### IDirect3DSurface9
 | API/interface | Slot | Method | Status | Evidence | Gap note |
 | --- | ---: | --- | --- | --- | --- |
-| Direct3D 9 texture surfaces | 0 | `QueryInterface` | Implemented | `src/ddraw.cpp:422` `surfaceQuery` | COM identity; supported IIDs share one refcount |
-| Direct3D 9 texture surfaces | 1 | `AddRef` | Implemented | `src/ddraw.cpp:420` `surfaceAddRef` | Shared software refcount |
-| Direct3D 9 texture surfaces | 2 | `Release` | Implemented | `src/ddraw.cpp:434` `surfaceRelease` | Shared software refcount |
-| Direct3D 9 texture surfaces | 3 | `GetDevice` | Unsupported | `src/d3d.cpp:1118` `surfaceGetDevice` | Explicit E_NOTIMPL; texture surfaces expose no device here |
+| Direct3D 9 texture surfaces | 0 | `QueryInterface` | Implemented | `src/d3d.cpp:4462` `surfaceQuery` | COM identity; supported IIDs share one refcount |
+| Direct3D 9 texture surfaces | 1 | `AddRef` | Implemented | `src/d3d.cpp:4476` `surfaceAddRef` | Shared software refcount |
+| Direct3D 9 texture surfaces | 2 | `Release` | Implemented | `src/d3d.cpp:4478` `surfaceRelease` | Shared software refcount |
+| Direct3D 9 texture surfaces | 3 | `GetDevice` | Implemented | `src/d3d.cpp:6217` `surfaceGetDevice9` | Returns the owning device with a COM reference; E_FAIL when absent |
 | Direct3D 9 texture surfaces | 4 | `SetPrivateData` | Implemented | `src/d3d.cpp:5182` `textureSurfaceSetPrivateData` | GUID-keyed CPU-side bytes; D3DSPD_IUNKNOWN AddRefs; null/zero-size clears |
 | Direct3D 9 texture surfaces | 5 | `GetPrivateData` | Implemented | `src/d3d.cpp:5187` `textureSurfaceGetPrivateData` | GUID-keyed CPU-side bytes; absent tag E_FAIL, short buffer E_INVALIDARG with needed size |
 | Direct3D 9 texture surfaces | 6 | `FreePrivateData` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
@@ -700,7 +700,7 @@ D3D9 object, 119-slot device, texture, texture-surface, state-block and query vt
 | Direct3D 9 texture surfaces | 11 | `GetContainer` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 texture surfaces | 12 | `GetDesc` | Implemented | `src/d3d.cpp:1135` `surfaceGetDesc9` | Returns D3D8/D3D9 surface desc |
 | Direct3D 9 texture surfaces | 13 | `LockRect` | Implemented | `src/d3d.cpp:1144` `surfaceLockRect` | Locks texture pixels |
-| Direct3D 9 texture surfaces | 14 | `UnlockRect` | Approximated | `src/d3d.cpp:1161` `surfaceUnlockRect` | Unlock is a no-op success |
+| Direct3D 9 texture surfaces | 14 | `UnlockRect` | Implemented | `src/d3d.cpp:6223` `surfaceUnlockRect9` | Unlocks and uploads the software texture through the backend |
 | Direct3D 9 texture surfaces | 15 | `GetDC` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 9 texture surfaces | 16 | `ReleaseDC` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 ### IDirect3DStateBlock9
