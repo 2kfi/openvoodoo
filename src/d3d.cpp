@@ -6,7 +6,11 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <limits>
 #include <map>
 #include <memory>
@@ -1031,6 +1035,22 @@ void addRefSurfaceFace7(void *face);
 void releaseSurfaceFace7(void *face);
 void releaseD3D7Resources7(DeviceObject *device);
 
+#if defined(_WIN32)
+using VulkanLibrary = HMODULE;
+VulkanLibrary loadVulkanLibrary() { return LoadLibraryA("vulkan-1.dll"); }
+template <typename Fn> Fn resolveVulkan(VulkanLibrary library, const char *name) {
+  return reinterpret_cast<Fn>(GetProcAddress(library, name));
+}
+void closeVulkanLibrary(VulkanLibrary library) { FreeLibrary(library); }
+#else
+using VulkanLibrary = void *;
+VulkanLibrary loadVulkanLibrary() { return dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL); }
+template <typename Fn> Fn resolveVulkan(VulkanLibrary library, const char *name) {
+  return reinterpret_cast<Fn>(dlsym(library, name));
+}
+void closeVulkanLibrary(VulkanLibrary library) { dlclose(library); }
+#endif
+
 struct VulkanProbe {
   bool loader = false;
   bool device = false;
@@ -1039,21 +1059,21 @@ struct VulkanProbe {
 
 VulkanProbe probeVulkan() {
   VulkanProbe result;
-  void *library = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL);
+  VulkanLibrary library = loadVulkanLibrary();
   if (!library) {
     result.reason = "Vulkan loader library is not installed";
     return result;
   }
   result.loader = true;
-  using CreateInstanceFn = int (*)(const void *, const void *, void **);
-  using EnumerateFn = int (*)(void *, u32 *, void **);
-  using DestroyInstanceFn = void (*)(void *, void *);
-  auto create = reinterpret_cast<CreateInstanceFn>(dlsym(library, "vkCreateInstance"));
-  auto enumerate = reinterpret_cast<EnumerateFn>(dlsym(library, "vkEnumeratePhysicalDevices"));
-  auto destroy = reinterpret_cast<DestroyInstanceFn>(dlsym(library, "vkDestroyInstance"));
+  using CreateInstanceFn = int (OV_STDCALL *)(const void *, const void *, void **);
+  using EnumerateFn = int (OV_STDCALL *)(void *, u32 *, void **);
+  using DestroyInstanceFn = void (OV_STDCALL *)(void *, void *);
+  auto create = resolveVulkan<CreateInstanceFn>(library, "vkCreateInstance");
+  auto enumerate = resolveVulkan<EnumerateFn>(library, "vkEnumeratePhysicalDevices");
+  auto destroy = resolveVulkan<DestroyInstanceFn>(library, "vkDestroyInstance");
   if (!create || !enumerate || !destroy) {
     result.reason = "Vulkan loader is missing required core entry points";
-    dlclose(library);
+    closeVulkanLibrary(library);
     return result;
   }
   // Minimal Vulkan 1.0 structs; no Vulkan headers are installed here.
@@ -1084,7 +1104,7 @@ VulkanProbe probeVulkan() {
   void *instance = nullptr;
   if (create(&createInfo, nullptr, &instance) != 0 || !instance) {
     result.reason = "vkCreateInstance failed: no compatible Vulkan driver";
-    dlclose(library);
+    closeVulkanLibrary(library);
     return result;
   }
   u32 count = 0;
@@ -1099,7 +1119,7 @@ VulkanProbe probeVulkan() {
     result.reason.clear();
   }
   destroy(instance, nullptr);
-  dlclose(library);
+  closeVulkanLibrary(library);
   return result;
 }
 
