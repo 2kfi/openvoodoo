@@ -2,13 +2,13 @@
 #include "ov/backend.h"
 #include "ov/ov.h"
 #include "ov/surface.h"
+#include "test_loader.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
-#include <dlfcn.h>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -19,6 +19,8 @@ namespace ov { namespace d3d10 {
 using BackendFactoryForTests = std::unique_ptr<Backend> (*)(BackendKind *selected, const char **reason);
 void setBackendFactoryForTests(BackendFactoryForTests fn);
 } }
+
+extern "C" const char *OV_STDCALL D3D10GetSwapChainPresentPath(void *swapChain);
 
 namespace {
 struct InjectedBackend final : ov::Backend {
@@ -243,12 +245,9 @@ static void test_vtable_and_exports() {
   m<ULONG(OV_STDCALL*)(void*)>(sc,2)(sc);
 
   // Unmangled exports
-  void *self = dlopen(nullptr, RTLD_NOW);
-  assert(self);
-  assert(dlsym(self, "D3D10CreateDevice") != nullptr);
-  assert(dlsym(self, "D3D10CreateDeviceAndSwapChain") != nullptr);
-  assert(dlsym(self, "D3D10GetSwapChainPresentPath") != nullptr);
-  dlclose(self);
+  assert(ovtest::hasExport("D3D10CreateDevice"));
+  assert(ovtest::hasExport("D3D10CreateDeviceAndSwapChain"));
+  assert(ovtest::hasExport("D3D10GetSwapChainPresentPath"));
 
   m<ULONG(OV_STDCALL*)(void*)>(sc,2)(sc);
   m<ULONG(OV_STDCALL*)(void*)>(device,2)(device);
@@ -638,7 +637,7 @@ static void test_draw_present_path() {
 
   // Present path selection: software fallback or hardware backend.
   using GetPath = const char*(OV_STDCALL*)(void*);
-  auto getPath = reinterpret_cast<GetPath>(dlsym(dlopen(nullptr, RTLD_NOW), "D3D10GetSwapChainPresentPath"));
+  GetPath getPath = &D3D10GetSwapChainPresentPath;
   assert(getPath);
   const char *path = getPath(sc);
   assert(path && (std::strcmp(path, "software-fallback") == 0 ||
@@ -709,7 +708,7 @@ static void test_injected_present_mirror_pixels() {
   m<UnmapTex>(bb,11)(bb,0);
 
   using GetPath = const char*(OV_STDCALL*)(void*);
-  auto getPath = reinterpret_cast<GetPath>(dlsym(dlopen(nullptr, RTLD_NOW), "D3D10GetSwapChainPresentPath"));
+  GetPath getPath = &D3D10GetSwapChainPresentPath;
   assert(getPath && std::strcmp(getPath(sc), "software-fallback") == 0);
 
   auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
@@ -898,7 +897,7 @@ static void test_injected_hardware_present() {
   assert(g_injected->frontSurface() == nullptr); // no CPU mirror on the injected Vulkan path
 
   using GetPath = const char*(OV_STDCALL*)(void*);
-  auto getPath = reinterpret_cast<GetPath>(dlsym(dlopen(nullptr, RTLD_NOW), "D3D10GetSwapChainPresentPath"));
+  GetPath getPath = &D3D10GetSwapChainPresentPath;
   assert(getPath);
   const char *path = getPath(sc);
   assert(path && std::strcmp(path, "hardware") == 0);
