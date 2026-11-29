@@ -269,6 +269,11 @@ void testLayoutAndArity() {
   static_assert(sizeof(A::D3D12GpuDescriptorHandle) == 8, "D3D12_GPU_DESCRIPTOR_HANDLE");
   static_assert(sizeof(A::D3D12VertexBufferView) == 16, "D3D12_VERTEX_BUFFER_VIEW");
   static_assert(sizeof(A::D3D12Viewport) == 24, "D3D12_VIEWPORT");
+  static_assert(A::D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV == 0, "CBV_SRV_UAV heap type");
+  static_assert(A::D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER == 1, "SAMPLER heap type");
+  static_assert(A::D3D12_DESCRIPTOR_HEAP_TYPE_RTV == 2, "RTV heap type");
+  static_assert(A::D3D12_DESCRIPTOR_HEAP_TYPE_DSV == 3, "DSV heap type");
+  static_assert(A::D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE == 1, "SHADER_VISIBLE flag");
   static_assert(offsetof(A::D3D12ResourceDesc, dimension) == 0, "field order");
   static_assert(offsetof(A::D3D12ResourceDesc, alignment) == 8, "field order");
   static_assert(offsetof(A::D3D12ResourceDesc, width) == 16, "field order");
@@ -732,6 +737,163 @@ void testSdkRootSlots() {
   CHECK(method<Ref>(device, 2)(device) == 0);
 }
 
+void testDescriptorHeapTypes() {
+  static_assert(A::D3D12_DESCRIPTOR_HEAP_FLAG_NONE == 0, "NONE heap flag");
+
+  void *device = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) == ov::S_OK);
+
+  using CreateHeap = ov::HRESULT (*)(void *, const A::D3D12DescriptorHeapDesc *, const ov::Guid &,
+                                     void **);
+  using Increment = ov::UINT (*)(void *, ov::u32);
+  using CpuStart = A::D3D12CpuDescriptorHandle (*)(void *);
+  using CreateResource = ov::HRESULT (*)(void *, const A::D3D12HeapProperties *, ov::u32,
+                                         const A::D3D12ResourceDesc *, ov::u32, const void *,
+                                         const ov::Guid &, void **);
+  using Map = ov::HRESULT (*)(void *, ov::UINT, const A::D3D12Range *, void **);
+  const auto createHeap = method<CreateHeap>(device, 14);
+  const auto increment = method<Increment>(device, 15);
+  const auto createResource = method<CreateResource>(device, 27);
+
+  const ov::u32 types[] = {A::D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                           A::D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
+                           A::D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                           A::D3D12_DESCRIPTOR_HEAP_TYPE_DSV};
+  void *heaps[4] = {};
+  A::D3D12DescriptorHeapDesc heapDesc{};
+  heapDesc.numDescriptors = 2;
+  ov::UINT stride = 0;
+  for (size_t i = 0; i < 4; ++i) {
+    heapDesc.type = types[i];
+    CHECK(createHeap(device, &heapDesc, A::IID_ID3D12DescriptorHeap, &heaps[i]) == ov::S_OK);
+    CHECK(heaps[i] != nullptr);
+    const ov::UINT current = increment(device, types[i]);
+    CHECK(current != 0);
+    if (i == 0)
+      stride = current;
+    else
+      CHECK(current == stride);
+    const auto start = method<CpuStart>(heaps[i], 9)(heaps[i]);
+    CHECK(start.ptr != 0);
+  }
+  CHECK(stride != 0);
+
+  void *invalid = nullptr;
+  heapDesc.type = 4;
+  CHECK(createHeap(device, &heapDesc, A::IID_ID3D12DescriptorHeap, &invalid) == ov::E_INVALIDARG);
+  CHECK(invalid == nullptr);
+  heapDesc.type = 0xffffffff;
+  CHECK(createHeap(device, &heapDesc, A::IID_ID3D12DescriptorHeap, &invalid) == ov::E_INVALIDARG);
+  CHECK(invalid == nullptr);
+  heapDesc.type = A::D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+  heapDesc.flags = 2;
+  CHECK(createHeap(device, &heapDesc, A::IID_ID3D12DescriptorHeap, &invalid) == ov::E_INVALIDARG);
+  heapDesc.flags = A::D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+  void *visibleCbv = nullptr;
+  void *visibleSampler = nullptr;
+  CHECK(createHeap(device, &heapDesc, A::IID_ID3D12DescriptorHeap, &visibleCbv) == ov::S_OK);
+  CHECK(method<CpuStart>(visibleCbv, 9)(visibleCbv).ptr != 0);
+  heapDesc.type = A::D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER;
+  CHECK(createHeap(device, &heapDesc, A::IID_ID3D12DescriptorHeap, &visibleSampler) == ov::S_OK);
+  CHECK(method<CpuStart>(visibleSampler, 9)(visibleSampler).ptr != 0);
+
+  A::D3D12HeapProperties props{};
+  props.type = A::D3D12_HEAP_TYPE_DEFAULT;
+  A::D3D12ResourceDesc resourceDesc{};
+  resourceDesc.dimension = A::D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  resourceDesc.width = 4;
+  resourceDesc.height = 4;
+  resourceDesc.depthOrArraySize = 1;
+  resourceDesc.mipLevels = 1;
+  resourceDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  resourceDesc.sampleDesc.count = 1;
+  resourceDesc.layout = A::D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  void *resource = nullptr;
+  void *copyTarget = nullptr;
+  CHECK(createResource(device, &props, A::D3D12_HEAP_FLAG_NONE, &resourceDesc,
+                       A::D3D12_RESOURCE_STATE_COMMON, nullptr, A::IID_ID3D12Resource,
+                       &resource) == ov::S_OK);
+  CHECK(createResource(device, &props, A::D3D12_HEAP_FLAG_NONE, &resourceDesc,
+                       A::D3D12_RESOURCE_STATE_COMMON, nullptr, A::IID_ID3D12Resource,
+                       &copyTarget) == ov::S_OK);
+
+  A::D3D12CommandQueueDesc queueDesc{};
+  queueDesc.type = A::D3D12_COMMAND_LIST_TYPE_DIRECT;
+  void *queue = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12CommandQueueDesc *, const ov::Guid &,
+                               void **)>(device, 8)(device, &queueDesc, A::IID_ID3D12CommandQueue,
+                                                    &queue) == ov::S_OK);
+  void *allocator = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::u32, const ov::Guid &, void **)>(device, 9)(
+            device, A::D3D12_COMMAND_LIST_TYPE_DIRECT, A::IID_ID3D12CommandAllocator,
+            &allocator) == ov::S_OK);
+  void *list = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, ov::u32, void *, void *, const ov::Guid &,
+                               void **)>(device, 12)(device, 0,
+                                                     A::D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                                     nullptr, A::IID_ID3D12GraphicsCommandList,
+                                                     &list) == ov::S_OK);
+  using Reset = ov::HRESULT (*)(void *, void *, void *);
+  using SetTargets = void (*)(void *, ov::UINT, const A::D3D12CpuDescriptorHandle *, ov::BOOL,
+                              const A::D3D12CpuDescriptorHandle *);
+  using Clear = void (*)(void *, A::D3D12CpuDescriptorHandle, const float *, ov::UINT,
+                         const ov::Rect *);
+  const auto reset = method<Reset>(list, 10);
+  const auto setTargets = method<SetTargets>(list, 46);
+  const auto clear = method<Clear>(list, 48);
+  const auto writeRtv = method<void (*)(void *, void *, const void *, A::D3D12CpuDescriptorHandle)>(
+      device, 20);
+
+  for (size_t i = 0; i < 4; ++i) {
+    const auto start = method<CpuStart>(heaps[i], 9)(heaps[i]);
+    const A::D3D12CpuDescriptorHandle second{start.ptr + stride};
+    writeRtv(device, resource, nullptr, second);
+    CHECK(reset(list, allocator, nullptr) == ov::S_OK);
+    const A::D3D12CpuDescriptorHandle targets[1] = {second};
+    setTargets(list, 1, targets, 0, nullptr);
+    const float red[4] = {1, 0, 0, 1};
+    clear(list, second, red, 0, nullptr);
+    CHECK(method<NoArgs>(list, 9)(list) == ov::S_OK);
+    void *lists[1] = {list};
+    method<void (*)(void *, ov::UINT, void *const *)>(queue, 10)(queue, 1, lists);
+    void *pixels = nullptr;
+    CHECK(method<Map>(resource, 8)(resource, 0, nullptr, &pixels) == ov::S_OK);
+    CHECK(static_cast<const ov::u32 *>(pixels)[0] == 0xffff0000);
+  }
+
+  const auto start = method<CpuStart>(heaps[0], 9)(heaps[0]);
+  const A::D3D12CpuDescriptorHandle second{start.ptr + stride};
+  writeRtv(device, copyTarget, nullptr, start);
+  method<void (*)(void *, ov::UINT, A::D3D12CpuDescriptorHandle, A::D3D12CpuDescriptorHandle,
+                  ov::u32)>(device, 24)(device, 1, second, start,
+                                        A::D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  CHECK(reset(list, allocator, nullptr) == ov::S_OK);
+  const A::D3D12CpuDescriptorHandle targets[1] = {second};
+  setTargets(list, 1, targets, 0, nullptr);
+  const float blue[4] = {0, 0, 1, 1};
+  clear(list, second, blue, 0, nullptr);
+  CHECK(method<NoArgs>(list, 9)(list) == ov::S_OK);
+  void *lists[1] = {list};
+  method<void (*)(void *, ov::UINT, void *const *)>(queue, 10)(queue, 1, lists);
+  void *copied = nullptr;
+  CHECK(method<Map>(copyTarget, 8)(copyTarget, 0, nullptr, &copied) == ov::S_OK);
+  CHECK(static_cast<const ov::u32 *>(copied)[0] == 0xff0000ff);
+  void *original = nullptr;
+  CHECK(method<Map>(resource, 8)(resource, 0, nullptr, &original) == ov::S_OK);
+  CHECK(static_cast<const ov::u32 *>(original)[0] == 0xffff0000);
+
+  CHECK(method<Ref>(list, 2)(list) == 0);
+  CHECK(method<Ref>(allocator, 2)(allocator) == 0);
+  CHECK(method<Ref>(queue, 2)(queue) == 0);
+  CHECK(method<Ref>(copyTarget, 2)(copyTarget) == 0);
+  CHECK(method<Ref>(resource, 2)(resource) == 0);
+  CHECK(method<Ref>(visibleSampler, 2)(visibleSampler) == 0);
+  CHECK(method<Ref>(visibleCbv, 2)(visibleCbv) == 0);
+  for (void *heap : heaps)
+    CHECK(method<Ref>(heap, 2)(heap) == 0);
+  CHECK(method<Ref>(device, 2)(device) == 0);
+}
+
 void testPresentSelection() {
   ov::Surface surface(4, 4, ov::PixelFormat::ARGB8888);
   surface.clear(ov::makeColor(0xff112233));
@@ -797,6 +959,7 @@ int main() {
   testCommandReplay();
   testStateRoundTrip();
   testSdkRootSlots();
+  testDescriptorHeapTypes();
   testPresentSelection();
   testUnmangledExports();
   if (failures) {
