@@ -1465,6 +1465,9 @@ ULONG OV_STDCALL deviceRelease(void *face) {
   DeviceObject *device = asDevice(face);
   const ULONG refs = --device->refs;
   if (refs == 0) {
+    // Children share this flag to reject GetDevice calls after destruction.
+    if (device->alive)
+      *device->alive = false;
     D3DObject *d3d = device->d3d;
     releaseDeviceTexture(device);
     releaseD3D7Resources7(device);
@@ -1741,6 +1744,7 @@ TextureObject *createSurfaceView(DeviceObject *device, const Surface &source) {
   auto *texture = new TextureObject();
   texture->version = 8;
   texture->device = device;
+  texture->deviceAlive = device->alive;
   texture->surface.create(source.width(), source.height(), source.format());
   for (int y = 0; y < source.height(); ++y)
     std::memcpy(texture->surface.row(y), source.row(y), source.pitch());
@@ -4524,7 +4528,7 @@ HRESULT OV_STDCALL surfaceGetDevice8(void *face, void **result) {
     return E_INVALIDARG;
   *result = nullptr;
   TextureObject *texture = asSurface(face);
-  if (!texture->device)
+  if (!texture->device || !texture->deviceAlive || !*texture->deviceAlive)
     return E_FAIL;
   *result = &texture->device->face;
   deviceAddRef(*result);
@@ -4594,7 +4598,7 @@ HRESULT OV_STDCALL textureGetDevice8(void *face, void **result) {
     return E_INVALIDARG;
   *result = nullptr;
   TextureObject *texture = asTexture(face);
-  if (!texture->device)
+  if (!texture->device || !texture->deviceAlive || !*texture->deviceAlive)
     return E_FAIL;
   *result = &texture->device->face;
   deviceAddRef(*result);
@@ -4769,6 +4773,24 @@ HRESULT OV_STDCALL deviceGetFrontBufferData9(void *face, UINT swapChain, void *d
   if (!front)
     return abi::D3DERR_INVALIDCALL;
   copySurface9(*front, asSurface(destination)->surface);
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceGetBackBuffer9(void *face, UINT swapChain, UINT backBuffer, DWORD type,
+                                        void **result) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
+  if (swapChain != 0 || backBuffer != 0 || type != 0)
+    return abi::D3DERR_INVALIDCALL;
+  DeviceObject *device = asDevice(face);
+  Surface *front = d3d9FrontSurface(face);
+  if (!front)
+    return abi::D3DERR_INVALIDCALL;
+  TextureObject *view = createSurfaceView(device, *front);
+  // createSurfaceView tags views as D3D8; this snapshot is exposed through the D3D9 surface vtbl.
+  view->version = 9;
+  *result = &view->surfaceFace9;
   return S_OK;
 }
 
@@ -4955,6 +4977,7 @@ HRESULT OV_STDCALL makeTexture8(void *face, UINT width, UINT height, UINT levels
   DeviceObject *device = asDevice(face);
   TextureObject *texture = createTexture(8, width, height);
   texture->device = device;
+  texture->deviceAlive = device->alive;
   u64 handle = 0;
   if (device->backend->createTexture(texture->surface.width(), texture->surface.height(),
                                      PixelFormat::ARGB8888, nullptr, &handle) != Status::Ok) {
@@ -5024,6 +5047,7 @@ void attachBackendBuffer(DeviceObject *device, BufferObject *buffer, UINT stride
         ->attachBuffer(handle, &buffer->bytes, buffer->fvf, stride);
   }
   buffer->device = device;
+  buffer->deviceAlive = device->alive;
   buffer->stride = stride;
 }
 
@@ -5257,7 +5281,7 @@ HRESULT OV_STDCALL bufferGetDevice8(void *face, void **result) {
     return E_INVALIDARG;
   *result = nullptr;
   BufferObject *buffer = asBuffer(face);
-  if (!buffer->device)
+  if (!buffer->device || !buffer->deviceAlive || !*buffer->deviceAlive)
     return E_FAIL;
   *result = &buffer->device->face;
   deviceAddRef(*result);
@@ -6110,7 +6134,7 @@ void initVtables() {
   set<8>(DeviceObject::vtbl9, deviceDisplayMode9);
   set<16>(DeviceObject::vtbl9, deviceReset9);
   set<17>(DeviceObject::vtbl9, devicePresent9);
-  set<18>(DeviceObject::vtbl9, deviceUnavailableOut4);
+  set<18>(DeviceObject::vtbl9, deviceGetBackBuffer9);
   set<19>(DeviceObject::vtbl9, deviceUnavailableIn2);
   set<20>(DeviceObject::vtbl9, deviceSetDialogBoxMode9);
   set<23>(DeviceObject::vtbl9, makeTexture9);

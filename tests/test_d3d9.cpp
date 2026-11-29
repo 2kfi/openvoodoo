@@ -665,6 +665,9 @@ void testDrawPresentAndUnsupported() {
   using LockRect = ov::HRESULT (*)(void *, ov::abi::D3DLockedRect *, const ov::Rect *, ov::DWORD);
   using UnlockRect = ov::HRESULT (*)(void *);
   using GetBackBuffer = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::DWORD, void **);
+  using QueryInterface = ov::HRESULT (*)(void *, const ov::Guid &, void **);
+  using GetDevice = ov::HRESULT (*)(void *, void **);
+  using GetDesc = ov::HRESULT (*)(void *, ov::abi::D3DSurfaceDesc9 *);
   using GetRasterStatus = ov::HRESULT (*)(void *, ov::UINT, void *);
   using CreateIndexBuffer = ov::HRESULT (*)(void *, ov::UINT, ov::DWORD, ov::DWORD, ov::DWORD,
                                             void **, void *);
@@ -717,9 +720,49 @@ void testDrawPresentAndUnsupported() {
   CHECK(method<UnlockRect>(surface, 14)(surface) == ov::S_OK);
 
   void *out = reinterpret_cast<void *>(1);
-  CHECK(method<GetBackBuffer>(device, 18)(device, 0, 0, 0, &out) ==
-        ov::abi::D3DERR_NOTAVAILABLE);
+  CHECK(method<GetBackBuffer>(device, 18)(device, 0, 0, 0, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetBackBuffer>(device, 18)(device, 1, 0, 0, &out) ==
+        ov::abi::D3DERR_INVALIDCALL);
   CHECK(out == nullptr);
+  out = reinterpret_cast<void *>(1);
+  CHECK(method<GetBackBuffer>(device, 18)(device, 0, 1, 0, &out) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  CHECK(out == nullptr);
+  out = reinterpret_cast<void *>(1);
+  CHECK(method<GetBackBuffer>(device, 18)(device, 0, 0, 1, &out) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  CHECK(out == nullptr);
+  CHECK(method<GetBackBuffer>(device, 18)(device, 0, 0, 0, &out) == ov::S_OK);
+  CHECK(out != nullptr);
+  CHECK(method<AddRef>(out, 1)(out) == 2);
+  CHECK(method<Release>(out, 2)(out) == 1);
+
+  void *queried = nullptr;
+  CHECK(method<QueryInterface>(out, 0)(out, ov::abi::IID_IDirect3DSurface9, &queried) == ov::S_OK);
+  CHECK(queried == out);
+  CHECK(method<Release>(queried, 2)(queried) == 1);
+
+  void *owner = nullptr;
+  CHECK(method<GetDevice>(out, 3)(out, &owner) == ov::S_OK);
+  CHECK(owner == device);
+  CHECK(method<Release>(owner, 2)(owner) == 1);
+
+  ov::abi::D3DSurfaceDesc9 desc{};
+  CHECK(method<GetDesc>(out, 12)(out, &desc) == ov::S_OK);
+  CHECK(desc.format == ov::abi::D3DFMT_A8R8G8B8);
+  CHECK(desc.width == 64 && desc.height == 64);
+
+  ov::abi::D3DLockedRect backLocked{};
+  CHECK(method<LockRect>(out, 13)(out, &backLocked, &area, 0) == ov::S_OK);
+  CHECK(backLocked.bits != nullptr);
+  const auto *backBytes = static_cast<const unsigned char *>(backLocked.bits);
+  CHECK(backBytes[2] == 0xff && backBytes[1] == 0 && backBytes[0] == 0 && backBytes[3] == 0xff);
+  CHECK(method<UnlockRect>(out, 14)(out) == ov::S_OK);
+  const ov::Rect outside{0, 0, 65, 65};
+  CHECK(method<LockRect>(out, 13)(out, &backLocked, &outside, 0) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<Release>(out, 2)(out) == 0);
+
   CHECK(method<GetRasterStatus>(device, 19)(device, 0, &out) == ov::abi::D3DERR_NOTAVAILABLE);
   CHECK(method<CreateIndexBuffer>(device, 27)(device, 16, 0, 101, 0, &out, nullptr) == ov::S_OK);
   CHECK(method<Release>(out, 2)(out) == 0);
@@ -752,6 +795,25 @@ void testDrawPresentAndUnsupported() {
 
   CHECK(method<Release>(surface, 2)(surface) == 0);
   CHECK(method<Release>(device, 2)(device) == 0);
+  CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
+}
+
+void testBackBufferOutlivesDevice() {
+  using GetBackBuffer = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::DWORD, void **);
+  using GetDevice = ov::HRESULT (*)(void *, void **);
+  using Release = ov::ULONG (*)(void *);
+
+  void *d3d9 = ov::Direct3DCreate9(ov::abi::D3D_SDK_VERSION_9);
+  void *device = makeDevice9(d3d9);
+  void *backBuffer = nullptr;
+  CHECK(method<GetBackBuffer>(device, 18)(device, 0, 0, 0, &backBuffer) == ov::S_OK);
+  CHECK(backBuffer != nullptr);
+  CHECK(method<Release>(device, 2)(device) == 0);
+
+  void *owner = reinterpret_cast<void *>(1);
+  CHECK(method<GetDevice>(backBuffer, 3)(backBuffer, &owner) == ov::E_FAIL);
+  CHECK(owner == nullptr);
+  CHECK(method<Release>(backBuffer, 2)(backBuffer) == 0);
   CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
 }
 
@@ -895,6 +957,7 @@ int main() {
   testStateBlockRoundTrip();
   testQueries();
   testDrawPresentAndUnsupported();
+  testBackBufferOutlivesDevice();
   testPrivateData();
   if (failures != 0)
     std::fprintf(stderr, "D3D9 tests failed: %d\n", failures);
