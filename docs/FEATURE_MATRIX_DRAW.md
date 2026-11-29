@@ -48,9 +48,11 @@ Status meanings:
 2. Real `ov::createBestBackend()`.
 3. Real `ov::createBackend(BackendKind::Software)` fallback.
 
-In this tree Vulkan is an unavailable placeholder, so the real factory selects
-Software. The test probes the real factory before comparing the device
-description, so it stays truthful if a hardware backend is added later.
+In this tree the real factory selects Software unless a usable ICD is reported
+by the runtime-loaded Vulkan backend; the host-provided SwiftShader software ICD
+can enable that path via `VK_ICD_FILENAMES`, but it is software-only. The test
+probes the real factory before comparing the device description, so it stays
+truthful if the backend selection changes.
 
 The CPU `ov::Surface` mirror is authoritative for `Lock`, blits, overlays and
 pixel reads. When a backend is initialized, each surface also gets a backend
