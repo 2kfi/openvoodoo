@@ -1388,8 +1388,8 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 command queue | 13 | `EndEvent` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 command queue | 14 | `Signal` | Implemented | `src/d3d12.cpp:1659` `queueSignal` | CPU-side fence signal under mutex; no GPU timeline |
 | D3D12 command queue | 15 | `Wait` | Implemented | `src/d3d12.cpp:1674` `queueWait` | CPU-side condition-variable wait; no GPU timeline |
-| D3D12 command queue | 16 | `GetTimestampFrequency` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D12 command queue | 17 | `GetClockCalibration` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| D3D12 command queue | 16 | `GetTimestampFrequency` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | GPU timestamp counters need driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
+| D3D12 command queue | 17 | `GetClockCalibration` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | GPU timestamp counters need driver state; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 command queue | 18 | `GetDesc` | Implemented | `src/d3d12.cpp:1653` `queueGetDesc` | Returns the stored command queue desc |
 ### ID3D12CommandAllocator
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -1424,7 +1424,7 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 graphics command list | 15 | `CopyBufferRegion` | Implemented | `src/d3d12.cpp:1473` `listCopyBufferRegion` | Records a buffer copy replayed on the CPU mirror |
 | D3D12 graphics command list | 16 | `CopyTextureRegion` | Implemented | `src/d3d12.cpp:1517` `listCopyTextureRegion` | Records a texture copy replayed on the CPU mirror |
 | D3D12 graphics command list | 17 | `CopyResource` | Implemented | `src/d3d12.cpp:1499` `listCopyResource` | Records a whole-resource copy replayed on the CPU mirror |
-| D3D12 graphics command list | 18 | `CopyTiles` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| D3D12 graphics command list | 18 | `CopyTiles` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Tile mappings require GPU memory management; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 graphics command list | 19 | `ResolveSubresource` | Approximated | `src/d3d12.cpp:1548` `listResolve` | MSAA resolve is a whole-resource copy; no sampled-resolve shader |
 | D3D12 graphics command list | 20 | `IASetPrimitiveTopology` | Implemented | `src/d3d12.cpp:1190` `listTopology` | Records state for synchronous replay through CPU mirror and optional Backend |
 | D3D12 graphics command list | 21 | `RSSetViewports` | Implemented | `src/d3d12.cpp:1198` `listViewports` | Records state for synchronous replay through CPU mirror and optional Backend |
@@ -1460,7 +1460,7 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 graphics command list | 51 | `DiscardResource` | Approximated | `src/d3d12.cpp:1252` `listResourceBarrier` | Resource barriers and discard are explicit no-ops |
 | D3D12 graphics command list | 52 | `BeginQuery` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 graphics command list | 53 | `EndQuery` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
-| D3D12 graphics command list | 54 | `ResolveQueryData` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| D3D12 graphics command list | 54 | `ResolveQueryData` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query timing/result state needs GPU/driver state; source stub; no fabricated GPU results |
 | D3D12 graphics command list | 55 | `SetPredication` | Hardware-only | `src/d3d12.cpp:initVtables/fillStubs` | Query/predication semantics need GPU timing; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
 | D3D12 graphics command list | 56 | `SetMarker` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 graphics command list | 57 | `BeginEvent` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
