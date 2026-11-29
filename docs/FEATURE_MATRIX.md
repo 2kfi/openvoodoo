@@ -1320,7 +1320,7 @@ D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV
 | Direct3D 11 | `D3D11CreateDevice` | Approximated | `src/d3d11.cpp:822` `D3D11CreateDevice` | Creates shim device/context; adapter and driver type ignored |
 | Direct3D 11 | `D3D11CreateDeviceAndSwapChain` | Approximated | `src/d3d11.cpp:848` `D3D11CreateDeviceAndSwapChain` | Creates shim device/context/swapchain; WSI arguments ignored |
 ## Direct3D 12 — merged
-Source: `src/d3d12.cpp`; per-API notes: `docs/FEATURE_MATRIX_D3D12.md`. Fences, heaps, query heaps and root signatures are CPU-side objects; no GPU timeline, GPU-visible descriptor or swapchain is fabricated.
+Source: `src/d3d12.cpp`; per-API notes: `docs/FEATURE_MATRIX_D3D12.md`. Fences, heaps, query heaps and root signatures are CPU-side objects; descriptor heaps accept four heap types as CPU-token heaps with shim (not driver) increments; no GPU timeline, GPU-visible descriptor or swapchain is fabricated.
 D3D12 device, command queue, allocator, graphics command list, descriptor heap, resource and debug vtables. Commands replay through the software rasterizer; no GPU queue is present.
 ### ID3D12Device
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -1339,8 +1339,8 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 device | 11 | `CreateComputePipelineState` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 device | 12 | `CreateCommandList` | Implemented | `src/d3d12.cpp:672` `deviceCreateList` | Creates a graphics command list |
 | D3D12 device | 13 | `CheckFeatureSupport` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D12 device | 14 | `CreateDescriptorHeap` | Implemented | `src/d3d12.cpp:696` `deviceCreateHeap` | Descriptor heap with CPU descriptor storage; no GPU descriptors |
-| D3D12 device | 15 | `GetDescriptorHandleIncrementSize` | Approximated | `src/d3d12.cpp:719` `deviceHandleIncrement` | Returns a fixed RTV increment size and 0 for other heap types |
+| D3D12 device | 14 | `CreateDescriptorHeap` | Implemented | `src/d3d12.cpp:696` `deviceCreateHeap` | CPU descriptor storage for CBV_SRV_UAV/SAMPLER/RTV/DSV; FLAG_NONE and SHADER_VISIBLE are CPU-token heaps; NUM_TYPES and other invalid types/flags rejected; no GPU descriptors |
+| D3D12 device | 15 | `GetDescriptorHandleIncrementSize` | Approximated | `src/d3d12.cpp:719` `deviceHandleIncrement` | Same nonzero shim stride for all four valid heap types, 0 otherwise; not driver increments |
 | D3D12 device | 16 | `CreateRootSignature` | Approximated | `src/d3d12.cpp:925` `deviceCreateRootSignature` | Stores opaque bytecode blob; no GPU-visible root signature |
 | D3D12 device | 17 | `CreateConstantBufferView` | Implemented | `src/d3d12.cpp:819` `deviceCreateCbv` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
 | D3D12 device | 18 | `CreateShaderResourceView` | Implemented | `src/d3d12.cpp:798` `deviceCreateSrv` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
@@ -1348,8 +1348,8 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 device | 20 | `CreateRenderTargetView` | Implemented | `src/d3d12.cpp:788` `deviceCreateRtv` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
 | D3D12 device | 21 | `CreateDepthStencilView` | Implemented | `src/d3d12.cpp:826` `deviceCreateDsv` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
 | D3D12 device | 22 | `CreateSampler` | Implemented | `src/d3d12.cpp:836` `deviceCreateSampler` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
-| D3D12 device | 23 | `CopyDescriptors` | Implemented | `src/d3d12.cpp:843` `deviceCopyDescriptors` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
-| D3D12 device | 24 | `CopyDescriptorsSimple` | Implemented | `src/d3d12.cpp:879` `deviceCopyDescriptorsSimple` | CPU descriptor entry write/copy; handles are address tokens, not GPU descriptors |
+| D3D12 device | 23 | `CopyDescriptors` | Implemented | `src/d3d12.cpp:843` `deviceCopyDescriptors` | CPU descriptor entry write/copy for all four valid heap types; handles are address tokens, not GPU descriptors |
+| D3D12 device | 24 | `CopyDescriptorsSimple` | Implemented | `src/d3d12.cpp:879` `deviceCopyDescriptorsSimple` | CPU descriptor entry write/copy for all four valid heap types; handles are address tokens, not GPU descriptors |
 | D3D12 device | 25 | `GetResourceAllocationInfo` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Hidden result pointer included in arity; arity-correct stub; no shim behavior |
 | D3D12 device | 26 | `GetCustomHeapProperties` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Hidden result pointer included in arity; arity-correct stub; no shim behavior |
 | D3D12 device | 27 | `CreateCommittedResource` | Implemented | `src/d3d12.cpp:724` `deviceCreateResource` | Creates a committed buffer/Texture2D with CPU mirror and optional backend handle |
@@ -1737,7 +1737,7 @@ No dgVoodoo2 binaries, runtime traces or equivalence suite were used. This matri
 - DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, D3D10/11/12, Glide and the app corpus are all merged; their rows were carried forward, and selected placeholder methods were re-scored here. DDraw5 still shares the IDirectDraw4 vtable; DDraw1-4 surface/palette interfaces are not separate from the shared 49-slot surface table.
 - D3D10 has no shaders, effects, input-layout semantics, depth buffer, multisampling, UAVs, queries or window output; Draw/DrawIndexed consume bound buffers with fixed layout only, and Present calls Backend::present with a CPU front-surface copy only on the offscreen path.
 - D3D11 has opaque shaders, no compute/deferred contexts, no real depth/stencil buffer, fixed vertex decoding and CPU-mirror `Map(READ)`. The swapchain follows the SDK slot order: `SetPrivateData` at slot 3 and `GetDevice` at slot 7.
-- D3D12 has no GPU execution or GPU timeline. Fence signal/wait and heaps are CPU-side objects; descriptor handles are CPU address tokens; there is no swapchain/DXGI, shader compilation, real resolve or GPU query result.
+- D3D12 has no GPU execution or GPU timeline. Fence signal/wait and heaps are CPU-side objects; descriptor handles are CPU address tokens, including in `FLAG_SHADER_VISIBLE` heaps, and increments are shim strides rather than driver values; there is no swapchain/DXGI, shader compilation, real resolve or GPU query result.
 - Glide uses redirected but fixed `GrVertex`, one bound TMU, a shared RGB blend mode, a linearized fog table, no real retrace and no WSI buffer swap. `grBufferSwap` submits through `Backend::present` only.
 - D3D7/8/9 state blocks capture render states, texture-stage states and FVF only; D3D9 queries return a zeroed DWORD and ignore issue/get-data flags.
 - Rust `Rasterizer::set_texture` does not pin texture lifetime; the caller must keep the surface alive.

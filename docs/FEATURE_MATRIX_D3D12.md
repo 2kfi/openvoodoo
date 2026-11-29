@@ -40,8 +40,11 @@ Additional interfaces created by this shim follow the same rule:
 - Device: queue, allocator, graphics/bundle command list, descriptor heap,
   committed resource, RTV/SRV/UAV/CBV/DSV/sampler descriptor writes, descriptor
   copies, pipeline state, root signature, heap, fence and query heap creation;
-  fixed RTV descriptor increment size (0 for other heap types, Approximated in
-  the matrix); node count.
+  node count. Descriptor heaps accept CBV_SRV_UAV, SAMPLER, RTV and DSV with
+  `FLAG_NONE` or `FLAG_SHADER_VISIBLE`; both flags are CPU-token heaps, not GPU
+  descriptors. All four valid types report the same nonzero shim increment
+  (Approximated in the matrix, not a driver increment); `NUM_TYPES` and other
+  invalid types or flags return `E_INVALIDARG`.
 - Resource lifecycle: `Map`, `Unmap`, `GetDesc`, `GetGPUVirtualAddress`.
   Committed resources own both a CPU mirror surface and, when a hardware backend
   is available, an `ov::Backend` buffer or texture handle. Handles are destroyed
@@ -99,7 +102,8 @@ matrix).
 - No swap-chain, DXGI or window-system integration exists in this repository;
   the present helper is the only output entry point this shim owns.
 - GPU descriptor handles are CPU-address tokens used to route root tables; real
-  GPU-visible descriptors are not produced.
+  GPU-visible descriptors are not produced. `FLAG_SHADER_VISIBLE` heaps are
+  still CPU-token heaps, and shim increment values are not driver increments.
 - Root signature blobs and shader bytecode are stored but not compiled; shaders,
   UAV/SRV sampling and compute dispatch have no backend equivalent yet.
 - MSAA resolve is a whole-resource copy; sampled resources and depth buffers are
@@ -119,6 +123,9 @@ matrix).
 field offsets, resource lifecycle, command replay pixels, backend state
 round-trip through a directly constructed `FakeBackend`, real factory fallback,
 present path selection (software rejected, Vulkan accepted via direct
-injection), unmangled export lookup, and SDK-derived root/wiring checks for
+injection), unmangled export lookup, SDK-derived root/wiring checks for
 device slots 25/26 and command-list slots 29-33 (including live calls to slots
-31 and 33).
+31 and 33), and descriptor heap type coverage (all four types, uniform nonzero
+increments, shader-visible acceptance, invalid type/flag rejection, incremented
+handle writes verified by CPU-mirror `Map` readback, and slot-24 copies with
+`CBV_SRV_UAV`).

@@ -221,6 +221,7 @@ struct Descriptor {
   std::shared_ptr<Resource> resource;
   ViewKind kind = ViewKind::None;
 };
+constexpr size_t DescriptorStride = sizeof(Descriptor);
 
 struct Device {
   static Vtbl vtbl;
@@ -261,6 +262,7 @@ struct DescriptorHeap {
   ULONG refs = 1;
   abi::D3D12DescriptorHeapDesc desc{};
   std::vector<Descriptor> descriptors;
+  size_t stride = 0;
   std::weak_ptr<Device> device;
   std::shared_ptr<DescriptorHeap> keeper;
 };
@@ -431,6 +433,17 @@ template <typename T> void track(std::vector<std::weak_ptr<T>> &list, const std:
   list.push_back(item);
 }
 
+bool validHeapType(u32 type) {
+  return type == abi::D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV ||
+         type == abi::D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER ||
+         type == abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV ||
+         type == abi::D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+}
+
+UINT heapIncrement(u32 type) {
+  return validHeapType(type) ? static_cast<UINT>(DescriptorStride) : 0;
+}
+
 Resource *findResource(Device *device, u64 address) {
   if (!device)
     return nullptr;
@@ -458,14 +471,14 @@ DescriptorLoc resolveCpuDescriptor(Device *device, abi::D3D12CpuDescriptorHandle
     return loc;
   for (const auto &weak : device->heaps) {
     auto owner = weak.lock();
-    if (!owner || owner->descriptors.empty())
+    if (!owner || owner->descriptors.empty() || owner->stride == 0)
       continue;
     const size_t base = reinterpret_cast<size_t>(owner->descriptors.data());
     if (handle.ptr < base)
       continue;
     const size_t offset = handle.ptr - base;
-    if (offset % sizeof(Descriptor) == 0) {
-      const size_t index = offset / sizeof(Descriptor);
+    if (offset % owner->stride == 0) {
+      const size_t index = offset / owner->stride;
       if (index < owner->descriptors.size())
         return {&owner->descriptors[index], owner.get(), index};
     }
@@ -699,15 +712,18 @@ HRESULT OV_STDCALL deviceCreateHeap(void *face, const abi::D3D12DescriptorHeapDe
     return E_INVALIDARG;
   *result = nullptr;
   Device *device = as<Device>(face, &Device::vtbl);
-  if (!device || !desc || desc->type != abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV ||
-      desc->numDescriptors == 0 || desc->numDescriptors > 4096 ||
-      desc->flags != abi::D3D12_DESCRIPTOR_HEAP_FLAG_NONE)
+  if (!device || !desc || !validHeapType(desc->type) || desc->numDescriptors == 0 ||
+      desc->numDescriptors > 4096 ||
+      (desc->flags != abi::D3D12_DESCRIPTOR_HEAP_FLAG_NONE &&
+       desc->flags != abi::D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE))
     return E_INVALIDARG;
   if (!pageableIid(iid) && !(iid == abi::IID_ID3D12DescriptorHeap))
     return E_NOINTERFACE;
+  // SHADER_VISIBLE is a CPU-token heap here; no GPU-visible descriptors are produced.
   auto *heap = new DescriptorHeap();
   heap->desc = *desc;
   heap->descriptors.resize(desc->numDescriptors);
+  heap->stride = heapIncrement(desc->type);
   heap->device = device->keeper;
   heap->face = {&DescriptorHeap::vtbl, heap};
   heap->keeper.reset(heap);
@@ -718,7 +734,7 @@ HRESULT OV_STDCALL deviceCreateHeap(void *face, const abi::D3D12DescriptorHeapDe
 
 UINT OV_STDCALL deviceHandleIncrement(void *face, u32 type) {
   (void)face;
-  return type == abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV ? static_cast<UINT>(sizeof(Descriptor)) : 0;
+  return heapIncrement(type);
 }
 
 HRESULT OV_STDCALL deviceCreateResource(void *face, const abi::D3D12HeapProperties *properties,
@@ -847,8 +863,9 @@ void OV_STDCALL deviceCopyDescriptors(void *face, UINT destRanges,
                                       const UINT *sourceCounts, u32 heapType) {
   Device *device = as<Device>(face, &Device::vtbl);
   if (!device || !destStarts || !destCounts || !sourceStarts || !sourceCounts ||
-      heapType != abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV)
+      !validHeapType(heapType))
     return;
+  const size_t stride = heapIncrement(heapType);
   Descriptor *dest = nullptr;
   Descriptor *source = nullptr;
   for (UINT range = 0; range < destRanges; ++range) {
@@ -857,14 +874,14 @@ void OV_STDCALL deviceCopyDescriptors(void *face, UINT destRanges,
     for (UINT i = 0; i < destCounts[range]; ++i) {
       if (!dest) {
         abi::D3D12CpuDescriptorHandle handle = destStarts[range];
-        handle.ptr += static_cast<size_t>(i) * sizeof(Descriptor);
+        handle.ptr += static_cast<size_t>(i) * stride;
         dest = resolveCpuDescriptor(device, handle).entry;
       } else {
         ++dest;
       }
       if (!source) {
         abi::D3D12CpuDescriptorHandle handle = sourceStarts[range];
-        handle.ptr += static_cast<size_t>(i) * sizeof(Descriptor);
+        handle.ptr += static_cast<size_t>(i) * stride;
         source = resolveCpuDescriptor(device, handle).entry;
       } else {
         ++source;
@@ -880,13 +897,14 @@ void OV_STDCALL deviceCopyDescriptorsSimple(void *face, UINT count,
                                             abi::D3D12CpuDescriptorHandle dest,
                                             abi::D3D12CpuDescriptorHandle source, u32 heapType) {
   Device *device = as<Device>(face, &Device::vtbl);
-  if (!device || heapType != abi::D3D12_DESCRIPTOR_HEAP_TYPE_RTV)
+  if (!device || !validHeapType(heapType))
     return;
+  const size_t stride = heapIncrement(heapType);
   for (UINT i = 0; i < count; ++i) {
     abi::D3D12CpuDescriptorHandle d = dest;
     abi::D3D12CpuDescriptorHandle s = source;
-    d.ptr += static_cast<size_t>(i) * sizeof(Descriptor);
-    s.ptr += static_cast<size_t>(i) * sizeof(Descriptor);
+    d.ptr += static_cast<size_t>(i) * stride;
+    s.ptr += static_cast<size_t>(i) * stride;
     Descriptor *to = resolveCpuDescriptor(device, d).entry;
     Descriptor *from = resolveCpuDescriptor(device, s).entry;
     if (to && from)
