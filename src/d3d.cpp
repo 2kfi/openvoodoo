@@ -522,6 +522,7 @@ struct SavedState8 {
   std::shared_ptr<BufferObject> indices;
   DWORD streamStride = 0;
   DWORD baseVertexIndex = 0;
+  DWORD indexFormat = 0;
   Shading shading = Shading::Gouraud;
   bool full = false;
 };
@@ -3114,6 +3115,7 @@ void captureState8(DeviceObject *device, SavedState8 &out, bool full) {
     out.indices = device->indices;
     out.streamStride = device->stride;
     out.baseVertexIndex = device->baseVertexIndex;
+    out.indexFormat = device->indexFormat;
     if (out.texture)
       textureAddRef(&out.texture->face);
     if (out.stream)
@@ -3143,6 +3145,7 @@ void applyState8(DeviceObject *device, const SavedState8 &in) {
     device->indices = in.indices;
     device->stride = in.streamStride;
     device->baseVertexIndex = in.baseVertexIndex;
+    device->indexFormat = in.indexFormat;
     device->d3d8LightEnabled = in.lightEnabled;
     device->d3d8ClipPlanes = in.clipPlanes;
     for (int i = 0; i < 3; ++i)
@@ -3570,6 +3573,25 @@ HRESULT OV_STDCALL deviceGetStreamSource8(void *face, UINT, void **result, UINT 
     *result = &device->stream->face;
     bufferAddRef(*result);
   }
+  return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetIndices8(void *face, void *indices, UINT baseVertexIndex) {
+  DeviceObject *device = asDevice(face);
+  if (!indices) {
+    device->indices.reset();
+    device->indexFormat = 0;
+    device->baseVertexIndex = baseVertexIndex;
+    return S_OK;
+  }
+  if (static_cast<Face *>(indices)->vtbl != &BufferObject::vtbl8)
+    return abi::D3DERR_INVALIDCALL;
+  BufferObject *buffer = asBuffer(indices);
+  if (buffer->version != 8 || (buffer->format != kIndex16 && buffer->format != kIndex32))
+    return abi::D3DERR_INVALIDCALL;
+  device->indices = std::static_pointer_cast<BufferObject>(buffer->keeper);
+  device->indexFormat = buffer->format;
+  device->baseVertexIndex = baseVertexIndex;
   return S_OK;
 }
 
@@ -6078,6 +6100,7 @@ void initVtables() {
   set<77>(DeviceObject::vtbl8, deviceGetVertexShader8);
   set<83>(DeviceObject::vtbl8, deviceSetStreamSource);
   set<84>(DeviceObject::vtbl8, deviceGetStreamSource8);
+  set<85>(DeviceObject::vtbl8, deviceSetIndices8);
   set<86>(DeviceObject::vtbl8, deviceGetIndices8);
   set<3>(DeviceObject::vtbl9, deviceTestCooperativeLevel9);
   set<4>(DeviceObject::vtbl9, deviceAvailableTextureMem9);

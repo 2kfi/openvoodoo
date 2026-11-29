@@ -70,11 +70,15 @@ using StateToken = ov::HRESULT (*)(void *, ov::DWORD *);
 using StateHandle = ov::HRESULT (*)(void *, ov::DWORD);
 using CreateStateBlock = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD *);
 using Draw = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD);
+using DrawIndexed = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD, ov::DWORD,
+                                    ov::DWORD);
 using DrawUP = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, const void *, ov::DWORD);
 using DrawIndexedUP = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD, ov::DWORD, ov::DWORD,
                                       const void *, ov::DWORD, const void *, ov::DWORD);
 using SetStream = ov::HRESULT (*)(void *, ov::UINT, void *, ov::UINT);
+using SetIndices = ov::HRESULT (*)(void *, void *, ov::UINT);
 using GetStream = ov::HRESULT (*)(void *, ov::UINT, void **, ov::UINT *);
+using GetIndices = ov::HRESULT (*)(void *, void **, ov::UINT *);
 using Lock89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void **, ov::DWORD);
 using Unlock = ov::HRESULT (*)(void *);
 using GetBufferType = ov::DWORD (*)(void *);
@@ -349,6 +353,79 @@ void testDrawing(void *device) {
 
   assert(method<SetStream>(device, 83)(device, 0, nullptr, 0) == ov::S_OK);
   assert(method<Release>(vb, 2)(vb) == 0);
+}
+
+void testBoundIndices(void *device) {
+  const ov::DWORD fvf = ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE;
+  Vertex vertices[4] = {{-10, -10, 0, 0xffff0000},
+                        {-1, -1, 0, 0xffff0000},
+                        {1, -1, 0, 0xffff0000},
+                        {0, 1, 0, 0xffff0000}};
+  const ov::u16 indices[3] = {0, 1, 2};
+  ov::Surface *front = ov::d3d::d3d8Backend(device)->frontSurface();
+
+  assert(method<SetShader>(device, 76)(device, fvf) == ov::S_OK);
+  void *vb = nullptr;
+  assert(method<CreateBuffer>(device, 23)(device, sizeof(vertices), 0, fvf, 0, &vb) == ov::S_OK);
+  void *bytes = nullptr;
+  assert(method<Lock89>(vb, 11)(vb, 0, 0, &bytes, 0) == ov::S_OK);
+  std::memcpy(bytes, vertices, sizeof(vertices));
+  assert(method<Unlock>(vb, 12)(vb) == ov::S_OK);
+  assert(method<SetStream>(device, 83)(device, 0, vb, sizeof(Vertex)) == ov::S_OK);
+
+  void *ib = nullptr;
+  assert(method<CreateBuffer>(device, 24)(device, sizeof(indices), 0, 101, 0, &ib) == ov::S_OK);
+  assert(method<Lock89>(ib, 11)(ib, 0, 0, &bytes, 0) == ov::S_OK);
+  std::memcpy(bytes, indices, sizeof(indices));
+  assert(method<Unlock>(ib, 12)(ib) == ov::S_OK);
+  assert(method<SetIndices>(device, 85)(device, ib, 1) == ov::S_OK);
+
+  const auto drawIndexed = method<DrawIndexed>(device, 71);
+  void *bound = nullptr;
+  ov::UINT base = 0;
+  assert(method<GetIndices>(device, 86)(device, &bound, &base) == ov::S_OK);
+  assert(bound == ib && base == 1);
+  assert(method<Release>(bound, 2)(bound) == 1);
+
+  ov::DWORD token = 0;
+  assert(method<CreateStateBlock>(device, 57)(device, ov::abi::D3DSBT_ALL, &token) == ov::S_OK);
+  assert(token != 0);
+
+  clearTarget(device);
+  assert(drawIndexed(device, ov::abi::D3DPT_TRIANGLELIST, 1, 3, 0, 1) == ov::S_OK);
+  assert(front->get(32, 32).r > 0x80);
+
+  assert(method<SetIndices>(device, 85)(device, vb, 0) == ov::abi::D3DERR_INVALIDCALL);
+  bound = nullptr;
+  base = 0;
+  assert(method<GetIndices>(device, 86)(device, &bound, &base) == ov::S_OK);
+  assert(bound == ib && base == 1);
+  assert(method<Release>(bound, 2)(bound) == 2);
+
+  assert(method<SetIndices>(device, 85)(device, nullptr, 7) == ov::S_OK);
+  bound = ib;
+  base = 0;
+  assert(method<GetIndices>(device, 86)(device, &bound, &base) == ov::S_OK);
+  assert(bound == nullptr && base == 7);
+  clearTarget(device);
+  assert(drawIndexed(device, ov::abi::D3DPT_TRIANGLELIST, 1, 3, 0, 1) ==
+         ov::abi::D3DERR_INVALIDCALL);
+
+  assert(method<StateHandle>(device, 54)(device, token) == ov::S_OK);
+  bound = nullptr;
+  base = 0;
+  assert(method<GetIndices>(device, 86)(device, &bound, &base) == ov::S_OK);
+  assert(bound == ib && base == 1);
+  assert(method<Release>(bound, 2)(bound) == 2);
+  clearTarget(device);
+  assert(drawIndexed(device, ov::abi::D3DPT_TRIANGLELIST, 1, 3, 0, 1) == ov::S_OK);
+  assert(front->get(32, 32).r > 0x80);
+
+  assert(method<StateHandle>(device, 56)(device, token) == ov::S_OK);
+  assert(method<SetStream>(device, 83)(device, 0, nullptr, 0) == ov::S_OK);
+  assert(method<SetIndices>(device, 85)(device, nullptr, 0) == ov::S_OK);
+  assert(method<Release>(vb, 2)(vb) == 0);
+  assert(method<Release>(ib, 2)(ib) == 0);
 }
 
 void testStateBlocks(void *device) {
@@ -734,6 +811,7 @@ int main() {
 
   testBackendAndDevice(device);
   testDrawing(device);
+  testBoundIndices(device);
   testStateBlocks(device);
   testResources(device);
   testPrivateData();
