@@ -91,7 +91,7 @@ const char *const kLimitations[] = {
 const StatusCounts kMatrix[] = {
     {"DirectDraw", 198, 82, 97, 19, 0}, {"Direct3D 7", 67, 43, 16, 8, 0},
     {"Direct3D 8", 158, 91, 34, 33, 0}, {"Direct3D 9", 190, 84, 23, 83, 0},
-    {"Direct3D 10", 203, 98, 26, 75, 4}, {"Direct3D 11", 291, 134, 34, 119, 4},
+    {"Direct3D 10", 203, 98, 27, 74, 4}, {"Direct3D 11", 291, 134, 34, 119, 4},
     {"Direct3D 12", 209, 88, 19, 81, 21}, {"Glide", 62, 26, 33, 3, 0},
     {"C ABI", 29, 29, 0, 0, 0}, {"Rust wrapper", 30, 30, 0, 0, 0}};
 

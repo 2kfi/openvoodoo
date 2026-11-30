@@ -282,8 +282,8 @@ void testStatusLabels() {
   const ov::panel::StatusCounts total = ov::panel::statusTotal();
   CHECK(total.total == 1437);
   CHECK(total.implemented == 705);
-  CHECK(total.approximated == 282);
-  CHECK(total.unsupported == 421);
+  CHECK(total.approximated == 283);
+  CHECK(total.unsupported == 420);
   CHECK(total.hardwareOnly == 29);
 }
 

@@ -17,13 +17,13 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | Direct3D 7 | 66 | 1 | 67 | 43 | 16 | 8 | 0 |
 | Direct3D 8 | 157 | 1 | 158 | 91 | 34 | 33 | 0 |
 | Direct3D 9 | 189 | 1 | 190 | 84 | 23 | 83 | 0 |
-| Direct3D 10 | 201 | 2 | 203 | 98 | 26 | 75 | 4 |
+| Direct3D 10 | 201 | 2 | 203 | 98 | 27 | 74 | 4 |
 | Direct3D 11 | 289 | 2 | 291 | 134 | 34 | 119 | 4 |
 | Direct3D 12 | 207 | 2 | 209 | 88 | 19 | 81 | 21 |
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **705** | **282** | **421** | **29** |
+| **Total** | **1304** | **133** | **1437** | **705** | **283** | **420** | **29** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the CPU-side draw shim methods from `7e28ea3` are reflected below, with notes from `docs/FEATURE_MATRIX_DRAW.md`. Evidence line numbers are approximate historical pointers.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
@@ -740,7 +740,7 @@ D3D10 device, DXGI swapchain, buffer, Texture2D, RTV/DSV/SRV and four state-obje
 | D3D10 device | 3 | `VSSetConstantBuffers` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 4 | `PSSetShaderResources` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 5 | `PSSetShader` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
-| D3D10 device | 6 | `PSSetSamplers` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
+| D3D10 device | 6 | `PSSetSamplers` | Approximated | `src/d3d10.cpp:1254` `devicePSSetSamplers` | Stores sampler objects for 16 slots; slot 0 filter and addressU reach BackendState; no texture sampling |
 | D3D10 device | 7 | `VSSetShader` | Unsupported | `src/d3d10.cpp:fillSlots/hstubFor/vstubFor/ustubFor` | Arity-correct stub; no shim behavior |
 | D3D10 device | 8 | `DrawIndexed` | Implemented | `src/d3d10.cpp:1129` `deviceDrawIndexed` | Decodes 16/32-bit indices and draws through Backend; fixed vertex layout and back-buffer RTV only |
 | D3D10 device | 9 | `Draw` | Implemented | `src/d3d10.cpp:1119` `deviceDraw` | Builds vertices from bound slot 0 and draws through Backend; fixed BackendVertex layout only |
@@ -843,7 +843,7 @@ D3D10 device, DXGI swapchain, buffer, Texture2D, RTV/DSV/SRV and four state-obje
 | DXGI swapchain | 5 | `GetPrivateData` | Implemented | `src/d3d10.cpp:1181` `swapChainGetPrivateData` | GUID-keyed CPU-side bytes; absent tag and interface-as-bytes E_FAIL |
 | DXGI swapchain | 6 | `GetParent` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 7 | `GetDevice` | Implemented | `src/d3d10.cpp:856` `swapChainGetDevice` | Returns the owning D3D10 device |
-| DXGI swapchain | 8 | `Present` | Approximated | `src/d3d10.cpp:827` `swapChainPresent` | Calls Backend::present first (E_FAIL without a backend); skips CPU copy on the hardware path and copies to an internal front surface on the offscreen path; no WSI/window output |
+| DXGI swapchain | 8 | `Present` | Approximated | `src/d3d10.cpp:827` `swapChainPresent` | Calls Backend::present first (E_FAIL without a backend); backend-owned path skips the CPU copy, local offscreen path copies to an internal front surface; no WSI/window output |
 | DXGI swapchain | 9 | `GetBuffer` | Implemented | `src/d3d10.cpp:839` `swapChainGetBuffer` | Returns a resource face for the swapchain buffer |
 | DXGI swapchain | 10 | `SetFullscreenState` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 11 | `GetFullscreenState` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
@@ -1036,7 +1036,7 @@ D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV
 | D3D11 immediate context | 11 | `VSSetShader` | Approximated | `src/d3d11.cpp:996` `contextVSSetShader` | Opaque shader binding recorded; no shader execution |
 | D3D11 immediate context | 12 | `DrawIndexed` | Implemented | `src/d3d11.cpp:1188` `contextDrawIndexed` | Decodes 16/32-bit indices and draws through Backend; fixed vertex layout only |
 | D3D11 immediate context | 13 | `Draw` | Implemented | `src/d3d11.cpp:1184` `contextDraw` | Draws bound vertices through Backend; instanced/indirect paths remain stubs |
-| D3D11 immediate context | 14 | `Map` | Implemented | `src/d3d11.cpp:915` `contextMap` | Maps the CPU mirror; not a GPU readback on hardware backends |
+| D3D11 immediate context | 14 | `Map` | Implemented | `src/d3d11.cpp:915` `contextMap` | Maps the CPU mirror only when a front surface is available; no GPU readback or hardware claim |
 | D3D11 immediate context | 15 | `Unmap` | Approximated | `src/d3d11.cpp:940` `contextUnmap` | Backend sync on write maps; read maps use the CPU mirror |
 | D3D11 immediate context | 16 | `PSSetConstantBuffers` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D11 immediate context | 17 | `IASetInputLayout` | Approximated | `src/d3d11.cpp:984` `contextIASetInputLayout` | Stores layout object; vertex decoding remains fixed |
