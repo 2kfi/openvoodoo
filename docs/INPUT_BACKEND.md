@@ -26,22 +26,24 @@ linked into `ov_core`; `tests/test_input_backend.cpp` is registered as
 `ov_input_tests` (ctest name `input`). The tests still inject a fake
 `ov::Backend` and never reference the factories.
 
-## Hardware-preferred selection and software fallback
+## Software selection and reported reason
 
 ```cpp
 ov::BackendKind selected = ov::BackendKind::Software;
 const char *reason = nullptr;
 auto input = ov::input::createBestInputBackend(&selected, &reason);
 if (!input) {
-  // reason comes straight from createBestBackend(); no device was available.
+  // reason comes straight from createBestBackend(); it reports the removed path.
 }
 ```
 
-`createBestInputBackend()` forwards `selected` and `reason` unchanged. Hardware is
-preferred by `createBestBackend()`; when it selects software, `selected` says so.
-`InputBackend::pathName()` returns `"software"` or `"hardware:vulkan"` so callers
-can log the active path, and `readback()` returns `Status::Unsupported` with reason
-`"backend has no CPU front-surface mirror"` on backends without a CPU mirror.
+`createBestInputBackend()` forwards `selected` and `reason` unchanged.
+`createBestBackend()` always selects Software and reports why the removed path
+is unavailable through `reason`. `InputBackend::pathName()` returns `"software"`
+for that backend; the `"hardware:vulkan"` label appears only for an injected
+Vulkan-kind test backend, not a selectable runtime backend. `readback()` returns
+`Status::Unsupported` with reason `"backend has no CPU front-surface mirror"` on
+backends without a CPU mirror.
 
 The fallback that *renders* is opt-in and never chosen by `draw()`, `drawD3D()` or
 `drawGlide()`:

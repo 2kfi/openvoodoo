@@ -8,7 +8,7 @@
 
 OpenVoodoo is an open compatibility layer for legacy graphics APIs. This tree is a small clean-room implementation with an API surface that includes DirectDraw, Direct3D 7/8/9, D3D10/11/12 output shims, Glide 2.x/3.x, configuration, a stable C ABI, and a Rust wrapper. It builds as a C++17 static library and shared library. It is not dgVoodoo2 and makes no equivalence claim.
 
-Wine headers and upstream dgVoodoo2 were used as ABI and signature references only. No upstream source code is included. Public Khronos Vulkan ABI declarations and constants in `include/ov/backend_vulkan_abi.h` are used as ABI facts only; no Khronos implementation code was copied, and no additional license claim is made.
+Wine headers and upstream dgVoodoo2 were used as ABI and signature references only. No upstream source code is included. No third-party binaries are bundled; DXVK prebuilt DLLs are user-supplied and only inspected for presence and PE headers. See `docs/DXVK.md`.
 
 ## Build and test
 
@@ -48,11 +48,11 @@ The C ABI is declared in `include/ov/ov.h`. It covers surface creation, blitting
 
 ## Scope
 
-The rasterizer has a software reference backend and a runtime-loaded Vulkan backend. `libvulkan.so.1` is opened with `dlopen` at runtime, so there is no hard Vulkan link dependency; when no Vulkan device is available, `createBestBackend` falls back to software. Vulkan `Present` targets an offscreen image with explicit readback, not WSI/window presentation.
+The rasterizer uses a software reference backend. There is no in-tree Vulkan backend; `createBestBackend` always selects Software. DXVK prebuilt DLLs can be configured with `OV_DXVK_DIR` or `[dxvk] directory` and are launched explicitly by the user; this tree never loads, bundles or downloads them.
 
 The software rasterizer supports PAL8, L8, RGB555, RGB565, RGB888, and ARGB8888 surfaces, clipping, depth testing, textures, fog, blending, and lighting. COM vtables have the correct sizes and argument counts for the supported interfaces; methods outside the supported subset return `E_NOTIMPL`.
 
-A SwiftShader software ICD can exercise the Vulkan API and offscreen rendering tests when supplied via `VK_ICD_FILENAMES`. No hardware GPU ICD is installed on this test host, so GPU/driver-specific behavior and performance remain unverified.
+No hardware, GPU or WSI validation is claimed. A user-supplied DXVK setup is not validated here; see `docs/DXVK.md` for configuration and explicit launch steps.
 
 See `docs/COVERAGE.md` for implemented areas and limits and `docs/FEATURE_MATRIX.md` for the per-slot/per-export status inventory. Neither claims dgVoodoo2 equivalence. A Windows-first profile editor is in `panel/`; see `panel/README.md` for its build, config format, provenance, and Win32 rationale.
 

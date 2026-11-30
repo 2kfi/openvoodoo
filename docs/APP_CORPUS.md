@@ -31,8 +31,8 @@ behavior of these shims.
   render-target view, topology/viewport/scissor/vertex-buffer/render-target/
   clear/draw commands, close, `ExecuteCommandLists`, map-based pixel checks, a
   `CopyResource` replay, `listState`, backend selection, and the present
-  helper. A local Vulkan-kind backend sink verifies the successful present
-  path without pretending a real Vulkan device exists.
+  helper. A local present sink using the legacy Vulkan enum value verifies
+  the successful present path without a real Vulkan device.
 
 ## Patterns not represented
 
@@ -40,8 +40,9 @@ behavior of these shims.
   multithreaded application behavior.
 - No dgVoodoo2 comparison, captured trace, binary compatibility test, or
   equivalence claim against any external wrapper.
-- No real GPU or Vulkan device. This headless build falls back to Software;
-  the Vulkan-kind object used by the present test is a local recording stub.
+- No real GPU or Vulkan device. Backend selection is always Software; the
+  object used by the present test is a local recording sink carrying the
+  legacy Vulkan enum value.
 - No full DirectDraw coverage: earlier interface vtables, palettes, overlays,
   color-key/alpha blit variants, complex surface loss/restore flows, and
   hardware capability differences are outside this corpus.

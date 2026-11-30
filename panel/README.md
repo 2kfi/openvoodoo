@@ -53,7 +53,7 @@ lfbmirror=true
 abishape=2
 ```
 
-`renderer=1` means Vulkan loaded at runtime; it is an offscreen path, not WSI. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `theme` is `0` light, `1` dark, or `2` follow OS preference (Windows light/dark and high-contrast setting). `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
+`renderer=0` selects Software; `renderer=1` is a legacy recorded value with no runtime effect. `dxvk.directory` (or `OV_DXVK_DIR`) points to user-supplied prebuilt DXVK DLLs that are never loaded or launched by this tree; see `docs/DXVK.md`. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `theme` is `0` light, `1` dark, or `2` follow OS preference (Windows light/dark and high-contrast setting). `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
 
 Save writes a sibling `.tmp` file through the public `ov_config_*` C ABI and then atomically replaces the target with `ReplaceFileW`/`MoveFileExW` on Windows or `rename` elsewhere. The original is preserved and the temp is removed if any step fails; the detailed `Save failed:` message is shown in the status area. Load never truncates the file.
 
@@ -66,10 +66,10 @@ The UI states these limits directly in its Diagnostics status area and About too
 - This panel is not dgVoodoo2 and makes no equivalence claim.
 - Software rasterizer is the fallback, not hardware acceleration.
 - No native Windows runtime validation in this tree; this UI has not been run on Windows here.
-- No hardware, GPU or WSI validation; Vulkan hardware validation deferred / not performed.
-- No hardware GPU ICD is installed on this test host; GPU/driver-specific behavior and performance remain unverified.
-- A SwiftShader software ICD can exercise the Vulkan API and offscreen rendering tests when supplied via `VK_ICD_FILENAMES`.
-- Vulkan Present targets an offscreen image with explicit readback, not WSI/window presentation
+- No hardware, GPU or WSI validation; the in-tree Vulkan runtime has been removed.
+- DXVK DLLs are user-supplied and launched explicitly; no binary is bundled, downloaded, loaded or executed here.
+- DXVK configuration (OV_DXVK_DIR or [dxvk] directory) checks file presence and PE headers only, not real DXVK behavior.
+- Backend selection stays Software; DXVK settings do not change it and imply no equivalence.
 - Hardware-only rows are gaps, not implementations; unsupported/missing slots return E_NOTIMPL.
 - D3D8 is UNVERIFIED: exact ABI parity is not claimed; method names and slots are MinGW-w64-derived.
 - Glide 2.x-shaped ABI is not an exact Glide 3.x ABI: no grDrawVertexArrayContiguous export, partial grGet, simplified software LFB, no WSI/retrace/GPU-visible LFB.
