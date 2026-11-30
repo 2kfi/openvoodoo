@@ -33,7 +33,7 @@ cmake --build build-msvc --config Release
 ctest --test-dir build-msvc -C Release --output-on-failure
 ```
 
-MSVC x64 compile, link, all 13 CTest tests, and `cargo build --release` are verified in GitHub Actions (`windows-latest`) with `cl.exe` 19.52 and `link.exe` 14.52. The CI job uses Ninja with `cl.exe`; the Visual Studio generator above is for local VS 2022 installations. No Windows runtime or GPU validation is claimed.
+MSVC x64 compile, link, all discovered CTest tests, and `cargo build --release` are configured in `.github/workflows/msvc-x64.yml` on `windows-latest` with Ninja and `cl.exe`; the Visual Studio generator above is for local VS 2022 installations. Record a specific workflow run URL/ID and its logs/artifacts before claiming that verification completed. No Windows runtime or GPU validation is claimed.
 
 ## Usage
 

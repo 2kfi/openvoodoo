@@ -50,4 +50,4 @@ Blocked without explicit human authorization: `git push`, `git tag`, GitHub Rele
 
 ## Validation limits
 
-CI evidence is MSVC x64 compile and link, all 13 CTest targets, a Rust release build, and MinGW PE export inspection. It does not validate Windows runtime behavior, GPU or driver behavior, WSI, or window presentation. SwiftShader is a software ICD, and offscreen readback is not WSI. Fake-backend unit tests prove routing and state translation only. These artifacts make no dgVoodoo2 equivalence claim.
+CI evidence is MSVC x64 compile and link, all discovered CTest targets, a Rust release build, and MinGW PE export inspection. The Linux `portable-verify` job in the same workflow runs `scripts/verify.sh` and `scripts/check_windows_exports.sh`. It does not validate Windows runtime behavior, GPU or driver behavior, WSI, or window presentation. SwiftShader is a software ICD, and offscreen readback is not WSI. Fake-backend unit tests prove routing and state translation only. These artifacts make no dgVoodoo2 equivalence claim.

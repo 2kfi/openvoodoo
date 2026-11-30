@@ -67,7 +67,7 @@ The UI states these limits directly in its Diagnostics status area and About too
 - Software rasterizer is the fallback, not hardware acceleration.
 - No native Windows runtime validation in this tree; this UI has not been run on Windows here.
 - No hardware, GPU or WSI validation; the in-tree Vulkan runtime has been removed.
-- DXVK DLLs are user-supplied and launched explicitly; no binary is bundled, downloaded, loaded or executed here.
+- DXVK DLLs are user-supplied; copying and launching are your actions outside this library. This tree does not bundle, download, copy, load or execute DXVK DLLs. Other system-library loading and the OpenGL loader are separate.
 - DXVK configuration (OV_DXVK_DIR or [dxvk] directory) checks file presence and PE headers only, not real DXVK behavior.
 - Backend selection stays Software; DXVK settings do not change it and imply no equivalence.
 - Hardware-only rows are gaps, not implementations; unsupported/missing slots return E_NOTIMPL.
