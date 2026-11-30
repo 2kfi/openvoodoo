@@ -186,7 +186,7 @@ std::vector<Rasterizer::ClippedVertex> Rasterizer::clipHomogeneous(
     const std::vector<CV> &input) const {
   constexpr float epsilon = 1e-5f;
   return clipBy(input, [](const CV &v) { return v.position.w; },
-                [](const CV &) { return epsilon; });
+                [epsilon](const CV &) { return epsilon; });
 }
 
 std::vector<Rasterizer::ClippedVertex> Rasterizer::clipScreen(
