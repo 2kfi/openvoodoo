@@ -45,8 +45,7 @@ fn main() {
                 .arg("/I")
                 .arg(&include)
                 .arg(source)
-                .arg("/Fo")
-                .arg(&object)
+                .arg(format!("/Fo{}", object.display()))
                 .status()
                 .unwrap()
         } else {
