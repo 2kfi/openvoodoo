@@ -1355,8 +1355,8 @@ HRESULT OV_STDCALL contextClearRenderTargetView(void *face, void *viewFace, cons
   const Color clearColor{colorByte(color[0]), colorByte(color[1]), colorByte(color[2]),
                          colorByte(color[3])};
   const HRESULT status = asHresult(context->device->backend->clear(clearColor, 1.0f));
-  // Hardware backends own their output target; only the in-shim software
-  // fallback needs the offscreen RTV mirror updated after a clear.
+  // Only the local software path keeps offscreen CPU surfaces that must follow
+  // Backend::clear; non-local backends own their output target.
   if (status == S_OK && context->device->localBackend && view->resource->surface) {
     Surface *target = context->device->backend->frontSurface();
     if (target && view->resource->surface != target)
@@ -1746,7 +1746,7 @@ BackendSelection selectBackend(u32 driverType) {
     std::unique_ptr<Backend> backend = g_testSelector(driverType, &localPath);
     if (!backend) {
       g_lastSelectedKind = BackendKind::Software;
-      g_lastReason = nullptr;
+      g_lastReason = "test selector returned null; using local software backend";
       return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
     }
     g_lastSelectedKind = backend->kind();
@@ -1755,7 +1755,7 @@ BackendSelection selectBackend(u32 driverType) {
   }
   if (driverType == abi11::D3D_DRIVER_TYPE_SOFTWARE) {
     g_lastSelectedKind = BackendKind::Software;
-    g_lastReason = nullptr;
+    g_lastReason = "D3D_DRIVER_TYPE_SOFTWARE; using local software backend";
     return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
   }
   BackendKind selected = BackendKind::Software;
@@ -1783,9 +1783,12 @@ Status initializeDevice(DeviceObject *device, int width, int height) {
   const Status status = initOneBackend(device, width, height);
   if (status == Status::Ok || device->localBackend)
     return status;
-  // A selected backend that cannot initialize is the only production fallback.
+  // A selected backend that cannot initialize is the only production fallback;
+  // report the fallback kind rather than the backend that failed to initialize.
   device->backend.reset(new SoftwareBackend());
   device->localBackend = true;
+  g_lastSelectedKind = BackendKind::Software;
+  g_lastReason = "Backend::initialize failed; using local software backend";
   return initOneBackend(device, width, height);
 }
 

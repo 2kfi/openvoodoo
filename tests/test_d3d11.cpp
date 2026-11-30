@@ -35,9 +35,9 @@ constexpr ov::Guid kAbsentTag = {0x6f3ec719, 0x3735, 0x42cc, {0x80, 0x63, 0x65, 
 static_assert(kDebugNameTag.data1 == 0x429b8c22 && kDecoderTag.data1 == 0xee27417f &&
               kAbsentTag.data1 == 0x6f3ec719, "SDK private-data GUID literals");
 
-enum class TestMode { ForceFallback, SoftwareBackend, HardwareBackend, RealFallback, InitFailure };
+enum class TestMode { ForceFallback, SoftwareBackend, VulkanBackend, RealFallback, InitFailure };
 
-TestMode g_mode = TestMode::HardwareBackend;
+TestMode g_mode = TestMode::VulkanBackend;
 
 struct FakeBackend final : ov::Backend {
   explicit FakeBackend(ov::BackendKind backendKind, bool failInitialize = false)
@@ -186,12 +186,12 @@ std::unique_ptr<ov::Backend> testBackendSelector(u32, bool *localPath) {
     *localPath = false; // the real backend owns presentation
     return backend;
   }
-  const bool hardware = g_mode == TestMode::HardwareBackend;
+  const bool vulkanKind = g_mode == TestMode::VulkanBackend;
   const ov::BackendKind kind =
-      hardware ? ov::BackendKind::Vulkan : ov::BackendKind::Software;
+      vulkanKind ? ov::BackendKind::Vulkan : ov::BackendKind::Software;
   auto backend = std::make_unique<FakeBackend>(kind);
   g_fake = backend.get();
-  *localPath = !hardware;
+  *localPath = !vulkanKind;
   return backend;
 }
 
@@ -384,8 +384,8 @@ void testAbiAndExports() {
   assert(!ovtest::hasExport("_ZN2ov16D3D11CreateDeviceEPvjPvjPKjjjPPvPjPS0_"));
 }
 
-void testHardwareResourcesAndState() {
-  injectBackend(TestMode::HardwareBackend);
+void testInjectedVulkanResourcesAndState() {
+  injectBackend(TestMode::VulkanBackend);
   const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
   void *device = nullptr;
   void *context = nullptr;
@@ -393,6 +393,7 @@ void testHardwareResourcesAndState() {
   assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
                               A::D3D11_SDK_VERSION, &device, &level, &context) == ov::S_OK);
   assert(g_fake != nullptr && g_fake->kind() == ov::BackendKind::Vulkan);
+  assert(std::strcmp(ov::backendKindName(g_fake->kind()), "Vulkan") == 0);
   assert(g_fake->saveCalls >= 1);
   assert(level == A::D3D_FEATURE_LEVEL_11_0);
   assertVtable(device, 43);
@@ -604,7 +605,7 @@ void testHardwareResourcesAndState() {
 }
 
 void testDeviceExceptionMode() {
-  injectBackend(TestMode::HardwareBackend);
+  injectBackend(TestMode::VulkanBackend);
   const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
   const u32 creationFlags = A::D3D11_CREATE_DEVICE_SINGLETHREADED;
   void *device = nullptr;
@@ -700,7 +701,7 @@ void checkPrivateDataSlots(const PrivateSlots &slots) {
 }
 
 void testPrivateData() {
-  injectBackend(TestMode::HardwareBackend);
+  injectBackend(TestMode::VulkanBackend);
   const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
   void *device = nullptr;
   void *context = nullptr;
@@ -878,8 +879,8 @@ void testSwapChainSdkVtableOrder(void *swap, void *device) {
          ov::E_INVALIDARG);
 }
 
-void testHardwarePresentPath() {
-  injectBackend(TestMode::HardwareBackend);
+void testInjectedVulkanPresentPath() {
+  injectBackend(TestMode::VulkanBackend);
   A::SwapChainDesc desc{};
   desc.bufferDesc.width = 64;
   desc.bufferDesc.height = 64;
@@ -905,13 +906,16 @@ void testHardwarePresentPath() {
   assert(method<Clear>(context, 50)(context, rtv, blue) == ov::S_OK);
   assert(g_fake->clearCalls == 1);
   assert(g_fake->presentCalls == 0);
-  // MirroringBackend exposes a CPU mirror for legacy Map(READ) even on Vulkan,
-  // so frontSurface() may be called during swapchain setup.
+  // Injected Vulkan-kind backend, not hardware evidence: no CPU surface is
+  // exposed, so Present must not swap or mirror pixels through ov::Surface.
   const int frontSurfaceCallsBeforePresent = g_fake->frontSurfaceCalls;
-  assert(frontSurfaceCallsBeforePresent >= 0);
+  assert(frontSurfaceCallsBeforePresent == 1); // swapchain backbuffer setup only
+  A::MappedSubresource noMirror{};
+  assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &noMirror) ==
+         ov::E_INVALIDARG);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
   assert(g_fake->presentCalls == 1);
-  assert(g_fake->frontSurfaceCalls >= frontSurfaceCallsBeforePresent);
+  assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
@@ -936,6 +940,9 @@ void testSoftwareFallbackPixels() {
                                           0, A::D3D11_SDK_VERSION, &desc, &swap, &device, &level,
                                           &context) == ov::S_OK);
   assert(g_fake == nullptr); // optional factory absent: in-shim software backend
+  assert(ov::d3d11::lastSelectedKindForTests() == ov::BackendKind::Software);
+  const char *selectorReason = ov::d3d11::lastBackendReasonForTests();
+  assert(selectorReason != nullptr && std::strstr(selectorReason, "test selector") != nullptr);
   void *back = nullptr;
   assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
   void *rtv = nullptr;
@@ -1006,6 +1013,7 @@ void testSoftwarePresentPathWithFake() {
                                            nullptr, 0, A::D3D11_SDK_VERSION, &desc, &swap, &device,
                                            &level, &context) == ov::S_OK);
   assert(g_fake != nullptr && g_fake->kind() == ov::BackendKind::Software);
+  assert(std::strcmp(ov::backendKindName(g_fake->kind()), "Software") == 0);
   void *back = nullptr;
   assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
   void *rtv = nullptr;
@@ -1013,10 +1021,12 @@ void testSoftwarePresentPathWithFake() {
   const float red[4] = {1, 0, 0, 1};
   assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
   assert(g_fake->clearCalls == 1);
-  assert(g_fake->frontSurfaceCalls > 0);
+  const int frontSurfaceCallsBeforePresent = g_fake->frontSurfaceCalls;
+  assert(frontSurfaceCallsBeforePresent == 2); // swapchain backbuffer setup and clear mirror check
   assert(g_fake->presentCalls == 0);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
-  assert(g_fake->presentCalls == 0); // software path swaps Surfaces, not Backend::present
+  assert(g_fake->presentCalls == 0); // local software path swaps Surfaces, not Backend::present
+  assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent + 1); // Present reads the target
   A::MappedSubresource mapped{};
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
   auto *pixels = static_cast<u8 *>(mapped.data);
@@ -1047,6 +1057,10 @@ void testRealBackendFallback() {
                                            nullptr, 0, A::D3D11_SDK_VERSION, &desc, &swap, &device,
                                            &level, &context) == ov::S_OK);
   assert(g_realBackend != nullptr);
+  std::fprintf(stderr,
+               "skip d3d11 hardware-GPU/WSI present checks: backend kind %s proves routing only; "
+               "ICD type and window output are not verified\n",
+               ov::backendKindName(g_realSelected));
   if (g_realSelected == ov::BackendKind::Software) {
     assert(g_realReason != nullptr && std::strstr(g_realReason, "Vulkan") != nullptr);
     assert(g_realBackend->kind() == ov::BackendKind::Software);
@@ -1074,7 +1088,8 @@ void testRealBackendFallback() {
   } else {
     assert(g_realSelected == ov::BackendKind::Vulkan);
     std::fprintf(stderr,
-                 "skip d3d11 real-backend Map(READ) checks: Vulkan backend does not expose CPU readback\n");
+                 "skip d3d11 real-backend Map(READ) checks: Vulkan-kind backend exposes no CPU "
+                 "readback; a software ICD is not hardware evidence\n");
   }
 
   const ov::Vertex tri[] = {vertex(-0.75f, -0.75f, 0, 0xffff0000),
@@ -1111,14 +1126,10 @@ void testRealBackendFallback() {
     const size_t center = 32 * static_cast<size_t>(front->pitch()) + 32 * 4;
     assert(pixels[center + 2] == 0xff);
   } else {
-    // Vulkan path: present is handled by the backend; frontSurface() may be a
-    // CPU mirror (MirroringBackend) or null on pure hardware. Map(READ) above
-    // already verified the rendered pixels through the shim mirror.
-    if (front != nullptr && front->valid()) {
-      const u8 *pixels = front->pixels();
-      const size_t center = 32 * static_cast<size_t>(front->pitch()) + 32 * 4;
-      assert(pixels[center + 2] == 0xff);
-    }
+    // Vulkan-kind path: present is backend-owned and frontSurface() is null;
+    // no CPU pixel check is possible here. MirroringBackend wraps only
+    // BackendKind::Software, so a software ICD does not create a CPU mirror.
+    assert(front == nullptr);
   }
 
   assert(method<Ref>(vb, 2)(vb) == 0);
@@ -1146,6 +1157,9 @@ void testInitializeFailureFallback() {
   assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
                                            nullptr, 0, A::D3D11_SDK_VERSION, &desc, &swap, &device,
                                            &level, &context) == ov::S_OK);
+  assert(ov::d3d11::lastSelectedKindForTests() == ov::BackendKind::Software);
+  const char *fallbackReason = ov::d3d11::lastBackendReasonForTests();
+  assert(fallbackReason != nullptr && std::strstr(fallbackReason, "initialize") != nullptr);
   void *back = nullptr;
   assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
   void *rtv = nullptr;
@@ -1166,6 +1180,23 @@ void testInitializeFailureFallback() {
   assert(method<Ref>(rtv, 2)(rtv) == 0);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+void testSoftwareDriverTypeSelection() {
+  useProductionBackend();
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_SOFTWARE, nullptr, 0, levels, 1,
+                               A::D3D11_SDK_VERSION, &device, &level, &context) == ov::S_OK);
+  assert(ov::d3d11::lastSelectedKindForTests() == ov::BackendKind::Software);
+  const char *reason = ov::d3d11::lastBackendReasonForTests();
+  assert(reason != nullptr && std::strstr(reason, "D3D_DRIVER_TYPE_SOFTWARE") != nullptr);
+  assertVtable(device, 43);
+  assertVtable(context, 115);
   assert(method<Ref>(context, 2)(context) == 0);
   assert(method<Ref>(device, 2)(device) == 0);
 }
@@ -1193,6 +1224,12 @@ void testProductionFactorySelection() {
   } else {
     assert(selected == ov::BackendKind::Vulkan);
   }
+  std::fprintf(stderr, "d3d11 production backend kind: %s\n", ov::backendKindName(selected));
+  if (reason)
+    std::fprintf(stderr, "d3d11 backend rejection reason: %s\n", reason);
+  std::fprintf(stderr,
+               "skip d3d11 hardware-GPU/WSI present checks: backend kind and CPU mirror do not "
+               "prove an ICD type or window output\n");
 
   void *back = nullptr;
   assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
@@ -1214,7 +1251,8 @@ void testProductionFactorySelection() {
   } else {
     assert(selected == ov::BackendKind::Vulkan);
     std::fprintf(stderr,
-                 "skip d3d11 production Map(READ) checks: Vulkan backend does not expose CPU readback\n");
+                 "skip d3d11 production Map(READ) checks: Vulkan-kind backend exposes no CPU "
+                 "readback; a software ICD is not hardware evidence\n");
   }
 
   const ov::Vertex tri[] = {vertex(-0.75f, -0.75f, 0, 0xffff0000),
@@ -1251,9 +1289,8 @@ void testProductionFactorySelection() {
       assert(postPixels[0] == 0 && postPixels[1] == 0 && postPixels[2] == 0 &&
              postPixels[3] == 0xff);
     } else {
-      // Vulkan path: Present is handled by the backend. CPU readback remains
-      // available through the shim mirror; post-present backbuffer contents are
-      // backend-defined, so only verify the mirror is readable.
+      // Current Vulkan-kind backends cannot reach here: Map(READ) needs a CPU
+      // surface. If one exposes one, only mapping validity is checked.
       assert(mapped.rowPitch >= 256 && postPixels != nullptr);
     }
     assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
@@ -1271,14 +1308,15 @@ void testProductionFactorySelection() {
 
 int main() {
   testAbiAndExports();
-  testHardwareResourcesAndState();
+  testInjectedVulkanResourcesAndState();
   testDeviceExceptionMode();
   testPrivateData(); // CPU-side shim store, not backend/driver private data
-  testHardwarePresentPath();
+  testInjectedVulkanPresentPath();
   testSoftwareFallbackPixels();
   testSoftwarePresentPathWithFake();
   testRealBackendFallback();
   testInitializeFailureFallback();
+  testSoftwareDriverTypeSelection();
   testProductionFactorySelection();
   return 0;
 }

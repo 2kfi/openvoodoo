@@ -13,23 +13,29 @@ below.
   `ov::createBestBackend(&selected, &reason)` at device creation. The returned
   backend owns buffers, textures, state, clear, draw and present whenever its
   `initialize` succeeds. A null factory result or a failed `initialize` is the
-  only production fallback to the in-shim `SoftwareBackend`.
+  only production fallback to the in-shim `SoftwareBackend`. The test-only
+  diagnostics then report `BackendKind::Software` with an explicit fallback
+  reason instead of the kind that failed to initialize.
 - `D3D_DRIVER_TYPE_SOFTWARE` still selects the in-shim `SoftwareBackend`, which
-  implements `ov::Backend` on top of `Rasterizer`/`Surface`.
+  implements `ov::Backend` on top of `Rasterizer`/`Surface`; diagnostics report
+  `D3D_DRIVER_TYPE_SOFTWARE; using local software backend`.
 - On this ICD-less host the factory selects `BackendKind::Software` and reports
   a Vulkan rejection reason. Tests assert the `Vulkan` substring and the
-  selected kind without hard-coding VkResult values. No hardware present path is
-  claimed here.
+  selected kind without hard-coding VkResult values. `BackendKind::Vulkan` is an
+  API kind: a SwiftShader software ICD can satisfy it and is never reported as
+  a hardware GPU. No hardware present path is claimed here.
 - `ov::d3d11::setBackendSelectorForTests` remains the only test-only override.
   It does not redefine any `ov::*` factory. A null selector restores production
-  behavior; a selector returning `nullptr` forces the in-shim fallback.
+  behavior; a selector returning `nullptr` forces the in-shim fallback and
+  reports a test-selector fallback reason.
 - `D3D11CreateDeviceAndSwapChain` re-calls `Backend::initialize` with the
   swapchain size and falls back to the in-shim backend if that call fails.
 - Backend-owned Vulkan path (`localPath == false`, `kind() == Vulkan`):
   `IDXGISwapChain::Present` calls `Backend::present()` only. It does not call
   `frontSurface()`, swap `Surface` objects or copy pixels through `ov::Surface`.
-  Such a backend may have no CPU memory; `Map(READ)` on the swapchain backbuffer
-  is not available on this path.
+  Such a backend has no CPU memory in this tree; `Map(READ)` on the swapchain
+  backbuffer is not available on this path, including when the Vulkan ICD is
+  SwiftShader.
 - Backend-owned software path (a real factory software fallback or a real
   software backend injected by the test hook): `Present` calls
   `Backend::present()` first, then advances the CPU mirror. `Backend` exposes no
@@ -49,7 +55,7 @@ below.
 | --- | --- |
 | Buffers | CPU byte vector plus `Backend::createBuffer`/`updateBuffer` handle. `Map(WRITE_DISCARD)`, `Map(WRITE)` and `UpdateSubresource` sync the handle on unmap/call. |
 | Textures | Single ARGB8888 2D texture, mip 0, array size 1, sample count 1; `Backend::createTexture`/`updateTexture`. |
-| `Map(READ)` on the swapchain backbuffer | Explicit CPU mirror: local software backends expose their render surface; a selected software backend's commands are replayed into an in-shim mirror because `Backend` has no readback API. Tests check red clear, drawn triangle center, and the post-`Present` front buffer. Unavailable for Vulkan backends with no CPU memory. |
+| `Map(READ)` on the swapchain backbuffer | Explicit CPU mirror: local software backends expose their render surface; a selected software backend's commands are replayed into an in-shim mirror because `Backend` has no readback API. Tests check red clear, drawn triangle center, and the post-`Present` front buffer. Unavailable on Vulkan-kind paths whose `frontSurface()` is null; this is not GPU readback and is not hardware evidence. |
 | RTV / SRV / DSV | Views hold the resource and its backend handle; SRV binds `BackendState.texture` through `PSSetShaderResources`. |
 | Blend state | `D3D11_BLEND_DESC` -> `BackendState.blend` (alpha, additive, multiply, none). Blend factor and per-target masks are not applied. |
 | Depth-stencil state | `DepthEnable` / `DepthWriteMask` -> `BackendState.depthTest` / `depthWrite`. Stencil ops are not applied. |
@@ -137,8 +143,9 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
   quality levels for count 1 and rejects higher counts.
 - Swapchain buffer count other than 1 is not validated against multiple
   buffers; only buffer 0 is exposed through `GetBuffer`.
-- `Map(READ)` returns the CPU mirror. On hardware backends this mirror is not
-  a GPU readback and may be stale; `frontSurface()` may be null.
+- `Map(READ)` returns the CPU mirror only when the selected backend's
+  `frontSurface()` is non-null. This is not GPU readback and may be stale;
+  Vulkan-kind backends return null, including SwiftShader ICD runs.
 - Blend factor, per-render-target blend masks, sampler border/LOD/anisotropy,
   fill mode, depth bias and format-specific texture formats are ignored.
 - The software backend is synchronous; `Flush` only re-applies backend state,
@@ -159,10 +166,19 @@ clang++ -std=c++17 -Wall -Wextra -Wpedantic -rdynamic -Iinclude \
   /tmp/opencode/test_d3d11-clang
 ```
 
-It uses `ov::d3d11::setBackendSelectorForTests` to inject a `FakeBackend` for
-hardware and software present paths, forces the in-shim fallback through the
-same hook, and separately checks the real `ov::createBestBackend` fallback plus
-actual clear/draw/present pixels in this headless build. Private-data checks use
-SDK-literal GUIDs from `d3dcommon.h`/`d3d11.h`, cover device, context,
+It uses `ov::d3d11::setBackendSelectorForTests` to inject a `FakeBackend` with
+explicit `BackendKind::Vulkan` or `BackendKind::Software` kinds; the
+Vulkan-kind case proves routing only, not hardware execution. Tests check that
+the Vulkan-kind path calls `Backend::present()` without touching
+`frontSurface()` or a CPU mirror, that the local software path swaps `Surface`
+objects without calling `Backend::present()`, that a forced fallback and an
+`initialize` failure report `BackendKind::Software` with their reasons, and that
+`D3D_DRIVER_TYPE_SOFTWARE` never selects a Vulkan kind. State-setter tests
+assert translation into `BackendState`, save/restore on `ClearState`, and
+clear/draw routing; pixel tests cover red clear, the drawn triangle center and
+the post-`Present` front buffer. The real `ov::createBestBackend` fallback is
+checked separately, with conditional `Map(READ)` and front-surface pixel checks.
+Hardware-GPU/WSI checks are skipped with printed reasons. Private-data checks
+use SDK-literal GUIDs from `d3dcommon.h`/`d3d11.h`, cover device, context,
 swapchain, resources, views and all state/layout/shader/query objects, and
 verify CPU-side shim storage rather than backend or driver private data.
