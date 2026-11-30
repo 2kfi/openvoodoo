@@ -1,6 +1,7 @@
 #pragma once
 
 #include "win32_abi.h"
+#include <cstddef>
 
 namespace ov {
 namespace abi {
@@ -32,6 +33,8 @@ constexpr u32 D3DFMT_X1R5G5B5 = 25;
 constexpr u32 D3DDEVTYPE_HAL = 1;
 constexpr u32 D3DDEVTYPE_REF = 2;
 constexpr u32 D3DCREATE_SOFTWARE_VERTEXPROCESSING = 0x00000020;
+constexpr u32 D3DENUM_NO_WHQL_LEVEL = 0x00000002;
+constexpr u32 D3DMULTISAMPLE_NONE = 0;
 
 constexpr u32 D3DTS_VIEW = 2;
 constexpr u32 D3DTS_PROJECTION = 3;
@@ -79,6 +82,29 @@ struct D3DDisplayMode {
   u32 refreshRate;
   u32 format;
 };
+
+// D3DADAPTER_IDENTIFIER8 (MAX_DEVICE_IDENTIFIER_STRING == 512); x86_64 LARGE_INTEGER alignment.
+struct D3DAdapterIdentifier8 {
+  char driver[512];
+  char description[512];
+  alignas(8) u64 driverVersion;
+  u32 vendorId;
+  u32 deviceId;
+  u32 subSysId;
+  u32 revision;
+  Guid deviceIdentifier;
+  u32 whqlLevel;
+};
+static_assert(sizeof(D3DAdapterIdentifier8) == 1072, "D3DADAPTER_IDENTIFIER8 x64 size");
+static_assert(offsetof(D3DAdapterIdentifier8, driver) == 0, "D3DADAPTER_IDENTIFIER8 driver");
+static_assert(offsetof(D3DAdapterIdentifier8, description) == 512, "D3DADAPTER_IDENTIFIER8 description");
+static_assert(offsetof(D3DAdapterIdentifier8, driverVersion) == 1024, "D3DADAPTER_IDENTIFIER8 version");
+static_assert(offsetof(D3DAdapterIdentifier8, vendorId) == 1032, "D3DADAPTER_IDENTIFIER8 vendor");
+static_assert(offsetof(D3DAdapterIdentifier8, deviceId) == 1036, "D3DADAPTER_IDENTIFIER8 device");
+static_assert(offsetof(D3DAdapterIdentifier8, subSysId) == 1040, "D3DADAPTER_IDENTIFIER8 subsystem");
+static_assert(offsetof(D3DAdapterIdentifier8, revision) == 1044, "D3DADAPTER_IDENTIFIER8 revision");
+static_assert(offsetof(D3DAdapterIdentifier8, deviceIdentifier) == 1048, "D3DADAPTER_IDENTIFIER8 GUID");
+static_assert(offsetof(D3DAdapterIdentifier8, whqlLevel) == 1064, "D3DADAPTER_IDENTIFIER8 WHQL");
 
 struct D3DViewport {
   u32 x;
