@@ -36,7 +36,7 @@ The software rasterizer supports PAL8, L8, RGB555, RGB565, RGB888, and ARGB8888 
 
 A SwiftShader software ICD can exercise the Vulkan API and offscreen rendering tests when supplied via `VK_ICD_FILENAMES`. No hardware GPU ICD is installed on this test host, so GPU/driver-specific behavior and performance remain unverified.
 
-See `docs/COVERAGE.md` for implemented areas and limits and `docs/FEATURE_MATRIX.md` for the per-slot/per-export status inventory. Neither claims dgVoodoo2 equivalence.
+See `docs/COVERAGE.md` for implemented areas and limits and `docs/FEATURE_MATRIX.md` for the per-slot/per-export status inventory. Neither claims dgVoodoo2 equivalence. A Windows-first profile editor is in `panel/`; see `panel/README.md` for its build, config format, provenance, and Win32 rationale.
 
 ## License
 
