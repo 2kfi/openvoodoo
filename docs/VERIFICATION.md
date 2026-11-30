@@ -25,7 +25,8 @@ scripts/verify.sh --quick    # same, but skips ASan/UBSan build and test
 cross-compiles `libopenvoodoo.dll` with MinGW and inspects the PE export table
 against `scripts/expected_exports.txt`. This is cross-compilation and export
 inspection only; it does not run the DLL on Windows or exercise a runtime/GPU
-path.
+path. MSVC x64 source support is not gated locally (no MSVC host here), and
+MSVC x86/Win32 is unsupported: CMake rejects it at configure time.
 
 Each check prints `PASS` or `FAIL` as it completes. A failing check prints its captured log.
 The script continues through all checks, prints a summary, and exits nonzero if any check

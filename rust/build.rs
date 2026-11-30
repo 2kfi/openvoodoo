@@ -15,47 +15,85 @@ fn main() {
 
     println!("cargo:rerun-if-env-changed=CXX");
     println!("cargo:rerun-if-env-changed=AR");
-    let cxx = env::var("CXX").unwrap_or_else(|_| "g++".into());
+    let msvc = matches!(env::var("CARGO_CFG_TARGET_ENV").as_deref(), Ok("msvc"));
+    let (default_cxx, default_ar) = if msvc {
+        ("cl.exe", "lib.exe")
+    } else {
+        ("g++", "ar")
+    };
+    let cxx = env::var("CXX").unwrap_or_else(|_| default_cxx.into());
     let mut cxx_parts = cxx.split_whitespace();
-    let cxx = cxx_parts.next().unwrap_or("g++").to_owned();
+    let cxx = cxx_parts.next().unwrap_or(default_cxx).to_owned();
     let cxx_args: Vec<String> = cxx_parts.map(str::to_owned).collect();
-    let ar = env::var("AR").unwrap_or_else(|_| "ar".into());
+    let ar = env::var("AR").unwrap_or_else(|_| default_ar.into());
     let mut ar_parts = ar.split_whitespace();
-    let ar = ar_parts.next().unwrap_or("ar").to_owned();
+    let ar = ar_parts.next().unwrap_or(default_ar).to_owned();
     let ar_args: Vec<String> = ar_parts.map(str::to_owned).collect();
 
     let mut objects = Vec::new();
     for source in &sources {
-        let object = out.join(source.file_stem().unwrap()).with_extension("o");
-        let status = Command::new(&cxx)
-            .args(&cxx_args)
-            .args(["-std=c++17", "-O2", "-fPIC", "-I"])
-            .arg(&include)
-            .arg("-c")
-            .arg(source)
-            .arg("-o")
-            .arg(&object)
-            .status()
-            .unwrap();
+        let stem = source.file_stem().unwrap();
+        let object = if msvc {
+            out.join(stem).with_extension("obj")
+        } else {
+            out.join(stem).with_extension("o")
+        };
+        let status = if msvc {
+            Command::new(&cxx)
+                .args(&cxx_args)
+                .args(["/nologo", "/std:c++17", "/O2", "/EHsc", "/MD", "/c"])
+                .arg(format!("/I\"{}\"", include.display()))
+                .arg(source)
+                .arg(format!("/Fo\"{}\"", object.display()))
+                .status()
+                .unwrap()
+        } else {
+            Command::new(&cxx)
+                .args(&cxx_args)
+                .args(["-std=c++17", "-O2", "-fPIC", "-I"])
+                .arg(&include)
+                .arg("-c")
+                .arg(source)
+                .arg("-o")
+                .arg(&object)
+                .status()
+                .unwrap()
+        };
         assert!(status.success(), "failed to compile {}", source.display());
         objects.push(object);
         println!("cargo:rerun-if-changed={}", source.display());
     }
 
-    let archive = out.join("libov_core.a");
+    let archive = if msvc {
+        out.join("ov_core.lib")
+    } else {
+        out.join("libov_core.a")
+    };
     let _ = fs::remove_file(&archive);
-    let status = Command::new(&ar)
-        .args(&ar_args)
-        .arg("rcs")
-        .arg(&archive)
-        .args(&objects)
-        .status()
-        .unwrap();
+    let status = if msvc {
+        Command::new(&ar)
+            .args(&ar_args)
+            .arg("/nologo")
+            .arg(format!("/OUT:\"{}\"", archive.display()))
+            .args(&objects)
+            .status()
+            .unwrap()
+    } else {
+        Command::new(&ar)
+            .args(&ar_args)
+            .arg("rcs")
+            .arg(&archive)
+            .args(&objects)
+            .status()
+            .unwrap()
+    };
     assert!(status.success(), "failed to create {}", archive.display());
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=ov_core");
-    println!("cargo:rustc-link-lib=stdc++");
+    if !msvc {
+        println!("cargo:rustc-link-lib=stdc++");
+    }
     println!("cargo:rerun-if-changed={}", src.display());
     println!("cargo:rerun-if-changed={}", include.display());
 }

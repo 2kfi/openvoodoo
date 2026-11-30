@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.16)
 project(openvoodoo LANGUAGES CXX VERSION 0.1.0)
 
+if(MSVC AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR
+    "MSVC Win32/x86 is unsupported: 32-bit ABI layout assertions and "
+    "undecorated stdcall export aliases are not implemented. Configure with -A x64.")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

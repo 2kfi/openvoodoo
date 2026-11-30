@@ -15,7 +15,9 @@ ctest --test-dir build --output-on-failure
 cd rust && cargo test
 ```
 
-The CMake build produces `build/libov_core.a` and `build/libopenvoodoo.so`; on Windows the shared library is `openvoodoo.dll`. The shared library exports `DirectDrawCreate`, `DirectDrawCreateEx`, `DirectDrawCreateClipper`, `Direct3DCreate7`, `Direct3DCreate8`, `Direct3DCreate9`, the D3D10/11/12 creation entry points, the Glide 2.x/3.x entry points, and the `ov_*` C ABI.
+The CMake build produces `build/libov_core.a` and `build/libopenvoodoo.so`. On Windows, MSVC produces `openvoodoo.dll` while MinGW-w64 cross builds produce `libopenvoodoo.dll`. The shared library exports `DirectDrawCreate`, `DirectDrawCreateEx`, `DirectDrawCreateClipper`, `Direct3DCreate7`, `Direct3DCreate8`, `Direct3DCreate9`, the D3D10/11/12 creation entry points, the Glide 2.x/3.x entry points, and the `ov_*` C ABI.
+
+MSVC support is x64-only. Win32/x86 is unsupported: CMake rejects it at configure time because the 32-bit ABI layout assertions and undecorated stdcall export aliases are not implemented. Always pass `-A x64` with a Visual Studio generator.
 
 For MSVC/Visual Studio on Windows, use a Developer Command Prompt (or a Visual Studio generator):
 
@@ -25,7 +27,7 @@ cmake --build build-msvc --config Release
 ctest --test-dir build-msvc -C Release --output-on-failure
 ```
 
-The source supports MSVC, but native Windows/MSVC compilation and execution were not performed in this Linux environment. No runtime or GPU validation is claimed.
+Native Windows/MSVC compilation and execution were not performed in this Linux environment; the local Windows gate is MinGW x64 PE export inspection only. No runtime or GPU validation is claimed.
 
 ## Usage
 
