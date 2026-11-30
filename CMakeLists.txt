@@ -22,8 +22,9 @@ add_library(ov_core STATIC
   src/d3d11.cpp
   src/d3d12.cpp
   src/glide.cpp
+  panel/src/panel_core.cpp
 )
-target_include_directories(ov_core PUBLIC include)
+target_include_directories(ov_core PUBLIC include panel/include)
 target_link_libraries(ov_core PUBLIC ${CMAKE_DL_LIBS})
 target_compile_options(ov_core PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -104,3 +105,15 @@ target_link_libraries(ov_app_corpus_tests PRIVATE ov_core)
 add_dependencies(ov_app_corpus_tests openvoodoo)
 target_compile_options(ov_app_corpus_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME app_corpus COMMAND ov_app_corpus_tests)
+
+add_executable(ov_panel_tests panel/tests/test_panel_core.cpp)
+target_link_libraries(ov_panel_tests PRIVATE ov_core)
+target_compile_definitions(ov_panel_tests PRIVATE PANEL_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ov_panel_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME panel COMMAND ov_panel_tests)
+
+if(WIN32)
+  add_executable(ov_control_panel WIN32 panel/src/panel_win32.cpp)
+  target_link_libraries(ov_control_panel PRIVATE ov_core comctl32)
+  target_compile_options(ov_control_panel PRIVATE -Wall -Wextra -Wpedantic)
+endif()

@@ -1,0 +1,89 @@
+# OpenVoodoo Control Panel
+
+A compact Windows-first profile editor for this clean-room compatibility wrapper. It is a front end only: it writes an INI profile and shows source/ABI status. It does not load a DLL, start a backend, touch a GPU, or claim dgVoodoo2 parity.
+
+## Build
+
+From the repository root:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+The core and CTest logic build anywhere C++17 does. The GUI target `ov_control_panel` is guarded by `if(WIN32)`, so Linux and the Rust crate are unaffected. Native Windows builds can use MSVC or MinGW-w64; the cross toolchain file is `cmake/mingw-w64-x86_64.cmake`. No Qt and no third-party libraries are used: the GUI links only Win32, comctl32, and this repository's `ov_core`.
+
+## Config format
+
+Save and Load use the existing public `ov_config_*` C ABI, so the file is the same INI format used by the wrapper and its Rust wrapper. Keys are grouped by section; integers are decimal, booleans are `true`/`false` (the C ABI also accepts `1`/`0`, `on`/`off`, `yes`/`no`).
+
+```ini
+[general]
+targetexecutable=C:\Games\legacy.exe
+dllpath=C:\Wrapper\bin
+profilepath=C:\Wrapper\profiles\legacy.ini
+configpath=C:\Wrapper\openvoodoo.ini
+theme=2
+loglevel=1
+renderer=0
+scaling=100
+fullscreen=false
+vsync=0
+
+[d3d]
+texturefilter=0
+anisotropy=1
+msaa=0
+
+[d3d9]
+backbuffermirror=1
+
+[d3d11]
+exceptionmode=0
+
+[d3d12]
+descriptorincrement=1
+cpudescriptorheaps=true
+
+[glide]
+lfbmirror=true
+abishape=2
+```
+
+`renderer=1` means Vulkan loaded at runtime; it is an offscreen path, not WSI. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `theme` is `0` light, `1` dark, or `2` follow OS preference (Windows light/dark and high-contrast setting). `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
+
+Save writes a sibling `.tmp` file through the public `ov_config_*` C ABI and then atomically replaces the target with `ReplaceFileW`/`MoveFileExW` on Windows or `rename` elsewhere. The original is preserved and the temp is removed if any step fails; the detailed `Save failed:` message is shown in the status area. Load never truncates the file.
+
+## Status and limitations
+
+Status text is a snapshot of the `Counts` table in `docs/FEATURE_MATRIX.md` and uses exactly four labels: Implemented, Approximated, Unsupported, Hardware-only. It is a source/ABI inventory, not a runtime test or a parity score.
+
+The UI states these limits directly in its Diagnostics status area and About tooltips; the same canonical copy is exposed as `ov::panel::limitationText()` and asserted by the panel test:
+
+- This panel is not dgVoodoo2 and makes no equivalence claim.
+- Software rasterizer is the fallback, not hardware acceleration.
+- No native Windows runtime validation in this tree; this UI has not been run on Windows here.
+- No hardware, GPU or WSI validation; Vulkan hardware validation deferred / not performed.
+- No hardware GPU ICD is installed on this test host; GPU/driver-specific behavior and performance remain unverified.
+- A SwiftShader software ICD can exercise the Vulkan API and offscreen rendering tests when supplied via `VK_ICD_FILENAMES`.
+- Vulkan Present targets an offscreen image with explicit readback, not WSI/window presentation
+- Hardware-only rows are gaps, not implementations; unsupported/missing slots return E_NOTIMPL.
+- D3D8 is UNVERIFIED: exact ABI parity is not claimed; method names and slots are MinGW-w64-derived.
+- Glide 2.x-shaped ABI is not an exact Glide 3.x ABI: no grDrawVertexArrayContiguous export, partial grGet, simplified software LFB, no WSI/retrace/GPU-visible LFB.
+- D3D7 state blocks do not restore transforms or lights; D3D8/9 legacy blocks record render/stage/FVF state only.
+- D3D9 type 8 (EVENT) is serial-derived, not GPU timing.
+- D3D11 shaders are opaque and Map(READ) returns a CPU mirror, not GPU readback.
+- D3D12 has no GPU execution or timeline; fences, heaps and queries are CPU-side objects.
+- D3D12 SetName is a stub; descriptor handles/increments are shim values.
+- D3D11 exception mode is zero-only; GetBackBuffer returns a CPU-mirror snapshot.
+
+The Windows export gate is PE inspection only. `Hardware-only` is a gap requiring GPU/driver/WSI, not an implementation; status-label meanings are available as tooltips on every source-status line. The panel follows the OS light/dark preference and high-contrast setting on Windows, and handles `WM_SETTINGCHANGE` and `WM_THEMECHANGED` so text, focus, disabled and error states stay readable.
+
+## Why Win32 and not Qt
+
+The target is a Windows control panel next to a wrapper that already exports Win32-shaped entry points. Raw Win32 with C++17 keeps the dependency list at zero beyond the platform SDK, avoids shipping a GUI framework runtime, and matches the project's existing CMake/CABI layout. Tooltips and tab buttons use comctl32; layout, drawing, themes, high-DPI scaling, and keyboard navigation are handled directly with the standard library and Win32 messages.
+
+## Provenance
+
+All panel code, layout, palette, and copy here are original clean-room work. No dgVoodoo2 logos, icons, screenshots, wording, or other upstream assets are included. The panel is not affiliated with dgVoodoo2 and makes no equivalence claim.
