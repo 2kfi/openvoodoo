@@ -16,6 +16,7 @@ BackendKind d3d9SelectedBackend();
 const char *d3d9BackendReason();
 BackendKind d3d9DeviceBackendKind(void *deviceFace);
 const char *d3d9DeviceBackendReason(void *deviceFace);
+const char *d3d9LastInputReason(void *deviceFace);
 Surface *d3d9FrontSurface(void *deviceFace);
 void d3d9SetBackendFactoryForTests(std::unique_ptr<Backend> (*)(BackendKind *, const char **));
 } // namespace d3d
@@ -67,6 +68,11 @@ ov::u32 floatBits(float value) {
   ov::u32 bits = 0;
   std::memcpy(&bits, &value, sizeof(bits));
   return bits;
+}
+
+bool reasonContains(void *device, const char *needle) {
+  const char *reason = ov::d3d::d3d9LastInputReason(device);
+  return reason != nullptr && std::strstr(reason, needle) != nullptr;
 }
 
 bool matrixEqual(const ov::abi::D3DMatrix &a, const ov::abi::D3DMatrix &b) {
@@ -323,7 +329,15 @@ struct CountingBackend final : ov::Backend {
   int restores = 0;
   int draws = 0;
   int presents = 0;
+  int textures = 0;
+  int buffers = 0;
+  int textureUpdates = 0;
+  int bufferUpdates = 0;
   size_t drawVertices = 0;
+  size_t drawIndices = 0;
+  ov::PixelFormat textureFormat = ov::PixelFormat::PAL8;
+  ov::BackendPrimitive lastPrimitive = ov::BackendPrimitive::PointList;
+  ov::u64 nextHandle = 1;
   ov::Surface front;
 
   ov::BackendKind kind() const override { return ov::BackendKind::Vulkan; }
@@ -333,16 +347,26 @@ struct CountingBackend final : ov::Backend {
   }
   bool available() const override { return true; }
   const char *unavailableReason() const override { return nullptr; }
-  ov::Status createTexture(int, int, ov::PixelFormat, const void *, ov::u64 *handle) override {
-    *handle = 1;
+  ov::Status createTexture(int, int, ov::PixelFormat format, const void *,
+                           ov::u64 *handle) override {
+    ++textures;
+    textureFormat = format;
+    *handle = nextHandle++;
     return ov::Status::Ok;
   }
-  ov::Status updateTexture(ov::u64, int, int, const void *) override { return ov::Status::Ok; }
+  ov::Status updateTexture(ov::u64, int, int, const void *) override {
+    ++textureUpdates;
+    return ov::Status::Ok;
+  }
   ov::Status createBuffer(const void *, size_t, ov::u64 *handle) override {
-    *handle = 2;
+    ++buffers;
+    *handle = nextHandle++;
     return ov::Status::Ok;
   }
-  ov::Status updateBuffer(ov::u64, const void *, size_t) override { return ov::Status::Ok; }
+  ov::Status updateBuffer(ov::u64, const void *, size_t) override {
+    ++bufferUpdates;
+    return ov::Status::Ok;
+  }
   ov::Status destroyResource(ov::u64) override { return ov::Status::Ok; }
   ov::Status saveState(ov::BackendState *state) const override {
     *state = saved;
@@ -354,10 +378,12 @@ struct CountingBackend final : ov::Backend {
     return ov::Status::Ok;
   }
   ov::Status clear(const ov::Color &, float) override { return ov::Status::Ok; }
-  ov::Status draw(ov::BackendPrimitive, const ov::BackendVertex *, size_t count, ov::u64,
-                  const ov::u32 *, size_t) override {
+  ov::Status draw(ov::BackendPrimitive primitive, const ov::BackendVertex *, size_t count, ov::u64,
+                  const ov::u32 *, size_t indexCount) override {
     ++draws;
     drawVertices = count;
+    drawIndices = indexCount;
+    lastPrimitive = primitive;
     return ov::Status::Ok;
   }
   ov::Status present() override {
@@ -420,6 +446,124 @@ void testInjectedBackendRouting() {
   CHECK(fakeBackend->draws == 1);
   CHECK(fakeBackend->drawVertices == 3);
   CHECK(fakeBackend->presents == 1);
+  fakeBackend = nullptr;
+  ov::d3d::d3d9SetBackendFactoryForTests(nullptr);
+  CHECK(method<Release>(device, 2)(device) == 0);
+  CHECK(method<Release>(d3d9, 2)(d3d9) == 0);
+}
+
+void testInjectedBackendInputMapping() {
+  using Create89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWORD,
+                                   ov::abi::D3DPresentParameters *, void **);
+  using Release = ov::ULONG (*)(void *);
+  using CreateTexture9 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::DWORD,
+                                         ov::DWORD, ov::DWORD, void **, void *);
+  using CreateBuffer9 = ov::HRESULT (*)(void *, ov::UINT, ov::DWORD, ov::DWORD, ov::DWORD,
+                                        void **, void *);
+  using GetLevel = ov::HRESULT (*)(void *, ov::DWORD, void **);
+  using SurfaceLock = ov::HRESULT (*)(void *, ov::abi::D3DLockedRect *, const ov::Rect *,
+                                      ov::DWORD);
+  using SurfaceUnlock = ov::HRESULT (*)(void *);
+  using BufferLock = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void **, ov::DWORD);
+  using BufferUnlock = ov::HRESULT (*)(void *);
+  using SetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD);
+  using SetFVF = ov::HRESULT (*)(void *, ov::DWORD);
+  using SetStreamSource9 = ov::HRESULT (*)(void *, ov::UINT, void *, ov::UINT, ov::UINT);
+  using SetIndices9 = ov::HRESULT (*)(void *, void *);
+  using DrawIndexedPrimitive9 = ov::HRESULT (*)(void *, ov::DWORD, int, ov::UINT, ov::UINT,
+                                                ov::UINT, ov::UINT);
+  using DrawUp = ov::HRESULT (*)(void *, ov::DWORD, ov::UINT, const void *, ov::UINT);
+  using Present = ov::HRESULT (*)(void *, const ov::Rect *, const ov::Rect *, void *, const void *);
+
+  void *d3d9 = ov::Direct3DCreate9(ov::abi::D3D_SDK_VERSION_9);
+  ov::abi::D3DPresentParameters pp{};
+  pp.backBufferWidth = 32;
+  pp.backBufferHeight = 32;
+  pp.backBufferFormat = ov::abi::D3DFMT_A8R8G8B8;
+  pp.windowed = 1;
+  fakeBackend = nullptr;
+  ov::d3d::d3d9SetBackendFactoryForTests(fakeBackendFactory);
+  void *device = nullptr;
+  CHECK(method<Create89>(d3d9, 16)(d3d9, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
+                                   ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
+                                   &device) == ov::S_OK);
+  CHECK(fakeBackend != nullptr);
+
+  void *texture = nullptr;
+  CHECK(method<CreateTexture9>(device, 23)(device, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0,
+                                           &texture, nullptr) == ov::S_OK);
+  CHECK(fakeBackend->textures == 1);
+  CHECK(fakeBackend->textureFormat == ov::PixelFormat::ARGB8888);
+  void *level = nullptr;
+  CHECK(method<GetLevel>(texture, 18)(texture, 0, &level) == ov::S_OK);
+  ov::abi::D3DLockedRect locked{};
+  CHECK(method<SurfaceLock>(level, 13)(level, &locked, nullptr, 0) == ov::S_OK);
+  CHECK(method<SurfaceUnlock>(level, 14)(level) == ov::S_OK);
+  CHECK(method<Release>(level, 2)(level) == 1);
+  CHECK(fakeBackend->textureUpdates == 1);
+
+  struct ColoredVertex {
+    float x, y, z, w;
+    ov::u32 color;
+  };
+  const ColoredVertex triangle[] = {{-1, -1, 0, 1, 0xffff0000u},
+                                    {1, -1, 0, 1, 0xff00ff00u},
+                                    {0, 1, 0, 1, 0xff0000ffu}};
+  const ov::DWORD fvf = ov::abi::D3DFVF_XYZRHW | ov::abi::D3DFVF_DIFFUSE;
+  void *vb = nullptr;
+  CHECK(method<CreateBuffer9>(device, 26)(device, sizeof(triangle), 0, fvf, 0, &vb, nullptr) ==
+        ov::S_OK);
+  CHECK(fakeBackend->buffers == 1);
+  void *bits = nullptr;
+  CHECK(method<BufferLock>(vb, 11)(vb, 0, 0, &bits, 0) == ov::S_OK);
+  CHECK(bits != nullptr);
+  std::memcpy(bits, triangle, sizeof(triangle));
+  CHECK(method<BufferUnlock>(vb, 12)(vb) == ov::S_OK);
+  CHECK(fakeBackend->bufferUpdates == 1);
+
+  constexpr ov::DWORD kIndex32 = 102; // shim-internal D3DFMT_INDEX32 token
+  void *ib = nullptr;
+  CHECK(method<CreateBuffer9>(device, 27)(device, 3 * sizeof(ov::u32), 0, kIndex32, 0, &ib,
+                                          nullptr) == ov::S_OK);
+  CHECK(fakeBackend->buffers == 2);
+  const ov::u32 indices[] = {0, 1, 2};
+  CHECK(method<BufferLock>(ib, 11)(ib, 0, 0, &bits, 0) == ov::S_OK);
+  CHECK(bits != nullptr);
+  std::memcpy(bits, indices, sizeof(indices));
+  CHECK(method<BufferUnlock>(ib, 12)(ib) == ov::S_OK);
+  CHECK(fakeBackend->bufferUpdates == 2);
+
+  CHECK(method<SetRenderState>(device, 57)(device, 7, 1) == ov::S_OK);
+  CHECK(fakeBackend->restores > 0);
+  CHECK(method<SetFVF>(device, 89)(device, fvf) == ov::S_OK);
+  CHECK(method<SetStreamSource9>(device, 100)(device, 0, vb, 0, sizeof(ColoredVertex)) == ov::S_OK);
+  CHECK(method<SetIndices9>(device, 104)(device, ib) == ov::S_OK);
+  CHECK(method<DrawIndexedPrimitive9>(device, 82)(device, ov::abi::D3DPT_TRIANGLELIST, 0, 0, 3, 0,
+                                                  1) == ov::S_OK);
+  CHECK(fakeBackend->draws == 1);
+  CHECK(fakeBackend->drawVertices == 3);
+  CHECK(fakeBackend->drawIndices == 3);
+  CHECK(fakeBackend->lastPrimitive == ov::BackendPrimitive::TriangleList);
+  CHECK(method<Present>(device, 17)(device, nullptr, nullptr, nullptr, nullptr) == ov::S_OK);
+  CHECK(fakeBackend->presents == 1);
+
+  CHECK(method<SetFVF>(device, 89)(device, fvf | ov::abi::D3DFVF_SPECULAR) ==
+        ov::abi::D3DERR_INVALIDCALL);
+  CHECK(reasonContains(device, "specular"));
+  CHECK(method<SetFVF>(device, 89)(device, fvf) == ov::S_OK);
+  CHECK(method<DrawUp>(device, 83)(device, ov::abi::D3DPT_LINESTRIP, 1, triangle,
+                                   sizeof(ColoredVertex)) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(reasonContains(device, "line strips"));
+
+  void *badTexture = nullptr;
+  CHECK(method<CreateTexture9>(device, 23)(device, 2, 2, 1, 0, ov::abi::D3DFMT_R5G6B5, 0,
+                                           &badTexture, nullptr) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(badTexture == nullptr);
+  CHECK(reasonContains(device, "invalid pixel format"));
+
+  CHECK(method<Release>(ib, 2)(ib) == 0);
+  CHECK(method<Release>(vb, 2)(vb) == 0);
+  CHECK(method<Release>(texture, 2)(texture) == 0);
   fakeBackend = nullptr;
   ov::d3d::d3d9SetBackendFactoryForTests(nullptr);
   CHECK(method<Release>(device, 2)(device) == 0);
@@ -954,6 +1098,7 @@ int main() {
   testVtableLayout();
   testBackendSelection();
   testInjectedBackendRouting();
+  testInjectedBackendInputMapping();
   testStateBlockRoundTrip();
   testQueries();
   testDrawPresentAndUnsupported();

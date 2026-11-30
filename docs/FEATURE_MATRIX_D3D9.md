@@ -37,27 +37,57 @@ Slot numbers are zero-based Wine `IDirect3DDevice9` vtable slots.
   labelled `BackendKind::Software`; it never reports hardware.
 - `ov::d3d::d3d9SetBackendFactoryForTests` is a test-only injection hook.
   `tests/test_d3d9.cpp` uses it for a null-factory fallback check and for an
-  injected counting backend that records `restoreState`/`draw`/`present`
-  calls. The test double reports Vulkan only to prove routing; it does not
+  injected counting backend that records `createTexture`/`updateTexture`,
+  `createBuffer`/`updateBuffer`, `restoreState`, `draw` and `present` calls.
+  The test double reports Vulkan only to prove routing; it does not
   create a Vulkan device and no `VkResult` value appears in tests.
+- `ov::d3d::d3d9LastInputReason` is a test-only hook that exposes the last
+  named reason recorded by the D3D9 input mapping. A failed mapping returns
+  `D3DERR_INVALIDCALL` and a reason string; the reason is cleared after a
+  successful mapping/draw.
 - Host status: this environment has no default/hardware Vulkan ICD. Normal runs
   select the software backend with a truthful reason string (`d3d9DeviceBackendReason`);
   a host-provided SwiftShader software ICD (via `VK_ICD_FILENAMES`) enables the
   Vulkan API/offscreen path but is not a hardware GPU. No hardware acceleration
   is claimed here.
 
+## Input translation
+
+D3D9 inputs are converted through `ov::input` in the D3D9 region of
+`src/d3d.cpp`. D3D9-specific state tokens are translated to the adapter's
+published token layout before `mapD3DState()` runs; unsupported or lossy
+mappings return `Status::Unsupported` with a named `Reason`, and the API
+returns `D3DERR_INVALIDCALL` with that reason available through
+`d3d9LastInputReason`.
+
+| Input | Adapter mapping | Named failure reason |
+| --- | --- | --- |
+| Render/sampler state | `mapD3DState` with D3D9 alpha-ref, fog and sampler tokens moved to adapter slots | `unknown render state`, `fog mode is not representable`, `blend factor pair is not representable`, `minification and magnification filters differ`, `invalid argument` |
+| Texture/offscreen pixel format | `mapD3DFormat` | `invalid pixel format` for formats without an ARGB8888 CPU mirror |
+| FVF vertex data | `mapFvfVertices` for buffers, stream sources and user-pointer draws | `invalid FVF`, `FVF has no position`, `specular color is not representable`, `multiple texture coordinates are not representable` |
+| Primitive type | `mapD3DPrimitive` | `line strips are not representable`, `unknown primitive type` |
+| Backend resource creation/update | `Backend::createTexture`/`updateTexture` and `createBuffer`/`updateBuffer` | `backend returned an error` |
+
+Legacy nonzero `ZENABLE` values are canonicalized to the adapter's enabled
+token; `D3DZB_USEW` (value 2) remains unsupported with a named reason.
+
+Legacy texture-stage state (for example `D3DTSS_COLOROP` and
+`D3DTSS_CONSTANT`) remains CPU-tracked for state-block capture/apply and is
+not translated to backend state. That is a pre-existing behavior preserved by
+`tests/test_d3d9.cpp`, not a new backend capability.
+
 ## Implemented
 
 | Area | Slots / API | Notes |
 | --- | --- | --- |
 | Device lifecycle | 3-7, 16, 17 | Cooperative level, texture memory, caps/display mode, `Reset`, `Present`. |
-| Textures and buffers | 23, 26, 27, 36 | `CreateTexture`, vertex/index buffer, offscreen plain surface; registered with backend. |
+| Textures and buffers | 23, 26, 27, 36 | `CreateTexture`, vertex/index buffer, offscreen plain surface; pixel format validated through `mapD3DFormat`, then registered with backend. Only ARGB8888-backed formats are accepted. |
 | Surface copies | 30-35 | Update surface/texture, render-target and front-buffer data, stretch rect, colour fill. |
 | Back-buffer view | 18 | `GetBackBuffer` returns a CPU-mirror snapshot surface; only swap chain 0, buffer 0 and D3DFMT_UNKNOWN (0) are accepted. No swap-chain or WSI behavior. |
 | State | 41-69, 75, 76 | Scene, transforms, viewport, material, lights, render states, clip status, textures, texture-stage/sampler state, scissor rect. |
 | State blocks | 59-61 | `CreateStateBlock` captures the full state (render/stage states, FVF, backend state, clip status, light enables, sampler states). Legacy `BeginStateBlock`/`EndStateBlock` records render/stage state only, matching the shared D3D7/8 test contract. |
-| FVF and vertices | 89, 90, 100, 101, 104, 105 | FVF decode for `XYZ`/`XYZRHW`, normal, diffuse, specular and texture coordinates; stream source and indices. |
-| Draws | 81-84 | Point list, line list/strip, triangle list/strip/fan; index ranges validated. |
+| FVF and vertices | 89, 90, 100, 101, 104, 105 | FVF validation/decode through `mapFvfVertices` for `XYZ`/`XYZRHW`, normal, diffuse and one texture coordinate set; stream source and indices. Specular and multiple texture sets are rejected with named reasons. |
+| Draws | 81-84 | Point list, line list, triangle list/strip/fan through `mapD3DPrimitive`; index ranges validated. Line strips are rejected with a named reason. |
 | Queries | 118, query interface slots 0-7 | Type 8 (`EVENT`) returns real event serial data; `Issue` accepts flags 1 (begin) and 2 (end). Other types return `D3DERR_NOTAVAILABLE` from `GetData`. |
 | Surfaced memory | texture/surface slots | `LockRect`/`UnlockRect`/`AddDirtyRect` copy CPU pixels and mark backend textures dirty. |
 | Private data | texture/surface/buffer slots 4-5 | GUID-tagged CPU-side bytes; `D3DSPD_IUNKNOWN` (`0x1`) AddRefs on set and get, releasing on replacement/clear/destruction. |
@@ -76,10 +106,11 @@ blend values map to `BlendMode::Alpha`/`Additive`.
 
 ## Explicitly unsupported (no silent success)
 
-All entries below return `D3DERR_NOTAVAILABLE` with output pointers cleared
-where applicable (slot 116 keeps the shared arity-correct stub and returns
-`E_NOTIMPL`); out-of-range arguments on supported methods return
-`D3DERR_INVALIDCALL` or `E_INVALIDARG`.
+All entries in the slot table below return `D3DERR_NOTAVAILABLE` with output
+pointers cleared where applicable (slot 116 keeps the shared arity-correct
+stub and returns `E_NOTIMPL`). Input-mapping failures described above return
+`D3DERR_INVALIDCALL` with a named reason; out-of-range arguments on supported
+methods return `D3DERR_INVALIDCALL` or `E_INVALIDARG`.
 
 | Slots | Wine method(s) | Reason |
 | --- | --- | --- |
@@ -98,6 +129,16 @@ where applicable (slot 116 keeps the shared arity-correct stub and returns
 | 115, 117 | `DrawRectPatch`, `DeletePatch` | patch tessellation not implemented |
 | 116 | `DrawTriPatch` | arity-correct stub returns `E_NOTIMPL`, shared ABI contract |
 
+Input-mapping failures return `D3DERR_INVALIDCALL`, not `D3DERR_NOTAVAILABLE`:
+
+| Slots / input | Reason string |
+| --- | --- |
+| 81-84 with `D3DPT_LINESTRIP` | `line strips are not representable` |
+| 89/100 with `D3DFVF_SPECULAR` | `specular color is not representable` |
+| 89/100 with more than one texture coordinate set | `multiple texture coordinates are not representable` |
+| 23/36 with a format that does not map to the ARGB8888 CPU mirror | `invalid pixel format` |
+| Render states with values outside the adapter's D3D set | named state, blend, fog or filter reason from `ov::input` |
+
 Additional stubs with correct arity (no functionality): slots 9-15
 (creation parameters, cursor and swap-chain access), 21-22 (gamma ramp),
 40 (`GetDepthStencilSurface`), 71-74 (palette access), 77-80 (software vertex
@@ -105,4 +146,4 @@ processing and NPatch mode), 102-103 (stream source frequency).
 
 `D3DRS_*` values outside the D3D9 set, invalid primitive types, invalid
 index formats and out-of-range vertex/index references are rejected rather
-than approximated.
+than approximated; mapped input failures carry the named reason above.

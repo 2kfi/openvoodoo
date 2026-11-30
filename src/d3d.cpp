@@ -423,6 +423,7 @@ struct DeviceObject;
 
 void initD3d9Backend(DeviceObject *device);
 Surface *d3d9FrontSurface(void *deviceFace);
+const char *d3d9LastInputReason(void *deviceFace);
 using BackendFactory9 = std::unique_ptr<Backend> (*)(BackendKind *, const char **);
 void d3d9SetBackendFactoryForTests(BackendFactory9 factory);
 
@@ -567,6 +568,7 @@ struct DeviceObject {
   u64 textureHandle = 0;
   u64 streamBuffer = 0;
   u64 eventSerial = 0;
+  const char *inputReason = nullptr;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
   DeviceObject() : target(640, 480, PixelFormat::ARGB8888), raster(target) {}
 };
@@ -1304,7 +1306,7 @@ void releaseD3D8BlockRefs(SavedState8 &block);
 ULONG OV_STDCALL stateBlockAddRef(void *face);
 ULONG OV_STDCALL queryAddRef(void *face);
 size_t fvfStride(DWORD fvf);
-void updateBuffer9(BufferObject *buffer);
+Status updateBuffer9(BufferObject *buffer);
 
 HRESULT OV_STDCALL d3dQuery(void *face, const Guid &iid, void **result) {
   if (!result)
@@ -2721,16 +2723,23 @@ constexpr DWORD d3d9FogEnd = 37;
 constexpr DWORD d3d9Ambient = 139;
 constexpr DWORD d3d9ScissorEnable = 174;
 constexpr DWORD d3d9AlphaRef = 24;
+constexpr DWORD d3d9AlphaBlendEnable = 11;
+constexpr DWORD d3d9FogMode = 38;
 constexpr DWORD d3d9AddressU = 1;
+constexpr DWORD d3d9AddressV = 2;
 constexpr DWORD d3d9MagFilter = 5;
 constexpr DWORD d3d9MinFilter = 6;
-constexpr DWORD d3d9AddressClamp = 3;
-constexpr DWORD d3d9FilterPoint = 1;
 
 float d3d9Float(DWORD bits) {
   float value = 0;
   std::memcpy(&value, &bits, sizeof(value));
   return value;
+}
+
+DWORD d3d9FloatBits(float value) {
+  DWORD bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  return bits;
 }
 
 Light d3d9Light(const abi::D3DLight7 &light) {
@@ -2794,59 +2803,169 @@ void applyBackendState9(DeviceObject *device, const BackendState &state) {
   device->raster.setScissor(scissor);
 }
 
-BackendState buildBackendState9(const DeviceObject *device) {
-  BackendState state = device->backendState;
-  state.world = device->raster.transform(TransformState::World);
-  state.view = device->raster.transform(TransformState::View);
-  state.projection = device->raster.transform(TransformState::Projection);
-  state.viewport = device->raster.viewport();
-  state.scissor = device->states[d3d9ScissorEnable] ? state.scissor : state.viewport;
-  state.cull = device->states[abi::D3DRS_CULLMODE] == 2 ? CullMode::Clockwise
-               : device->states[abi::D3DRS_CULLMODE] == 3 ? CullMode::CounterClockwise
-                                                          : CullMode::None;
-  const DWORD src = device->states[abi::D3DRS_SRCBLEND] ? device->states[abi::D3DRS_SRCBLEND] : 2;
-  const DWORD dst = device->states[abi::D3DRS_DESTBLEND] ? device->states[abi::D3DRS_DESTBLEND] : 1;
-  state.blend = (src == 5 && dst == 6) ? BlendMode::Alpha
-                : (src == 2 && dst == 2) ? BlendMode::Additive
-                : (src == 2 && (dst == 1 || dst == 0)) ? BlendMode::None
-                                                       : BlendMode::Multiply;
-  state.depthTest = device->states[abi::D3DRS_ZENABLE] != 0;
-  state.depthWrite = device->states[abi::D3DRS_ZWRITEENABLE] != 0;
-  state.alphaTest = device->states[abi::D3DRS_ALPHATESTENABLE]
-                        ? static_cast<u8>(device->states[d3d9AlphaRef])
-                        : 0;
-  state.fogEnabled = device->states[d3d9FogEnable] != 0;
-  state.fogColor = makeColor(device->states[d3d9FogColor]);
-  state.fogStart = d3d9Float(device->states[d3d9FogStart]);
-  state.fogEnd = d3d9Float(device->states[d3d9FogEnd]);
-  state.material = device->material;
-  state.ambient = makeColor(device->states[d3d9Ambient]);
-  for (size_t i = 0; i < state.lights.size(); ++i) {
-    state.lights[i] = d3d9Light(device->lights[i]);
-    state.lightEnabled[i] = device->lightEnabled[i];
-  }
-  state.texture = device->textureHandle;
-  const DWORD address = device->samplerStates[0][d3d9AddressU];
-  state.wrap = address == d3d9AddressClamp ? WrapMode::Clamp : WrapMode::Repeat;
-  const DWORD minFilter = device->samplerStates[0][d3d9MinFilter];
-  const DWORD magFilter = device->samplerStates[0][d3d9MagFilter];
-  state.filter = (minFilter == d3d9FilterPoint || magFilter == d3d9FilterPoint)
-                     ? TextureFilter::Nearest
-                     : TextureFilter::Bilinear;
-  return state;
+void d3d9SetInputReason(DeviceObject *device, input::Reason reason) {
+  if (device)
+    device->inputReason = reason == input::Reason::None ? nullptr : input::reasonName(reason);
 }
 
-void syncBackend9(DeviceObject *device) {
+HRESULT d3d9InputFailure(DeviceObject *device, input::Reason reason) {
+  d3d9SetInputReason(device, reason);
+  return abi::D3DERR_INVALIDCALL;
+}
+
+Status d3d9MapFvfVertices(const void *data, size_t bytes, size_t stride, DWORD fvf,
+                          std::vector<BackendVertex> *out, input::Reason *reason) {
+  if (!data || bytes == 0 || !out) {
+    if (reason)
+      *reason = input::Reason::InvalidArgument;
+    return Status::InvalidArgument;
+  }
+  return input::mapFvfVertices(data, bytes, stride, fvf, out, reason);
+}
+
+Status d3d9ValidateFvf(DWORD fvf, input::Reason *reason) {
+  if (fvf == 0) {
+    if (reason)
+      *reason = input::Reason::None;
+    return Status::Ok;
+  }
+  size_t bytes = fvfStride(fvf);
+  if (bytes == 0)
+    bytes = 1;
+  std::vector<u8> scratch(bytes, 0);
+  std::vector<BackendVertex> decoded;
+  return d3d9MapFvfVertices(scratch.data(), scratch.size(), 0, fvf, &decoded, reason);
+}
+
+Status d3d9ValidatePixelFormat(DWORD format, PixelFormat *mapped, input::Reason *reason) {
+  if (!mapped) {
+    if (reason)
+      *reason = input::Reason::InvalidArgument;
+    return Status::InvalidArgument;
+  }
+  const Status status = input::mapD3DFormat(format, mapped, reason);
+  if (status != Status::Ok)
+    return status;
+  // The D3D9 shim keeps an ARGB8888 CPU mirror; accepting another backend
+  // format here would silently reinterpret LockRect bytes.
+  if (*mapped != PixelFormat::ARGB8888) {
+    if (reason)
+      *reason = input::Reason::InvalidFormat;
+    return Status::Unsupported;
+  }
+  return Status::Ok;
+}
+
+HRESULT OV_STDCALL deviceSetFVF9(void *face, DWORD fvf);
+
+Status buildBackendState9(const DeviceObject *device, BackendState *state, input::Reason *reason) {
+  if (!state) {
+    if (reason)
+      *reason = input::Reason::InvalidArgument;
+    return Status::InvalidArgument;
+  }
+  // D3D9 state is translated by ov::input using its published tokens; the shim's
+  // D3D9-specific slots (alpha ref, fog start/end, sampler states) are moved first.
+  input::D3DStateInput translated;
+  input::LegacyRasterizerState &base = translated.base;
+  base.world = device->raster.transform(TransformState::World);
+  base.view = device->raster.transform(TransformState::View);
+  base.projection = device->raster.transform(TransformState::Projection);
+  base.viewport = device->raster.viewport();
+  base.scissor = device->backendState.scissor;
+  base.cull = device->backendState.cull;
+  base.blend = device->backendState.blend;
+  base.filter = device->backendState.filter;
+  base.wrap = device->backendState.wrap;
+  base.depthTest = device->backendState.depthTest;
+  base.depthWrite = device->backendState.depthWrite;
+  base.alphaTest = device->backendState.alphaTest;
+  base.fogEnabled = device->backendState.fogEnabled;
+  base.fogColor = device->backendState.fogColor;
+  base.fogStart = device->backendState.fogStart;
+  base.fogEnd = device->backendState.fogEnd;
+  base.material = device->material;
+  base.ambient = makeColor(device->states[d3d9Ambient]);
+  for (size_t i = 0; i < base.lights.size(); ++i) {
+    base.lights[i] = d3d9Light(device->lights[i]);
+    base.lightEnabled[i] = device->lightEnabled[i];
+  }
+  base.shading = Shading::Gouraud;
+
+  const DWORD zEnable = device->states[abi::D3DRS_ZENABLE];
+  // Legacy state blocks store arbitrary nonzero ZENABLE values; only D3DZB_USEW
+  // needs a distinct (unsupported) token.
+  translated.render[input::d3d::RsZEnable] =
+      zEnable == 0 ? 0 : zEnable == 2 ? 2 : 1;
+  translated.render[input::d3d::RsZWriteEnable] = device->states[abi::D3DRS_ZWRITEENABLE];
+  translated.render[input::d3d::RsAlphaTestEnable] = device->states[abi::D3DRS_ALPHATESTENABLE];
+  translated.render[input::d3d::RsAlphaRef] = device->states[d3d9AlphaRef];
+  const DWORD src = device->states[abi::D3DRS_SRCBLEND] ? device->states[abi::D3DRS_SRCBLEND]
+                                                       : input::d3d::BlendOne;
+  const DWORD dst = device->states[abi::D3DRS_DESTBLEND] ? device->states[abi::D3DRS_DESTBLEND]
+                                                        : input::d3d::BlendZero;
+  translated.render[input::d3d::RsSrcBlend] = src;
+  translated.render[input::d3d::RsDestBlend] = dst;
+  translated.render[input::d3d::RsAlphaBlendEnable] =
+      device->states[d3d9AlphaBlendEnable] || src != input::d3d::BlendOne ||
+              dst != input::d3d::BlendZero
+          ? 1
+          : 0;
+  translated.render[input::d3d::RsCullMode] = device->states[abi::D3DRS_CULLMODE];
+  translated.render[input::d3d::RsFogEnable] = device->states[d3d9FogEnable];
+  translated.render[input::d3d::RsFogColor] = device->states[d3d9FogColor];
+  translated.render[input::d3d::RsFogMode] =
+      device->states[d3d9FogMode] ? device->states[d3d9FogMode] : input::d3d::FogLinear;
+  // Unset D3D9 fog distances use adapter defaults. A state setter can be called
+  // before its pair is valid; keep the transient state representable so the
+  // existing setter/state-block contract is unchanged.
+  float fogStart = device->states[d3d9FogStart] ? d3d9Float(device->states[d3d9FogStart]) : 0.0f;
+  float fogEnd = device->states[d3d9FogEnd] ? d3d9Float(device->states[d3d9FogEnd]) : 1.0f;
+  if (device->states[d3d9FogEnable] && !(fogEnd > fogStart)) {
+    if (!device->states[d3d9FogEnd])
+      fogEnd = fogStart + 1.0f;
+    else if (!device->states[d3d9FogStart])
+      fogStart = fogEnd - 1.0f;
+  }
+  translated.render[input::d3d::RsFogStart] = d3d9FloatBits(fogStart);
+  translated.render[input::d3d::RsFogEnd] = d3d9FloatBits(fogEnd);
+  translated.textureStage[0][input::d3d::TssAddressU] = device->samplerStates[0][d3d9AddressU];
+  translated.textureStage[0][input::d3d::TssAddressV] = device->samplerStates[0][d3d9AddressV];
+  translated.textureStage[0][input::d3d::TssMinFilter] = device->samplerStates[0][d3d9MinFilter];
+  translated.textureStage[0][input::d3d::TssMagFilter] = device->samplerStates[0][d3d9MagFilter];
+  translated.textures[0] = device->textureHandle;
+
+  const Status status = input::mapD3DState(translated, state, reason);
+  if (status != Status::Ok)
+    return status;
+  state->scissor = device->states[d3d9ScissorEnable] ? state->scissor : state->viewport;
+  return Status::Ok;
+}
+
+Status syncBackend9(DeviceObject *device) {
   if (!device || device->version != 9 || !device->backend)
-    return;
-  const BackendState state = buildBackendState9(device);
-  device->backend->restoreState(state);
+    return Status::Ok;
+  BackendState state;
+  input::Reason reason = input::Reason::None;
+  const Status status = buildBackendState9(device, &state, &reason);
+  if (status != Status::Ok) {
+    d3d9SetInputReason(device, reason);
+    return status;
+  }
+  if (device->backend->restoreState(state) != Status::Ok) {
+    d3d9SetInputReason(device, input::Reason::BackendError);
+    return Status::RuntimeError;
+  }
   device->backendState = state;
+  return Status::Ok;
 }
 
 void captureState9(const DeviceObject *device, SavedState &out) {
   captureState(device, out);
-  out.backend = buildBackendState9(device);
+  BackendState backend;
+  input::Reason reason = input::Reason::None;
+  out.backend = buildBackendState9(device, &backend, &reason) == Status::Ok ? backend
+                                                                           : device->backendState;
   out.clipStatus = device->clipStatus;
   std::memcpy(out.lightEnabled, device->lightEnabled, sizeof(out.lightEnabled));
   std::memcpy(out.samplerStates, device->samplerStates, sizeof(out.samplerStates));
@@ -2931,15 +3050,16 @@ HRESULT OV_STDCALL deviceSetRenderState9(void *face, DWORD state, DWORD value) {
     return abi::D3DERR_INVALIDCALL;
   device->states[state] = value;
   applyRenderState9(device, state, value);
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   return S_OK;
 }
 
 HRESULT OV_STDCALL deviceSetTransform9(void *face, DWORD state, const abi::D3DMatrix *matrix) {
   const HRESULT result = deviceSetTransform(face, state, matrix);
-  if (result == S_OK)
-    syncBackend9(asDevice(face));
-  return result;
+  if (result != S_OK)
+    return result;
+  return syncBackend9(asDevice(face)) == Status::Ok ? S_OK : abi::D3DERR_INVALIDCALL;
 }
 
 HRESULT OV_STDCALL deviceMultiplyTransform9(void *face, DWORD state, const abi::D3DMatrix *matrix) {
@@ -2950,22 +3070,23 @@ HRESULT OV_STDCALL deviceMultiplyTransform9(void *face, DWORD state, const abi::
   Mat4 value{};
   std::memcpy(value.m, matrix->m, sizeof(value.m));
   device->raster.setTransform(target, Mat4::multiply(device->raster.transform(target), value));
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   return S_OK;
 }
 
 HRESULT OV_STDCALL deviceSetViewport9(void *face, const abi::D3DViewport *viewport) {
   const HRESULT result = deviceSetViewport(face, viewport);
-  if (result == S_OK)
-    syncBackend9(asDevice(face));
-  return result;
+  if (result != S_OK)
+    return result;
+  return syncBackend9(asDevice(face)) == Status::Ok ? S_OK : abi::D3DERR_INVALIDCALL;
 }
 
 HRESULT OV_STDCALL deviceSetMaterial9(void *face, const abi::D3DMaterial7 *material) {
   const HRESULT result = deviceSetMaterial(face, material);
-  if (result == S_OK)
-    syncBackend9(asDevice(face));
-  return result;
+  if (result != S_OK)
+    return result;
+  return syncBackend9(asDevice(face)) == Status::Ok ? S_OK : abi::D3DERR_INVALIDCALL;
 }
 
 HRESULT OV_STDCALL deviceSetLight9(void *face, DWORD index, const abi::D3DLight7 *light) {
@@ -2984,7 +3105,8 @@ HRESULT OV_STDCALL deviceSetLight9(void *face, DWORD index, const abi::D3DLight7
     device->raster.setLight(static_cast<int>(index), d3d9Light(device->lights[index]));
   else
     device->raster.disableLight(static_cast<int>(index));
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   return S_OK;
 }
 
@@ -2997,7 +3119,8 @@ HRESULT OV_STDCALL deviceLightEnable9(void *face, DWORD index, int enable) {
     device->raster.setLight(static_cast<int>(index), d3d9Light(device->lights[index]));
   else
     device->raster.disableLight(static_cast<int>(index));
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   return S_OK;
 }
 
@@ -3014,15 +3137,16 @@ HRESULT OV_STDCALL deviceSetTexture9(void *face, DWORD stage, void *texture) {
     return result;
   DeviceObject *device = asDevice(face);
   device->textureHandle = device->texture ? device->texture->backendTexture : 0;
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   return S_OK;
 }
 
 HRESULT OV_STDCALL deviceSetTextureStageState9(void *face, DWORD stage, DWORD state, DWORD value) {
   const HRESULT result = deviceSetTextureStageState(face, stage, state, value);
-  if (result == S_OK)
-    syncBackend9(asDevice(face));
-  return result;
+  if (result != S_OK)
+    return result;
+  return syncBackend9(asDevice(face)) == Status::Ok ? S_OK : abi::D3DERR_INVALIDCALL;
 }
 
 HRESULT OV_STDCALL deviceSetSamplerState9(void *face, DWORD sampler, DWORD state, DWORD value) {
@@ -3030,7 +3154,8 @@ HRESULT OV_STDCALL deviceSetSamplerState9(void *face, DWORD sampler, DWORD state
   if (sampler >= 16 || state >= 16)
     return abi::D3DERR_INVALIDCALL;
   device->samplerStates[sampler][state] = value;
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   return S_OK;
 }
 
@@ -3046,7 +3171,8 @@ HRESULT OV_STDCALL deviceSetScissorRect9(void *face, const Rect *rect) {
     return E_INVALIDARG;
   DeviceObject *device = asDevice(face);
   device->backendState.scissor = *rect;
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   return S_OK;
 }
 
@@ -3065,7 +3191,8 @@ HRESULT OV_STDCALL deviceClear9(void *face, DWORD rectCount, Rect *rects, DWORD 
   DeviceObject *device = asDevice(face);
   if (flags & 1)
     device->target.clear(makeColor(color));
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   const Status status = device->backend ? device->backend->clear(makeColor(color), depth)
                                          : Status::RuntimeError;
   if (status != Status::Ok)
@@ -3585,14 +3712,16 @@ HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT streamNumber, void *s
   if (!stream)
     return S_OK;
   BufferObject *buffer = asBuffer(stream);
-  const size_t required = fvfStride(buffer->fvf);
-  const size_t step = stride ? stride : required;
-  if (required == 0 || step < required || buffer->bytes.size() < step)
-    return abi::D3DERR_INVALIDCALL;
+  std::vector<BackendVertex> decoded;
+  input::Reason reason = input::Reason::None;
+  const Status status = d3d9MapFvfVertices(buffer->bytes.data(), buffer->bytes.size(), stride,
+                                           buffer->fvf, &decoded, &reason);
+  if (status != Status::Ok)
+    return d3d9InputFailure(device, reason);
   device->stream = std::static_pointer_cast<BufferObject>(buffer->keeper);
   device->fvf = buffer->fvf;
   device->streamBuffer = buffer->backendBuffer;
-  device->streamVertexCount = buffer->bytes.size() / step;
+  device->streamVertexCount = decoded.size();
   return S_OK;
 }
 
@@ -3637,7 +3766,7 @@ HRESULT OV_STDCALL bufferUnlock9(void *face) {
   BufferObject *buffer = asBuffer(face);
   if (buffer->device && buffer->deviceAlive && *buffer->deviceAlive &&
       buffer->device->version == 9)
-    updateBuffer9(buffer);
+    return updateBuffer9(buffer) == Status::Ok ? S_OK : abi::D3DERR_INVALIDCALL;
   return S_OK;
 }
 
@@ -4268,31 +4397,6 @@ HRESULT OV_STDCALL deviceDrawIndexedPrimitiveStrided(void *face, DWORD primitive
   return S_OK;
 }
 
-bool d3d9Primitive(DWORD type, BackendPrimitive &primitive) {
-  switch (type) {
-  case abi::D3DPT_POINTLIST:
-    primitive = BackendPrimitive::PointList;
-    return true;
-  case abi::D3DPT_LINELIST:
-    primitive = BackendPrimitive::LineList;
-    return true;
-  case abi::D3DPT_LINESTRIP:
-    primitive = BackendPrimitive::LineList;
-    return true;
-  case abi::D3DPT_TRIANGLELIST:
-    primitive = BackendPrimitive::TriangleList;
-    return true;
-  case abi::D3DPT_TRIANGLESTRIP:
-    primitive = BackendPrimitive::TriangleStrip;
-    return true;
-  case abi::D3DPT_TRIANGLEFAN:
-    primitive = BackendPrimitive::TriangleFan;
-    return true;
-  default:
-    return false;
-  }
-}
-
 bool d3d9VertexCount(DWORD type, DWORD primitiveCount, size_t &count) {
   switch (type) {
   case abi::D3DPT_POINTLIST:
@@ -4354,9 +4458,13 @@ void drawMirror9(DeviceObject *device, BackendPrimitive primitive,
 HRESULT submitDraw9(DeviceObject *device, DWORD primitiveType, const std::vector<Vertex> &vertices,
                     u64 vertexBuffer = 0, const std::vector<u32> *indices = nullptr) {
   BackendPrimitive primitive;
-  if (!d3d9Primitive(primitiveType, primitive) || vertices.empty())
+  input::Reason reason = input::Reason::None;
+  if (input::mapD3DPrimitive(primitiveType, &primitive, &reason) != Status::Ok)
+    return d3d9InputFailure(device, reason);
+  if (vertices.empty())
+    return d3d9InputFailure(device, input::Reason::InvalidArgument);
+  if (syncBackend9(device) != Status::Ok)
     return abi::D3DERR_INVALIDCALL;
-  syncBackend9(device);
   const std::vector<BackendVertex> backendVertices = toBackendVertices(vertices);
   const Status status =
       device->backend
@@ -4364,27 +4472,36 @@ HRESULT submitDraw9(DeviceObject *device, DWORD primitiveType, const std::vector
                                   vertexBuffer, indices ? indices->data() : nullptr,
                                   indices ? indices->size() : 0)
           : Status::RuntimeError;
-  if (status != Status::Ok)
+  if (status != Status::Ok) {
+    d3d9SetInputReason(device, input::Reason::BackendError);
     return abi::D3DERR_INVALIDCALL;
+  }
   drawMirror9(device, primitive, vertices);
   ++device->eventSerial;
+  d3d9SetInputReason(device, input::Reason::None);
   return S_OK;
 }
 
-void registerTexture9(DeviceObject *device, TextureObject *texture) {
-  if (!device || device->version != 9 || !device->backend || !texture)
-    return;
+Status registerTexture9(DeviceObject *device, TextureObject *texture) {
+  if (!device || device->version != 9 || !device->backend || !texture) {
+    d3d9SetInputReason(device, input::Reason::InvalidArgument);
+    return Status::InvalidArgument;
+  }
   texture->device = device;
   texture->deviceAlive = device->alive;
   u64 handle = 0;
   const Status status = device->backend->createTexture(
       texture->surface.width(), texture->surface.height(), texture->surface.format(), nullptr,
       &handle);
-  if (status != Status::Ok)
-    return;
+  if (status != Status::Ok) {
+    d3d9SetInputReason(device, input::Reason::BackendError);
+    return status;
+  }
   texture->backend = device->backend;
   texture->backendTexture = handle;
   device->textureByHandle[handle] = texture->keeper;
+  d3d9SetInputReason(device, input::Reason::None);
+  return Status::Ok;
 }
 
 void updateTexture9(TextureObject *texture) {
@@ -4404,50 +4521,79 @@ void unregisterTexture9(TextureObject *texture) {
   texture->backend.reset();
 }
 
-std::vector<u8> backendBufferBytes9(const BufferObject *buffer) {
-  std::vector<u8> result;
-  if (buffer->format == d3d9Index16 || buffer->format == d3d9Index32) {
-    result = buffer->bytes;
-    return result;
+Status backendBufferBytes9(const BufferObject *buffer, std::vector<u8> *result,
+                           input::Reason *reason) {
+  if (!buffer || !result) {
+    if (reason)
+      *reason = input::Reason::InvalidArgument;
+    return Status::InvalidArgument;
   }
-  const size_t stride = fvfStride(buffer->fvf);
-  if (stride == 0 || buffer->bytes.size() < stride)
-    return result;
-  const size_t count = buffer->bytes.size() / stride;
-  std::vector<Vertex> vertices;
-  vertices.reserve(count);
-  for (size_t i = 0; i < count; ++i)
-    vertices.push_back(decodeFvfVertex(buffer->bytes.data() + i * stride, buffer->fvf));
-  const std::vector<BackendVertex> converted = toBackendVertices(vertices);
-  result.resize(converted.size() * sizeof(BackendVertex));
-  std::memcpy(result.data(), converted.data(), result.size());
-  return result;
+  result->clear();
+  if (buffer->format == d3d9Index16 || buffer->format == d3d9Index32) {
+    *result = buffer->bytes;
+    if (result->empty()) {
+      if (reason)
+        *reason = input::Reason::InvalidArgument;
+      return Status::InvalidArgument;
+    }
+    return Status::Ok;
+  }
+  std::vector<BackendVertex> converted;
+  const Status status = d3d9MapFvfVertices(buffer->bytes.data(), buffer->bytes.size(), 0,
+                                           buffer->fvf, &converted, reason);
+  if (status != Status::Ok)
+    return status;
+  result->resize(converted.size() * sizeof(BackendVertex));
+  std::memcpy(result->data(), converted.data(), result->size());
+  return Status::Ok;
 }
 
-void registerBuffer9(DeviceObject *device, BufferObject *buffer) {
-  if (!device || device->version != 9 || !device->backend || !buffer)
-    return;
+Status registerBuffer9(DeviceObject *device, BufferObject *buffer) {
+  if (!device || device->version != 9 || !device->backend || !buffer) {
+    d3d9SetInputReason(device, input::Reason::InvalidArgument);
+    return Status::InvalidArgument;
+  }
   buffer->device = device;
   buffer->deviceAlive = device->alive;
-  const std::vector<u8> data = backendBufferBytes9(buffer);
-  if (data.empty())
-    return;
+  std::vector<u8> data;
+  input::Reason reason = input::Reason::None;
+  const Status status = backendBufferBytes9(buffer, &data, &reason);
+  if (status != Status::Ok) {
+    d3d9SetInputReason(device, reason);
+    return status;
+  }
   u64 handle = 0;
-  if (device->backend->createBuffer(data.data(), data.size(), &handle) != Status::Ok)
-    return;
+  if (device->backend->createBuffer(data.data(), data.size(), &handle) != Status::Ok) {
+    d3d9SetInputReason(device, input::Reason::BackendError);
+    return Status::RuntimeError;
+  }
   buffer->backend = device->backend;
   buffer->backendBuffer = handle;
   device->bufferByHandle[handle] = buffer->keeper;
+  d3d9SetInputReason(device, input::Reason::None);
+  return Status::Ok;
 }
 
-void updateBuffer9(BufferObject *buffer) {
-  if (!buffer || !buffer->backendBuffer)
-    return;
-  if (const std::shared_ptr<Backend> backend = buffer->backend.lock()) {
-    const std::vector<u8> data = backendBufferBytes9(buffer);
-    if (!data.empty())
-      backend->updateBuffer(buffer->backendBuffer, data.data(), data.size());
+Status updateBuffer9(BufferObject *buffer) {
+  if (!buffer || !buffer->backendBuffer) {
+    d3d9SetInputReason(buffer && buffer->device ? buffer->device : nullptr,
+                       input::Reason::InvalidHandle);
+    return Status::InvalidArgument;
   }
+  if (const std::shared_ptr<Backend> backend = buffer->backend.lock()) {
+    std::vector<u8> data;
+    input::Reason reason = input::Reason::None;
+    const Status status = backendBufferBytes9(buffer, &data, &reason);
+    if (status != Status::Ok) {
+      d3d9SetInputReason(buffer->device, reason);
+      return status;
+    }
+    if (backend->updateBuffer(buffer->backendBuffer, data.data(), data.size()) != Status::Ok) {
+      d3d9SetInputReason(buffer->device, input::Reason::BackendError);
+      return Status::RuntimeError;
+    }
+  }
+  return Status::Ok;
 }
 
 void unregisterBuffer9(BufferObject *buffer) {
@@ -4459,22 +4605,48 @@ void unregisterBuffer9(BufferObject *buffer) {
   buffer->backend.reset();
 }
 
+Vertex fromBackendVertex9(const BackendVertex &v) {
+  return {v.position, v.normal, v.diffuse, v.u, v.v};
+}
+
 bool decodeStream9(DeviceObject *device, DWORD startVertex, size_t count,
                    std::vector<Vertex> &vertices) {
-  if (!device->stream || count == 0)
+  if (!device->stream || count == 0) {
+    d3d9SetInputReason(device, input::Reason::InvalidArgument);
     return false;
+  }
   const size_t required = fvfStride(device->fvf);
   const size_t step = device->stride ? device->stride : required;
-  if (required == 0 || step < required ||
-      static_cast<size_t>(startVertex) > device->streamVertexCount ||
-      count > device->streamVertexCount - startVertex)
+  if (required == 0 || step < required) {
+    d3d9SetInputReason(device, input::Reason::InvalidFvf);
     return false;
+  }
+  if (static_cast<size_t>(startVertex) > device->streamVertexCount ||
+      count > device->streamVertexCount - startVertex || count > std::numeric_limits<size_t>::max() / step) {
+    d3d9SetInputReason(device, input::Reason::InvalidArgument);
+    return false;
+  }
+  const size_t offset = static_cast<size_t>(startVertex) * step;
+  const size_t bytes = count * step;
+  if (offset > device->stream->bytes.size() ||
+      bytes > device->stream->bytes.size() - offset) {
+    d3d9SetInputReason(device, input::Reason::InvalidArgument);
+    return false;
+  }
+  std::vector<BackendVertex> decoded;
+  input::Reason reason = input::Reason::None;
+  const Status status =
+      d3d9MapFvfVertices(device->stream->bytes.data() + offset, bytes, device->stride,
+                         device->fvf, &decoded, &reason);
+  if (status != Status::Ok || decoded.size() != count) {
+    d3d9SetInputReason(device, status == Status::Ok ? input::Reason::InvalidArgument : reason);
+    return false;
+  }
   vertices.clear();
   vertices.reserve(count);
-  for (size_t i = 0; i < count; ++i)
-    vertices.push_back(decodeFvfVertex(
-        device->stream->bytes.data() + (static_cast<size_t>(startVertex) + i) * step,
-        device->fvf));
+  for (const BackendVertex &vertex : decoded)
+    vertices.push_back(fromBackendVertex9(vertex));
+  d3d9SetInputReason(device, input::Reason::None);
   return true;
 }
 
@@ -4496,8 +4668,8 @@ bool decodeIndexData9(const void *data, DWORD format, size_t startIndex, size_t 
   return true;
 }
 
-bool decodeVertices9(const u8 *data, size_t stride, size_t count, DWORD fvf, size_t available,
-                     std::vector<Vertex> &vertices);
+bool decodeVertices9(DeviceObject *device, const u8 *data, size_t stride, size_t count, DWORD fvf,
+                     size_t available, std::vector<Vertex> &vertices);
 
 HRESULT OV_STDCALL deviceDrawPrimitive9(void *face, DWORD primitiveType, DWORD startVertex,
                                         DWORD primitiveCount) {
@@ -4545,7 +4717,7 @@ HRESULT OV_STDCALL deviceDrawPrimitiveUP9(void *face, DWORD primitiveType, UINT 
   if (!d3d9VertexCount(primitiveType, primitiveCount, count))
     return abi::D3DERR_INVALIDCALL;
   std::vector<Vertex> vertices;
-  if (!decodeVertices9(static_cast<const u8 *>(data), stride, count, device->fvf,
+  if (!decodeVertices9(device, static_cast<const u8 *>(data), stride, count, device->fvf,
                        std::numeric_limits<size_t>::max(), vertices))
     return abi::D3DERR_INVALIDCALL;
   return submitDraw9(device, primitiveType, vertices);
@@ -4560,8 +4732,8 @@ HRESULT OV_STDCALL deviceDrawIndexedPrimitiveUP9(void *face, DWORD primitiveType
   if (!d3d9VertexCount(primitiveType, primitiveCount, indexCount))
     return abi::D3DERR_INVALIDCALL;
   std::vector<Vertex> vertices;
-  if (!decodeVertices9(static_cast<const u8 *>(vertexData), stride, vertexCount, device->fvf,
-                       std::numeric_limits<size_t>::max(), vertices))
+  if (!decodeVertices9(device, static_cast<const u8 *>(vertexData), stride, vertexCount,
+                       device->fvf, std::numeric_limits<size_t>::max(), vertices))
     return abi::D3DERR_INVALIDCALL;
   std::vector<u32> indices;
   if (!decodeIndexData9(indexData, indexFormat, 0, indexCount, indices))
@@ -4572,15 +4744,26 @@ HRESULT OV_STDCALL deviceDrawIndexedPrimitiveUP9(void *face, DWORD primitiveType
   return submitDraw9(device, primitiveType, vertices, 0, &indices);
 }
 
-bool decodeVertices9(const u8 *data, size_t stride, size_t count, DWORD fvf, size_t available,
-                     std::vector<Vertex> &vertices) {
-  if (!vertexRangeValid(data, stride, count, fvf, available))
+bool decodeVertices9(DeviceObject *device, const u8 *data, size_t stride, size_t count, DWORD fvf,
+                     size_t available, std::vector<Vertex> &vertices) {
+  if (!vertexRangeValid(data, stride, count, fvf, available)) {
+    d3d9SetInputReason(device, input::Reason::InvalidArgument);
     return false;
+  }
   const size_t step = stride ? stride : fvfStride(fvf);
+  std::vector<BackendVertex> decoded;
+  input::Reason reason = input::Reason::None;
+  const Status status =
+      d3d9MapFvfVertices(data, count * step, stride, fvf, &decoded, &reason);
+  if (status != Status::Ok || decoded.size() != count) {
+    d3d9SetInputReason(device, status == Status::Ok ? input::Reason::InvalidArgument : reason);
+    return false;
+  }
   vertices.clear();
   vertices.reserve(count);
-  for (size_t i = 0; i < count; ++i)
-    vertices.push_back(decodeFvfVertex(data + i * step, fvf));
+  for (const BackendVertex &vertex : decoded)
+    vertices.push_back(fromBackendVertex9(vertex));
+  d3d9SetInputReason(device, input::Reason::None);
   return true;
 }
 
@@ -4821,7 +5004,8 @@ void copySurface9(const Surface &source, Surface &destination) {
 
 HRESULT OV_STDCALL devicePresent9(void *face, const Rect *, const Rect *, void *, const void *) {
   DeviceObject *device = asDevice(face);
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok)
+    return abi::D3DERR_INVALIDCALL;
   if (!device->backend || device->backend->present() != Status::Ok)
     return abi::D3DERR_INVALIDCALL;
   if (Surface *front = d3d9FrontSurface(face))
@@ -4940,12 +5124,19 @@ HRESULT OV_STDCALL deviceStretchRect9(void *, void *source, const Rect *sourceRe
 
 HRESULT OV_STDCALL deviceCreateOffscreenSurface9(void *face, UINT width, UINT height, DWORD format,
                                                  DWORD, void **result, void *) {
-  (void)format;
   if (!result)
     return E_INVALIDARG;
   *result = nullptr;
+  DeviceObject *device = asDevice(face);
+  PixelFormat mapped = PixelFormat::ARGB8888;
+  input::Reason reason = input::Reason::None;
+  if (d3d9ValidatePixelFormat(format, &mapped, &reason) != Status::Ok)
+    return d3d9InputFailure(device, reason);
   TextureObject *texture = createTexture(9, width, height);
-  registerTexture9(asDevice(face), texture);
+  if (registerTexture9(device, texture) != Status::Ok) {
+    texture->keeper.reset();
+    return abi::D3DERR_INVALIDCALL;
+  }
   *result = &texture->surfaceFace9;
   return S_OK;
 }
@@ -5071,15 +5262,31 @@ HRESULT OV_STDCALL makeTexture8(void *face, UINT width, UINT height, UINT levels
   return S_OK;
 }
 
-HRESULT OV_STDCALL makeTexture9(void *face, UINT width, UINT height, UINT, DWORD, DWORD, DWORD,
-                                void **result, void *) {
+HRESULT OV_STDCALL makeTexture9(void *face, UINT width, UINT height, UINT, DWORD, DWORD format,
+                                DWORD, void **result, void *) {
   if (!result)
     return E_INVALIDARG;
   *result = nullptr;
+  DeviceObject *device = asDevice(face);
+  PixelFormat mapped = PixelFormat::ARGB8888;
+  input::Reason reason = input::Reason::None;
+  if (d3d9ValidatePixelFormat(format, &mapped, &reason) != Status::Ok)
+    return d3d9InputFailure(device, reason);
   TextureObject *texture = createTexture(9, width, height);
-  registerTexture9(asDevice(face), texture);
+  if (registerTexture9(device, texture) != Status::Ok) {
+    texture->keeper.reset();
+    return abi::D3DERR_INVALIDCALL;
+  }
   *result = &texture->face;
   return S_OK;
+}
+
+HRESULT OV_STDCALL deviceSetFVF9(void *face, DWORD fvf) {
+  DeviceObject *device = asDevice(face);
+  input::Reason reason = input::Reason::None;
+  if (d3d9ValidateFvf(fvf, &reason) != Status::Ok)
+    return d3d9InputFailure(device, reason);
+  return deviceSetFVF(face, fvf);
 }
 
 struct VertexBufferDesc7 {
@@ -5164,8 +5371,15 @@ HRESULT OV_STDCALL makeVertexBuffer9(void *face, UINT bytes, DWORD, DWORD fvf, D
   if (!result)
     return E_INVALIDARG;
   *result = nullptr;
+  DeviceObject *device = asDevice(face);
+  input::Reason reason = input::Reason::None;
+  if (d3d9ValidateFvf(fvf, &reason) != Status::Ok)
+    return d3d9InputFailure(device, reason);
   BufferObject *buffer = createBuffer(9, bytes, fvf);
-  registerBuffer9(asDevice(face), buffer);
+  if (registerBuffer9(device, buffer) != Status::Ok) {
+    buffer->keeper.reset();
+    return abi::D3DERR_INVALIDCALL;
+  }
   *result = &buffer->face;
   return S_OK;
 }
@@ -5177,9 +5391,13 @@ HRESULT OV_STDCALL makeIndexBuffer9(void *face, UINT bytes, DWORD usage, DWORD f
   if (!result || (format != d3d9Index16 && format != d3d9Index32))
     return E_INVALIDARG;
   *result = nullptr;
+  DeviceObject *device = asDevice(face);
   BufferObject *buffer = createBuffer(9, bytes, 0);
   buffer->format = format;
-  registerBuffer9(asDevice(face), buffer);
+  if (registerBuffer9(device, buffer) != Status::Ok) {
+    buffer->keeper.reset();
+    return abi::D3DERR_INVALIDCALL;
+  }
   *result = &buffer->face;
   return S_OK;
 }
@@ -6017,6 +6235,10 @@ const char *d3d9DeviceBackendReason(void *deviceFace) {
   return asDevice(deviceFace)->backendReason;
 }
 
+const char *d3d9LastInputReason(void *deviceFace) {
+  return asDevice(deviceFace)->inputReason;
+}
+
 Surface *d3d9FrontSurface(void *deviceFace) {
   DeviceObject *device = asDevice(deviceFace);
   return device->backend && device->backend->frontSurface() ? device->backend->frontSurface()
@@ -6054,7 +6276,8 @@ void initD3d9Backend(DeviceObject *device) {
   device->backendReason = reason;
   selectedBackendKind = kind;
   selectedBackendReason = reason;
-  syncBackend9(device);
+  if (syncBackend9(device) != Status::Ok && !device->inputReason)
+    d3d9SetInputReason(device, input::Reason::BackendError);
 }
 
 void initVtables() {
@@ -6285,7 +6508,7 @@ void initVtables() {
   set<86>(DeviceObject::vtbl9, deviceUnavailableOut2);
   set<87>(DeviceObject::vtbl9, deviceUnavailableIn1);
   set<88>(DeviceObject::vtbl9, deviceUnavailableOut1);
-  set<89>(DeviceObject::vtbl9, deviceSetFVF);
+  set<89>(DeviceObject::vtbl9, deviceSetFVF9);
   set<90>(DeviceObject::vtbl9, deviceGetFVF);
   set<91>(DeviceObject::vtbl9, deviceUnavailableOut2);
   set<92>(DeviceObject::vtbl9, deviceUnavailableIn1);
