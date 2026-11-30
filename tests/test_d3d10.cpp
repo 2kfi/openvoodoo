@@ -231,7 +231,7 @@ static void test_vtable_and_exports() {
   assert(dvt[0] && dvt[1] && dvt[2]);
   assert(svt[0] && svt[1] && svt[2]);
   // Key device slots
-  assert(dvt[8] && dvt[9] && dvt[35] && dvt[36] && dvt[71] && dvt[73] && dvt[76] && dvt[77] && dvt[83] && dvt[94]);
+  assert(dvt[8] && dvt[9] && dvt[35] && dvt[36] && dvt[66] && dvt[67] && dvt[68] && dvt[71] && dvt[73] && dvt[76] && dvt[77] && dvt[83] && dvt[94]);
   // Swapchain slots
   assert(svt[8] && svt[9] && svt[12]);
 
@@ -268,6 +268,7 @@ static const SlotExpect kDeviceSlotExpect[] = {
   {3,'H'}, {6,'H'}, {3,'H'}, {2,'H'}, {2,'H'}, {2,'H'}, {2,'H'}, {2,'H'}, {2,'H'}, {2,'H'},
   {2,'H'}, {3,'H'}, {1,'V'}, {9,'H'}, {0,'U'}, {3,'H'}, {2,'V'}, {2,'V'},
 };
+static_assert(sizeof(kDeviceSlotExpect) / sizeof(kDeviceSlotExpect[0]) == 98);
 static const SlotExpect kSwapChainSlotExpect[] = {
   {2,'H'}, {0,'U'}, {0,'U'}, {3,'H'}, {2,'H'}, {3,'H'}, {2,'H'}, {2,'H'}, {2,'H'}, {3,'H'},
   {2,'H'}, {2,'H'}, {1,'H'}, {5,'H'}, {1,'H'}, {1,'H'}, {1,'H'}, {1,'H'},
@@ -395,7 +396,7 @@ static void test_vtable_arity_and_stubs() {
 
   const VTableSpec specs[] = {
     {"device",     *reinterpret_cast<Fn*const*>(device), device, 98, kDeviceSlotExpect,
-     {0,1,2,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,69,70,71,73,75,76,77,83,84,85,86,94}},
+     {0,1,2,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,66,67,68,69,70,71,73,75,76,77,83,84,85,86,94}},
     {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,3,4,5,7,8,9,12}},
     {"texture2d",  *reinterpret_cast<Fn*const*>(tex),    tex,    13, kTextureSlotExpect,  {0,1,2,3,4,5,6,10,11,12}},
     {"buffer",     *reinterpret_cast<Fn*const*>(buf),    buf,    13, kBufferSlotExpect,   {0,1,2,3,4,5,6,10,11,12}},
@@ -1028,6 +1029,9 @@ static void test_private_data() {
     assert(m<SetPD>(obj,setSlot)(obj,kGuidB,0,nullptr) == S_OK);
     std::printf("ok private data %s\\n", name);
   };
+
+  // Device: ID3D10Device slots 66=GetPrivateData,67=SetPrivateData,68=SetPrivateDataInterface
+  checkObject(device, 67, 66, 68, "device");
 
   // SwapChain: IDXGIObject slots 3=SetPrivateData,4=SetPrivateDataInterface,5=GetPrivateData
   checkObject(sc, 3, 5, 4, "swapchain");

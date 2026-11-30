@@ -1547,6 +1547,9 @@ void initVtables() {
   set<35>(DeviceObject::vtbl, deviceClearRenderTargetView);
   set<36>(DeviceObject::vtbl, deviceClearDepthStencilView);
   set<63>(DeviceObject::vtbl, deviceGetDeviceRemovedReason);
+  set<66>(DeviceObject::vtbl, deviceGetPrivateData);
+  set<67>(DeviceObject::vtbl, deviceSetPrivateData);
+  set<68>(DeviceObject::vtbl, deviceSetPrivateDataInterface);
   set<69>(DeviceObject::vtbl, deviceClearState);
   set<70>(DeviceObject::vtbl, deviceFlush);
   set<71>(DeviceObject::vtbl, deviceCreateBuffer);
