@@ -7,7 +7,11 @@
 #endif
 
 #ifndef OV_EXPORT
+#if defined(_WIN32) && defined(OV_BUILDING_SHARED)
+#define OV_EXPORT __declspec(dllexport)
+#else
 #define OV_EXPORT
+#endif
 #endif
 
 #ifndef OV_STDCALL

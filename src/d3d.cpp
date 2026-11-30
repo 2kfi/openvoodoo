@@ -20,12 +20,6 @@
 #include <utility>
 #include <vector>
 
-// D3D9 selects the shared backend if it is linked; the weak symbol keeps the
-// shim buildable while backend-core is still in progress.
-namespace ov {
-std::unique_ptr<Backend> createBestBackend(BackendKind *, const char **) __attribute__((weak));
-} // namespace ov
-
 #ifndef SUCCEEDED
 #define SUCCEEDED(hr) ((hr) >= 0)
 #define FAILED(hr) ((hr) < 0)
@@ -46,9 +40,6 @@ static BackendFactory testFactory = nullptr;
 static void *testContext = nullptr;
 void setBackendFactoryForTests(BackendFactory factory, void *context);
 } // namespace d3d7
-
-// Weak like the other shims: backend.cpp binds this when linked, tests may supply a fake.
-std::unique_ptr<Backend> createBestBackend(BackendKind *, const char **) __attribute__((weak));
 
 namespace d3d {
 

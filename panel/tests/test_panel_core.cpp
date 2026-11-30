@@ -1,9 +1,12 @@
 #include "ov/panel_core.h"
 
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifndef PANEL_TEST_SOURCE_DIR
@@ -13,6 +16,13 @@
 namespace {
 
 int failures = 0;
+
+std::filesystem::path tempTestPath(const std::string &prefix) {
+  static const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
+  static unsigned long long counter = 0;
+  return std::filesystem::temp_directory_path() /
+         (prefix + "_" + std::to_string(seed) + "_" + std::to_string(counter++));
+}
 
 void check(bool condition, const char *expression, int line) {
   if (!condition) {
@@ -36,7 +46,7 @@ std::string readFile(const std::string &path) {
 }
 
 void testRoundTrip() {
-  const char *path = "/tmp/opencode/ov_panel_roundtrip.ini";
+  const std::string path = tempTestPath("ov_panel_roundtrip").string() + ".ini";
   ov::panel::Settings settings = ov::panel::defaultSettings();
   settings.targetExecutable = "C:\\Games\\legacy.exe";
   settings.dllPath = "C:\\Wrapper\\bin";
@@ -61,7 +71,7 @@ void testRoundTrip() {
   std::vector<std::string> errors;
   CHECK(ov::panel::saveSettings(path, settings, &errors));
   CHECK(errors.empty());
-  std::ifstream tempProbe((std::string(path) + ".tmp").c_str());
+  std::ifstream tempProbe((path + ".tmp").c_str());
   CHECK(!tempProbe.good());
 
   ov::panel::Settings loaded;
@@ -87,10 +97,13 @@ void testRoundTrip() {
   CHECK(loaded.d3d12CpuDescriptorHeaps == 0);
   CHECK(loaded.glideLfbMirror == 0);
   CHECK(loaded.glideAbiShape == 2);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  std::filesystem::remove(path + ".tmp", ec);
 }
 
 void testExposedKeys() {
-  const char *path = "/tmp/opencode/ov_panel_keys.ini";
+  const std::string path = tempTestPath("ov_panel_keys").string() + ".ini";
   ov::panel::Settings settings = ov::panel::defaultSettings();
   settings.targetExecutable = "keys.exe";
   settings.dllPath = "keys.dll";
@@ -149,11 +162,13 @@ void testExposedKeys() {
   CHECK(loaded.d3d12CpuDescriptorHeaps == settings.d3d12CpuDescriptorHeaps);
   CHECK(loaded.glideLfbMirror == settings.glideLfbMirror);
   CHECK(loaded.glideAbiShape == settings.glideAbiShape);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
 }
 
 void testSaveFailure() {
-  const char *missingDir = "/tmp/opencode/ov_panel_no_dir_4c1d/config.ini";
-  std::remove(missingDir);
+  const std::string missingDir = (tempTestPath("ov_panel_no_dir") / "config.ini").string();
+  std::remove(missingDir.c_str());
   ov::panel::Settings settings = ov::panel::defaultSettings();
   std::vector<std::string> errors;
   CHECK(!ov::panel::saveSettings(missingDir, settings, &errors));
@@ -162,10 +177,10 @@ void testSaveFailure() {
   for (const std::string &error : errors)
     detailed = detailed || contains(error, "Save failed:");
   CHECK(detailed);
-  std::ifstream probe(missingDir);
+  std::ifstream probe(missingDir.c_str());
   CHECK(!probe.good());
 
-  const char *path = "/tmp/opencode/ov_panel_preserve.ini";
+  const std::string path = tempTestPath("ov_panel_preserve").string() + ".ini";
   settings = ov::panel::defaultSettings();
   std::vector<std::string> ignored;
   CHECK(ov::panel::saveSettings(path, settings, &ignored));
@@ -183,11 +198,15 @@ void testSaveFailure() {
   std::vector<std::string> pathErrors;
   CHECK(!ov::panel::saveSettings("", noPath, &pathErrors));
   CHECK(!pathErrors.empty());
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  std::filesystem::remove(missingDir, ec);
+  std::filesystem::remove(std::filesystem::path(missingDir).parent_path(), ec);
 }
 
 void testInvalidInput() {
-  const char *path = "/tmp/opencode/ov_panel_invalid.ini";
-  std::ofstream file(path);
+  const std::string path = tempTestPath("ov_panel_invalid").string() + ".ini";
+  std::ofstream file(path.c_str());
   file << "[general]\n"
           "theme=7\n"
           "renderer=vulkan\n"
@@ -230,13 +249,16 @@ void testInvalidInput() {
   CHECK(!ov::panel::saveSettings(path, bad, &errors));
   CHECK(errors.size() == 6);
 
-  const char *missing = "/tmp/opencode/ov_panel_missing.ini";
-  std::remove(missing);
+  const std::string missing = tempTestPath("ov_panel_missing").string() + ".ini";
+  std::remove(missing.c_str());
   ov::panel::Settings fallback;
   std::vector<std::string> missingWarnings;
   CHECK(ov::panel::loadSettings(missing, &fallback, &missingWarnings));
   CHECK(missingWarnings.size() == 1);
   CHECK(fallback.renderer == ov::panel::defaultSettings().renderer);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+  std::filesystem::remove(missing, ec);
 }
 
 void testStatusLabels() {

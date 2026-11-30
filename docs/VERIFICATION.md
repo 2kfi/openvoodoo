@@ -49,14 +49,14 @@ not WSI/window presentation.
 
 ## Checks
 
-- **gcc/clang configure, build, ctest** — Debug builds with `g++` and `clang++`, then all 12
+- **gcc/clang configure, build, ctest** — Debug builds with `g++` and `clang++`, then all 13
   registered CTest targets: `core`, `backend`, `input`, `d3d12`, `d3d10`, `d3d11`, `d3d7`,
-  `d3d8`, `d3d9`, `ddraw`, `glide`, `app_corpus`. The CXX compiler must be the C++ driver:
-  passing `gcc` or `clang` as `CMAKE_CXX_COMPILER` fails at link time on `operator new` and
-  libstdc++ symbols.
+  `d3d8`, `d3d9`, `ddraw`, `glide`, `app_corpus`, `panel`. The CXX compiler must be the C++
+  driver: passing `gcc` or `clang` as `CMAKE_CXX_COMPILER` fails at link time on `operator new`
+  and libstdc++ symbols.
 - **asan/ubsan configure, build, ctest** — full mode only. Adds
   `-fsanitize=address,undefined -fno-omit-frame-pointer`, matching link flags, and
-  `UBSAN_OPTIONS=halt_on_error=1`, then runs the same 12 CTest targets. UBSan errors fail the
+  `UBSAN_OPTIONS=halt_on_error=1`, then runs the same 13 CTest targets. UBSan errors fail the
   check immediately rather than being logged and ignored.
 - **rust fmt/clippy/test/release build** — formatting, lint with `-D warnings`, unit tests,
   and an optimized build in `rust/`.

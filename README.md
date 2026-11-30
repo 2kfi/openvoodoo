@@ -15,7 +15,17 @@ ctest --test-dir build --output-on-failure
 cd rust && cargo test
 ```
 
-The CMake build produces `build/libov_core.a` and `build/libopenvoodoo.so`. The shared library exports `DirectDrawCreate`, `DirectDrawCreateEx`, `DirectDrawCreateClipper`, `Direct3DCreate7`, `Direct3DCreate8`, `Direct3DCreate9`, the D3D10/11/12 creation entry points, the Glide 2.x/3.x entry points, and the `ov_*` C ABI.
+The CMake build produces `build/libov_core.a` and `build/libopenvoodoo.so`; on Windows the shared library is `openvoodoo.dll`. The shared library exports `DirectDrawCreate`, `DirectDrawCreateEx`, `DirectDrawCreateClipper`, `Direct3DCreate7`, `Direct3DCreate8`, `Direct3DCreate9`, the D3D10/11/12 creation entry points, the Glide 2.x/3.x entry points, and the `ov_*` C ABI.
+
+For MSVC/Visual Studio on Windows, use a Developer Command Prompt (or a Visual Studio generator):
+
+```sh
+cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
+cmake --build build-msvc --config Release
+ctest --test-dir build-msvc -C Release --output-on-failure
+```
+
+The source supports MSVC, but native Windows/MSVC compilation and execution were not performed in this Linux environment. No runtime or GPU validation is claimed.
 
 ## Usage
 

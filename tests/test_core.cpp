@@ -11,13 +11,24 @@
 #include "ov/rasterizer.h"
 #include "ov/surface.h"
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <string>
+#include <system_error>
 
 namespace {
 
 int failures = 0;
+
+std::filesystem::path tempTestPath(const std::string &prefix) {
+  static const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
+  static unsigned long long counter = 0;
+  return std::filesystem::temp_directory_path() /
+         (prefix + "_" + std::to_string(seed) + "_" + std::to_string(counter++));
+}
 
 void check(bool condition, const char *expression, int line) {
   if (!condition) {
@@ -148,7 +159,7 @@ void testRasterizer() {
 }
 
 void testConfig() {
-  const char *path = "/tmp/opencode/ov_test_config.ini";
+  const std::string path = tempTestPath("ov_test_config").string() + ".ini";
   ov::Config config;
   config.set("general.width", 1024);
   config.set("general.fullscreen", true);
@@ -159,13 +170,15 @@ void testConfig() {
   CHECK(loaded.getBool("general.fullscreen", false));
   CHECK(loaded.getString("general.backend", "") == "software");
 
-  OVConfig *c = ov_config_load(path);
+  OVConfig *c = ov_config_load(path.c_str());
   CHECK(c != nullptr);
   CHECK(ov_config_get_int(c, "general.width", 0) == 1024);
   ov_config_set_int(c, "general.height", 768);
-  CHECK(ov_config_save(c, path) == 1);
+  CHECK(ov_config_save(c, path.c_str()) == 1);
   ov_config_free(c);
   CHECK(ov::Config(path).getInt("general.height", 0) == 768);
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
 }
 
 void testDrawAbi() {
@@ -401,14 +414,14 @@ void testCapiBreadth() {
   ov_rasterizer_destroy(raster);
   ov_surface_destroy(target);
 
-  const char *path = "/tmp/opencode/ov_test_capi_config.ini";
-  std::FILE *file = std::fopen(path, "w");
+  const std::string path = tempTestPath("ov_test_capi_config").string() + ".ini";
+  std::FILE *file = std::fopen(path.c_str(), "w");
   CHECK(file != nullptr);
   if (file != nullptr) {
     std::fputs("[general]\nfullscreen=true\nbackend=software\n", file);
     std::fclose(file);
   }
-  OVConfig *config = ov_config_load(path);
+  OVConfig *config = ov_config_load(path.c_str());
   CHECK(config != nullptr);
   if (config != nullptr) {
     CHECK(ov_config_get_bool(config, "general.fullscreen", 0) == 1);
@@ -424,6 +437,8 @@ void testCapiBreadth() {
     CHECK(std::strcmp(ov_config_get_string(config, "general.backend", "fallback"), "vulkan") == 0);
     ov_config_free(config);
   }
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
 }
 
 void testD3dAbi() {

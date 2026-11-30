@@ -6,6 +6,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+set(OV_WARNING_FLAGS
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Wall>
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Wextra>
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Wpedantic>
+  $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/W3>)
+set(OV_ASSERT_FLAGS
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-UNDEBUG>
+  $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/UNDEBUG>)
+
 add_library(ov_core STATIC
   src/types.cpp
   src/surface.cpp
@@ -26,94 +35,95 @@ add_library(ov_core STATIC
 )
 target_include_directories(ov_core PUBLIC include panel/include)
 target_link_libraries(ov_core PUBLIC ${CMAKE_DL_LIBS})
-target_compile_options(ov_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(ov_core PRIVATE ${OV_WARNING_FLAGS})
 
 add_library(openvoodoo SHARED src/ddraw.cpp src/api.cpp src/d3d.cpp src/d3d10.cpp src/d3d11.cpp src/d3d12.cpp src/glide.cpp)
 target_link_libraries(openvoodoo PRIVATE ov_core)
 target_include_directories(openvoodoo PUBLIC include)
+target_compile_definitions(openvoodoo PRIVATE OV_BUILDING_SHARED=1)
 
 enable_testing()
 add_executable(ov_tests tests/test_core.cpp)
 target_link_libraries(ov_tests PRIVATE ov_core)
 add_dependencies(ov_tests openvoodoo)
-target_compile_options(ov_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(ov_tests PRIVATE ${OV_WARNING_FLAGS})
 add_test(NAME core COMMAND ov_tests)
 
 add_executable(ov_backend_tests tests/test_backend.cpp)
 target_link_libraries(ov_backend_tests PRIVATE ov_core)
 add_dependencies(ov_backend_tests openvoodoo)
-target_compile_options(ov_backend_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(ov_backend_tests PRIVATE ${OV_WARNING_FLAGS})
 add_test(NAME backend COMMAND ov_backend_tests)
 
 add_executable(ov_input_tests tests/test_input_backend.cpp)
 target_link_libraries(ov_input_tests PRIVATE ov_core)
 add_dependencies(ov_input_tests openvoodoo)
-target_compile_options(ov_input_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(ov_input_tests PRIVATE ${OV_WARNING_FLAGS})
 add_test(NAME input COMMAND ov_input_tests)
 
 add_executable(ov_d3d12_tests tests/test_d3d12.cpp)
 target_link_libraries(ov_d3d12_tests PRIVATE ov_core)
 add_dependencies(ov_d3d12_tests openvoodoo)
-target_compile_options(ov_d3d12_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(ov_d3d12_tests PRIVATE ${OV_WARNING_FLAGS})
 add_test(NAME d3d12 COMMAND ov_d3d12_tests)
 
 # Shim tests perform required setup inside assert(), so Release must keep asserts.
 add_executable(ov_d3d10_tests tests/test_d3d10.cpp)
 target_link_libraries(ov_d3d10_tests PRIVATE ov_core)
 add_dependencies(ov_d3d10_tests openvoodoo)
-target_compile_options(ov_d3d10_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_d3d10_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME d3d10 COMMAND ov_d3d10_tests)
 
 add_executable(ov_d3d11_tests tests/test_d3d11.cpp)
 target_link_libraries(ov_d3d11_tests PRIVATE ov_core)
 add_dependencies(ov_d3d11_tests openvoodoo)
-target_compile_options(ov_d3d11_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_d3d11_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME d3d11 COMMAND ov_d3d11_tests)
 
 add_executable(ov_d3d7_tests tests/test_d3d7.cpp)
 target_link_libraries(ov_d3d7_tests PRIVATE ov_core)
 add_dependencies(ov_d3d7_tests openvoodoo)
-target_compile_options(ov_d3d7_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_d3d7_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME d3d7 COMMAND ov_d3d7_tests)
 
 add_executable(ov_d3d8_tests tests/test_d3d8.cpp)
 target_link_libraries(ov_d3d8_tests PRIVATE ov_core)
 add_dependencies(ov_d3d8_tests openvoodoo)
-target_compile_options(ov_d3d8_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_d3d8_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME d3d8 COMMAND ov_d3d8_tests)
 
 add_executable(ov_d3d9_tests tests/test_d3d9.cpp)
 target_link_libraries(ov_d3d9_tests PRIVATE ov_core)
 add_dependencies(ov_d3d9_tests openvoodoo)
-target_compile_options(ov_d3d9_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_d3d9_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME d3d9 COMMAND ov_d3d9_tests)
 
 add_executable(ov_ddraw_tests tests/test_ddraw.cpp)
 target_link_libraries(ov_ddraw_tests PRIVATE ov_core)
 add_dependencies(ov_ddraw_tests openvoodoo)
-target_compile_options(ov_ddraw_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_ddraw_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME ddraw COMMAND ov_ddraw_tests)
 
 add_executable(ov_glide_tests tests/test_glide.cpp)
 target_link_libraries(ov_glide_tests PRIVATE ov_core)
 add_dependencies(ov_glide_tests openvoodoo)
-target_compile_options(ov_glide_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_glide_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME glide COMMAND ov_glide_tests)
 
 add_executable(ov_app_corpus_tests tests/test_app_corpus.cpp)
 target_link_libraries(ov_app_corpus_tests PRIVATE ov_core)
 add_dependencies(ov_app_corpus_tests openvoodoo)
-target_compile_options(ov_app_corpus_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_app_corpus_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME app_corpus COMMAND ov_app_corpus_tests)
 
 add_executable(ov_panel_tests panel/tests/test_panel_core.cpp)
 target_link_libraries(ov_panel_tests PRIVATE ov_core)
 target_compile_definitions(ov_panel_tests PRIVATE PANEL_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_options(ov_panel_tests PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+target_compile_options(ov_panel_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME panel COMMAND ov_panel_tests)
 
 if(WIN32)
   add_executable(ov_control_panel WIN32 panel/src/panel_win32.cpp)
   target_link_libraries(ov_control_panel PRIVATE ov_core comctl32)
-  target_compile_options(ov_control_panel PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(ov_control_panel PRIVATE ${OV_WARNING_FLAGS})
 endif()

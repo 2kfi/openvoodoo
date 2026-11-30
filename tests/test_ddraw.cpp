@@ -185,27 +185,34 @@ private:
 namespace ov {
 namespace ddraw {
 
-std::unique_ptr<Backend> createInjectedBackend(BackendKind *selected, const char **reason) {
-  ++ddrawtest::stats.injectedCalls;
-  if (ddrawtest::mode == ddrawtest::FactoryMode::Hardware) {
+using InjectedBackendFactory = std::unique_ptr<Backend> (*)(BackendKind *, const char **);
+void setInjectedBackendForTests(InjectedBackendFactory factory);
+
+} // namespace ddraw
+} // namespace ov
+
+namespace ddrawtest {
+
+std::unique_ptr<ov::Backend> injectedBackend(ov::BackendKind *selected, const char **reason) {
+  ++stats.injectedCalls;
+  if (mode == FactoryMode::Hardware) {
     if (selected)
-      *selected = BackendKind::Vulkan;
+      *selected = ov::BackendKind::Vulkan;
     if (reason)
       *reason = nullptr;
-    return std::make_unique<ddrawtest::TrackingBackend>(BackendKind::Vulkan);
+    return std::make_unique<TrackingBackend>(ov::BackendKind::Vulkan);
   }
-  if (ddrawtest::mode == ddrawtest::FactoryMode::Software) {
+  if (mode == FactoryMode::Software) {
     if (selected)
-      *selected = BackendKind::Software;
+      *selected = ov::BackendKind::Software;
     if (reason)
       *reason = "injected software mirror";
-    return std::make_unique<ddrawtest::TrackingBackend>(BackendKind::Software);
+    return std::make_unique<TrackingBackend>(ov::BackendKind::Software);
   }
   return nullptr;
 }
 
-} // namespace ddraw
-} // namespace ov
+} // namespace ddrawtest
 
 namespace {
 
@@ -1028,6 +1035,7 @@ void testDuplicateGdiAndCompact() {
 } // namespace
 
 int main() {
+  ov::ddraw::setInjectedBackendForTests(&ddrawtest::injectedBackend);
   testDirectDraw1Iid();
   testVtables();
   testBackendSelection();

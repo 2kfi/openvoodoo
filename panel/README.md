@@ -12,7 +12,7 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-The core and CTest logic build anywhere C++17 does. The GUI target `ov_control_panel` is guarded by `if(WIN32)`, so Linux and the Rust crate are unaffected. Native Windows builds can use MSVC or MinGW-w64; the cross toolchain file is `cmake/mingw-w64-x86_64.cmake`. No Qt and no third-party libraries are used: the GUI links only Win32, comctl32, and this repository's `ov_core`.
+The core and CTest logic build anywhere C++17 does. The GUI target `ov_control_panel` is guarded by `if(WIN32)`, so Linux and the Rust crate are unaffected. The source supports MSVC/Visual Studio; on Windows, configure with a Visual Studio generator (for example `-G "Visual Studio 17 2022" -A x64`) and build with `--config Release`. MinGW-w64 cross builds use `cmake/mingw-w64-x86_64.cmake`. Native Windows/MSVC compilation and execution were not performed in this Linux environment, and no runtime or GPU validation is claimed. No Qt and no third-party libraries are used: the GUI links only Win32, comctl32, and this repository's `ov_core`.
 
 ## Config format
 

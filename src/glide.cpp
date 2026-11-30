@@ -17,13 +17,6 @@
 #include <utility>
 #include <vector>
 
-// A hardware backend is optional: ov_core publishes the interface, but a build
-// need not link an implementation. The weak reference keeps that build working.
-namespace ov {
-std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason)
-    __attribute__((weak));
-} // namespace ov
-
 namespace {
 
 constexpr FxI32 kCmpLEqual = 3;
@@ -775,19 +768,17 @@ void grGlideInit(void) {
   s.backend.reset();
   s.backendKind = ov::BackendKind::Software;
   s.backendReason = "no hardware backend implementation is linked";
-  if (&ov::createBestBackend != nullptr) {
-    ov::BackendKind selected = ov::BackendKind::Software;
-    const char *reason = nullptr;
-    std::unique_ptr<ov::Backend> candidate = ov::createBestBackend(&selected, &reason);
-    if (reason)
-      s.backendReason = reason;
-    // Need the internal software backend for its CPU-visible LFB mirror; a
-    // factory-provided software backend keeps that mirror private.
-    if (candidate && selected != ov::BackendKind::Software && candidate->available()) {
-      s.backend = std::move(candidate);
-      s.backendKind = selected;
-      s.backendReason = reason ? reason : "hardware backend selected";
-    }
+  ov::BackendKind selected = ov::BackendKind::Software;
+  const char *reason = nullptr;
+  std::unique_ptr<ov::Backend> candidate = ov::createBestBackend(&selected, &reason);
+  if (reason)
+    s.backendReason = reason;
+  // Need the internal software backend for its CPU-visible LFB mirror; a
+  // factory-provided software backend keeps that mirror private.
+  if (candidate && selected != ov::BackendKind::Software && candidate->available()) {
+    s.backend = std::move(candidate);
+    s.backendKind = selected;
+    s.backendReason = reason ? reason : "hardware backend selected";
   }
   if (!s.backend)
     s.backend.reset(new SoftwareBackend(s.target));

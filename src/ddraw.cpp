@@ -12,15 +12,6 @@
 #include <unordered_map>
 #include <vector>
 
-// The backend implementation is supplied by a separate translation unit. Weak
-// references keep this compat layer linkable when that unit is not present.
-namespace ov {
-std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **reason)
-    __attribute__((weak));
-std::unique_ptr<Backend> createBackend(BackendKind kind) __attribute__((weak));
-const char *backendKindName(BackendKind kind) __attribute__((weak));
-} // namespace ov
-
 namespace ov {
 namespace ddraw {
 
@@ -29,8 +20,14 @@ using compat::fillStubs;
 using compat::set;
 
 // Tests can inject a backend before the real factories are consulted.
-std::unique_ptr<Backend> createInjectedBackend(BackendKind *selected, const char **reason)
-    __attribute__((weak));
+using InjectedBackendFactory = std::unique_ptr<Backend> (*)(BackendKind *, const char **);
+void setInjectedBackendForTests(InjectedBackendFactory factory);
+
+namespace {
+InjectedBackendFactory injectedBackend = nullptr;
+}
+
+void setInjectedBackendForTests(InjectedBackendFactory factory) { injectedBackend = factory; }
 
 struct SurfaceObject;
 struct DrawObject;
@@ -342,11 +339,7 @@ void uploadSurface(SurfaceObject *surface) {
                                     surface->surface.height(), surface->surface.pixels());
 }
 
-const char *kindName(BackendKind kind) {
-  if (&backendKindName)
-    return backendKindName(kind);
-  return kind == BackendKind::Vulkan ? "Vulkan" : "Software";
-}
+const char *kindName(BackendKind kind) { return backendKindName(kind); }
 
 std::array<BackendVertex, 4> fullQuad() {
   std::array<BackendVertex, 4> quad{};
@@ -1849,19 +1842,19 @@ ov::ddraw::DrawObject *createDrawObject() {
     return true;
   };
   const char *reason = nullptr;
-  if (&ov::ddraw::createInjectedBackend) {
+  if (ov::ddraw::injectedBackend) {
     ov::BackendKind injectedKind = ov::BackendKind::Software;
     const char *injectedReason = nullptr;
-    auto injected = ov::ddraw::createInjectedBackend(&injectedKind, &injectedReason);
+    auto injected = ov::ddraw::injectedBackend(&injectedKind, &injectedReason);
     tryBackend(std::move(injected), injectedKind, injectedReason);
   }
-  if (!state->backendInitialized && &ov::createBestBackend) {
+  if (!state->backendInitialized) {
     ov::BackendKind selected = ov::BackendKind::Software;
     reason = nullptr;
     auto preferred = ov::createBestBackend(&selected, &reason);
     tryBackend(std::move(preferred), selected, reason);
   }
-  if (!state->backendInitialized && &ov::createBackend) {
+  if (!state->backendInitialized) {
     auto fallback = ov::createBackend(ov::BackendKind::Software);
     tryBackend(std::move(fallback), ov::BackendKind::Software, reason ? reason : "software fallback");
   }
