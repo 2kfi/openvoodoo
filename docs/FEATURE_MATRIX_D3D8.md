@@ -15,6 +15,26 @@
   ICD-less host the factory returns Software with a reason; `GetDeviceCaps` still zeroes its
   output so no hardware capability is advertised to the application.
 
+## Input-backend translation
+
+- Primitives, render/texture-stage state and FVF vertex layouts go through
+  `ov::input::mapD3DPrimitive`, `mapD3DState` and `mapFvfVertices`. Each rejected mapping
+  records a named `Reason`; no mapping falls through as a silent success.
+- The shim's internal cull (`1/2`) and blend (`2/1` alpha, `1/1` additive, `0/0` none)
+  shortcuts are converted to the published D3D values the adapter expects. Other legacy
+  blend pairs, and mixed shim/D3D8 pairs while both factors are being set, are approximated
+  as Multiply to match the CPU rasterizer mirror.
+- `D3DZB_USEW` (`ZENABLE = 2`) returns `Reason::DepthFormatNotRepresentable` and
+  `D3DERR_INVALIDCALL`; other nonzero `ZENABLE` values count as enabled because the mirror
+  has no alternate depth format. Fog is forced to linear because the mirror has no
+  exponential fog, and flat shading stays CPU-only.
+- `D3DPT_LINESTRIP` returns `Reason::LineStripNotRepresentable`; specular FVF components
+  return `Reason::SpecularNotRepresentable`. Both return `D3DERR_INVALIDCALL` from the
+  affected draw call.
+- Vertex and index buffers are decoded through the adapter. Indices are expanded before
+  forwarding to `Backend::draw`, so the backend receives a vertex array rather than an
+  index-buffer handle. This is a routing approximation, not hardware index-buffer use.
+
 ## Implemented surface
 
 - ABI: `IDirect3D8`, `IDirect3DDevice8`, `IDirect3DTexture8`, `IDirect3DSurface8`, and
@@ -112,6 +132,9 @@ no-monitor returns, backend/kind agreement with
 `ov::createBestBackend`, software caps, resources, bound-index drawing, index-buffer binding/clearing and rejection of non-index
 buffers, state blocks, private data (binary
 round trip, interface refcounts, absent-GUID and size errors, replacement/clear), and a
-test-only injected fake backend. The fake verifies that resource creation, clear, state
-restore, draw, and present are delegated without asserting any `VkResult` value. Tests do not
-define `ov::createBackend` or `ov::createBestBackend`.
+test-only injected fake backend. The fake verifies texture and buffer creation, byte-exact
+vertex/index upload on `Unlock`, clear, translated cull/blend state restore, FVF and
+vertex-buffer/index draws, present, and named unsupported paths for line strips, specular
+FVF and `D3DZB_USEW`. No `VkResult` value is asserted. Tests prove routing and state
+translation only: no hardware capability, ICD behavior, or window presentation is validated.
+Tests do not define `ov::createBackend` or `ov::createBestBackend`.

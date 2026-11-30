@@ -1,6 +1,7 @@
 #include "ov/backend.h"
 #include "ov/compat/com_stubs.h"
 #include "ov/compat/d3d_abi.h"
+#include "ov/input_backend.h"
 #include "ov/surface.h"
 
 #include <cassert>
@@ -8,12 +9,16 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 namespace ov {
 namespace d3d {
 using BackendFactory = std::unique_ptr<Backend> (*)(BackendKind *, const char **);
 Backend *d3d8Backend(void *deviceFace);
 void setD3D8BackendFactoryForTests(BackendFactory factory);
+const char *d3d8LastMappingReason();
+ov::Status d3d8MapPrimitiveForTests(ov::DWORD type, ov::BackendPrimitive *out,
+                                    const char **reason);
 }
 } // namespace ov
 
@@ -804,7 +809,15 @@ struct FakeBackend final : ov::Backend {
     *handle = nextHandle_++;
     return ov::Status::Ok;
   }
-  ov::Status updateBuffer(ov::u64, const void *, size_t) override { return ov::Status::Ok; }
+  ov::Status updateBuffer(ov::u64, const void *data, size_t bytes) override {
+    ++updateBufferCalls;
+    if (data && bytes)
+      lastBufferBytes.assign(static_cast<const ov::u8 *>(data),
+                             static_cast<const ov::u8 *>(data) + bytes);
+    else
+      lastBufferBytes.clear();
+    return ov::Status::Ok;
+  }
   ov::Status destroyResource(ov::u64) override { return ov::Status::Ok; }
 
   ov::Status saveState(ov::BackendState *state) const override {
@@ -823,9 +836,17 @@ struct FakeBackend final : ov::Backend {
     ++clearCalls;
     return ov::Status::Ok;
   }
-  ov::Status draw(ov::BackendPrimitive, const ov::BackendVertex *, size_t, ov::u64,
-                  const ov::u32 *, size_t) override {
+  ov::Status draw(ov::BackendPrimitive primitive, const ov::BackendVertex *vertices, size_t count,
+                  ov::u64 buffer, const ov::u32 *indices, size_t indexCount) override {
     ++drawCalls;
+    lastPrimitive = primitive;
+    lastVertexBuffer = buffer;
+    lastVertices.clear();
+    if (vertices && count)
+      lastVertices.assign(vertices, vertices + count);
+    lastIndices.clear();
+    if (indices && indexCount)
+      lastIndices.assign(indices, indices + indexCount);
     return ov::Status::Ok;
   }
   ov::Status present() override {
@@ -837,6 +858,7 @@ struct FakeBackend final : ov::Backend {
   int initializeCalls = 0;
   int createTextureCalls = 0;
   int createBufferCalls = 0;
+  int updateBufferCalls = 0;
   int clearCalls = 0;
   int drawCalls = 0;
   int presentCalls = 0;
@@ -844,6 +866,11 @@ struct FakeBackend final : ov::Backend {
   int restoreStateCalls = 0;
   ov::u64 nextHandle_ = 1;
   ov::BackendState state_{};
+  std::vector<ov::u8> lastBufferBytes;
+  ov::BackendPrimitive lastPrimitive = ov::BackendPrimitive::PointList;
+  ov::u64 lastVertexBuffer = 0;
+  std::vector<ov::BackendVertex> lastVertices;
+  std::vector<ov::u32> lastIndices;
 };
 
 FakeBackend *fakeBackendInstance = nullptr;
@@ -923,27 +950,96 @@ void testInjectedBackend() {
   const ov::DWORD fvf = ov::abi::D3DFVF_XYZ | ov::abi::D3DFVF_DIFFUSE;
   assert(method<CreateBuffer>(device, 23)(device, sizeof(Vertex) * 3, 0, fvf, 0, &vertexBuffer) ==
          ov::S_OK);
-  assert(fakeBackendInstance->createBufferCalls == 1);
+  void *indexBuffer = nullptr;
+  const ov::u16 indices[3] = {0, 1, 2};
+  assert(method<CreateBuffer>(device, 24)(device, sizeof(indices), 0, 101, 0, &indexBuffer) ==
+         ov::S_OK);
+  assert(fakeBackendInstance->createBufferCalls == 2);
+
+  Vertex vertices[3] = {{-1, -1, 0, 0xffff0000}, {1, -1, 0, 0xffff0000}, {0, 1, 0, 0xffff0000}};
+  void *bytes = nullptr;
+  assert(method<Lock89>(vertexBuffer, 11)(vertexBuffer, 0, 0, &bytes, 0) == ov::S_OK);
+  std::memcpy(bytes, vertices, sizeof(vertices));
+  assert(method<Unlock>(vertexBuffer, 12)(vertexBuffer) == ov::S_OK);
+  assert(fakeBackendInstance->updateBufferCalls == 1);
+  assert(fakeBackendInstance->lastBufferBytes.size() == sizeof(vertices));
+  assert(std::memcmp(fakeBackendInstance->lastBufferBytes.data(), vertices, sizeof(vertices)) == 0);
+  assert(method<Lock89>(indexBuffer, 11)(indexBuffer, 0, 0, &bytes, 0) == ov::S_OK);
+  std::memcpy(bytes, indices, sizeof(indices));
+  assert(method<Unlock>(indexBuffer, 12)(indexBuffer) == ov::S_OK);
+  assert(fakeBackendInstance->updateBufferCalls == 2);
+  assert(fakeBackendInstance->lastBufferBytes.size() == sizeof(indices));
+  assert(std::memcmp(fakeBackendInstance->lastBufferBytes.data(), indices, sizeof(indices)) == 0);
 
   clearTarget(device);
   assert(fakeBackendInstance->clearCalls == 1);
 
-  Vertex vertices[3] = {{-1, -1, 0, 0xffff0000}, {1, -1, 0, 0xffff0000}, {0, 1, 0, 0xffff0000}};
   assert(method<SetShader>(device, 76)(device, fvf) == ov::S_OK);
   assert(method<DrawUP>(device, 72)(device, ov::abi::D3DPT_TRIANGLELIST, 1, vertices,
                                     sizeof(Vertex)) == ov::S_OK);
   assert(fakeBackendInstance->drawCalls == 1);
+  assert(fakeBackendInstance->lastPrimitive == ov::BackendPrimitive::TriangleList);
+  assert(fakeBackendInstance->lastVertices.size() == 3);
+  assert(fakeBackendInstance->lastVertices[0].position.x == -1.0f);
+  assert(fakeBackendInstance->lastVertices[0].diffuse.r == 255 &&
+         fakeBackendInstance->lastVertices[0].diffuse.a == 255);
   assert(backend->frontSurface()->get(32, 32).r > 0x80);
+
+  assert(method<SetStream>(device, 83)(device, 0, vertexBuffer, sizeof(Vertex)) == ov::S_OK);
+  assert(method<SetIndices>(device, 85)(device, indexBuffer, 0) == ov::S_OK);
+  assert(method<DrawIndexed>(device, 71)(device, ov::abi::D3DPT_TRIANGLELIST, 0, 3, 0, 1) ==
+         ov::S_OK);
+  assert(fakeBackendInstance->drawCalls == 2);
+  // The adapter expands index-buffer draws before forwarding them to the backend.
+  assert(fakeBackendInstance->lastVertices.size() == 3);
+  assert(fakeBackendInstance->lastVertices[0].position.x == -1.0f);
+  assert(fakeBackendInstance->lastVertices[1].position.x == 1.0f);
+  assert(fakeBackendInstance->lastVertices[2].position.x == 0.0f);
 
   const int restores = fakeBackendInstance->restoreStateCalls;
   assert(method<SetRenderState>(device, 50)(device, 24, 0x80) == ov::S_OK);
   assert(fakeBackendInstance->restoreStateCalls > restores);
+  assert(method<SetRenderState>(device, 50)(device, 22, 2) == ov::S_OK);
+  assert(method<SetRenderState>(device, 50)(device, 27, 1) == ov::S_OK);
+  assert(method<SetRenderState>(device, 50)(device, 19, 5) == ov::S_OK);
+  assert(method<SetRenderState>(device, 50)(device, 20, 6) == ov::S_OK);
+  assert(fakeBackendInstance->state_.cull == ov::CullMode::CounterClockwise);
+  assert(fakeBackendInstance->state_.blend == ov::BlendMode::Alpha);
+  assert(method<SetRenderState>(device, 50)(device, 7, 2) == ov::abi::D3DERR_INVALIDCALL);
+  assert(std::strcmp(ov::d3d::d3d8LastMappingReason(),
+                     ov::input::reasonName(ov::input::Reason::DepthFormatNotRepresentable)) == 0);
+  assert(method<SetRenderState>(device, 50)(device, 7, 7) == ov::S_OK);
+
+  ov::BackendPrimitive mapped = ov::BackendPrimitive::PointList;
+  const char *reason = nullptr;
+  assert(ov::d3d::d3d8MapPrimitiveForTests(ov::abi::D3DPT_LINESTRIP, &mapped, &reason) ==
+         ov::Status::Unsupported);
+  assert(std::strcmp(reason, ov::input::reasonName(ov::input::Reason::LineStripNotRepresentable)) ==
+         0);
+  assert(method<DrawUP>(device, 72)(device, ov::abi::D3DPT_LINESTRIP, 1, vertices,
+                                    sizeof(Vertex)) == ov::abi::D3DERR_INVALIDCALL);
+  assert(std::strcmp(ov::d3d::d3d8LastMappingReason(), reason) == 0);
+
+  const ov::DWORD badFvf = fvf | ov::abi::D3DFVF_SPECULAR;
+  constexpr size_t specularStride = sizeof(Vertex) + 4;
+  ov::u8 specularData[specularStride * 3] = {};
+  for (size_t i = 0; i < 3; ++i)
+    std::memcpy(specularData + i * specularStride, vertices + i, sizeof(Vertex));
+  assert(method<SetShader>(device, 76)(device, badFvf) == ov::S_OK);
+  assert(method<DrawUP>(device, 72)(device, ov::abi::D3DPT_TRIANGLELIST, 1, specularData,
+                                    specularStride) == ov::abi::D3DERR_INVALIDCALL);
+  assert(std::strcmp(ov::d3d::d3d8LastMappingReason(),
+                     ov::input::reasonName(ov::input::Reason::SpecularNotRepresentable)) == 0);
+  assert(method<SetShader>(device, 76)(device, fvf) == ov::S_OK);
 
   assert(method<Present>(device, 15)(device, nullptr, nullptr, nullptr, nullptr) == ov::S_OK);
   assert(fakeBackendInstance->presentCalls == 1);
 
+  assert(method<SetStream>(device, 83)(device, 0, nullptr, 0) == ov::S_OK);
+  assert(method<SetIndices>(device, 85)(device, nullptr, 0) == ov::S_OK);
   assert(method<Release>(texture, 2)(texture) == 0);
   assert(method<Release>(vertexBuffer, 2)(vertexBuffer) == 0);
+  assert(method<Release>(indexBuffer, 2)(indexBuffer) == 0);
   assert(method<Release>(device, 2)(device) == 0);
   assert(method<Release>(localD3D, 2)(localD3D) == 0);
   ov::d3d::setD3D8BackendFactoryForTests(nullptr);
