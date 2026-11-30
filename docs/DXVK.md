@@ -9,9 +9,11 @@ returns `nullptr` for the legacy `BackendKind::Vulkan` value; that value is kept
 only so parallel branches and existing source keep compiling. There is no silent
 Vulkan path.
 
-This tree does not bundle, download, copy, load, execute or certify any third-party
-binary. A directory of prebuilt DXVK DLLs is supplied by you, and this library
-only inspects it. Nothing here claims DXVK equivalence, correctness against a
+This tree does not bundle, download, copy, load, execute or certify DXVK DLLs.
+A directory of prebuilt DXVK DLLs is supplied by you, and this library only
+inspects it. Other parts of the tree may load system libraries, and the OpenGL
+input backend has its own loader; these statements and the APIs below concern
+DXVK DLLs only. Nothing here claims DXVK equivalence, correctness against a
 particular DXVK release, GPU behavior, or WSI/window presentation.
 
 ## What is implemented
@@ -19,7 +21,7 @@ particular DXVK release, GPU behavior, or WSI/window presentation.
 | Capability | Status | Notes |
 | --- | --- | --- |
 | Resolve a directory from `OV_DXVK_DIR` or `[dxvk] directory` | Implemented | Env var wins over the INI value |
-| Check required/optional files and PE DLL headers | Implemented | Presence plus MZ/PE signatures and `IMAGE_FILE_DLL`; not a signature or version check |
+| Check required/optional files and PE DLL headers | Implemented | Presence plus MZ/PE signatures and `IMAGE_FILE_DLL`; non-regular files are never opened, required ones are missing and optional ones are skipped; not a signature or version check |
 | Explicit errors for missing, incomplete or wrong files | Implemented | See the status table below |
 | Load DXVK, translate D3D calls, present through DXVK | Unsupported | No loader, injection, hooking or rendering code exists here |
 | GPU/driver/WSI behavior of a user's DXVK setup | Hardware-only | Gap requiring real hardware/driver/WSI evidence; not implemented |
@@ -78,7 +80,8 @@ modifies files, or performs network I/O.
 
 DXVK's usual Windows layout expects `d3d11.dll` and `dxgi.dll` beside the target
 executable. Copying and launching are **your** actions, performed outside this
-library; OpenVoodoo does neither. For example, in a Windows command prompt:
+library; OpenVoodoo does neither for DXVK DLLs. For example, in a Windows command
+prompt:
 
 ```cmd
 copy "%OV_DXVK_DIR%\d3d11.dll" "C:\Games\Legacy\"
@@ -101,6 +104,7 @@ combination on a Windows host, so the outcome is unverified here.
 ## Verification boundary
 
 The `backend` CTest target covers a valid directory, a missing directory, missing
-files, a non-PE file, optional `d3d9.dll`, INI resolution and the absence of an
-implicit launch. It uses synthetic files with hand-written PE headers; no real
-DXVK DLL is used. See [VERIFICATION.md](VERIFICATION.md) for the full gate list.
+files, a non-PE file, optional `d3d9.dll`, a non-regular optional `d3d9.dll` that
+must not be opened, INI resolution and the absence of an implicit launch. It uses
+synthetic files with hand-written PE headers; no real DXVK DLL is used. See
+[VERIFICATION.md](VERIFICATION.md) for the full gate list.

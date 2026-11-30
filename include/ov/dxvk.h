@@ -6,7 +6,7 @@
 namespace ov {
 
 // Result of inspecting a user-supplied directory of prebuilt DXVK DLLs.
-// Inspection reads file metadata and PE headers only: nothing is loaded,
+// Inspection reads file metadata and PE headers only: no DXVK DLL is loaded,
 // copied, downloaded, executed or validated against a real DXVK release.
 enum class DxvkStatus {
   Ok,

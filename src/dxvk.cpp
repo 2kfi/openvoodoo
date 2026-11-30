@@ -83,7 +83,7 @@ DxvkLayout validateDxvkDirectory(const std::string &directory) {
     return failure(DxvkStatus::MissingDirectory,
                    "DXVK directory '" + directory +
                        "' does not exist or is not a directory. Supply your own prebuilt DXVK "
-                       "DLLs; OpenVoodoo does not download or bundle them.");
+                       "DLLs; OpenVoodoo does not download or bundle DXVK DLLs.");
 
   static const char *const required[] = {"d3d11.dll", "dxgi.dll"};
   static const char *const optional[] = {"d3d9.dll"};
@@ -99,7 +99,7 @@ DxvkLayout validateDxvkDirectory(const std::string &directory) {
         message += ", ";
       message += missing[i];
     }
-    message += ". Only files you supply are inspected; nothing is downloaded.";
+    message += ". Only files you supply are inspected; no DXVK DLL is downloaded.";
     return failure(DxvkStatus::MissingFile, message);
   }
 
@@ -112,18 +112,18 @@ DxvkLayout validateDxvkDirectory(const std::string &directory) {
       return failure(DxvkStatus::InvalidFile,
                      "DXVK file '" + file.string() +
                          "' is not a PE DLL (expected MZ/PE signatures and the DLL flag). "
-                         "No file was loaded or executed.");
+                         "No DXVK DLL was loaded or executed.");
     layout.files.push_back(file.string());
   }
   for (const char *name : optional) {
     const fs::path file = root / name;
-    if (!fs::exists(file, ec))
+    if (!fs::is_regular_file(file, ec))
       continue;
     if (!isPeDll(file))
       return failure(DxvkStatus::InvalidFile,
                      "DXVK file '" + file.string() +
                          "' is not a PE DLL (expected MZ/PE signatures and the DLL flag). "
-                         "No file was loaded or executed.");
+                         "No DXVK DLL was loaded or executed.");
     layout.files.push_back(file.string());
   }
   return layout;
@@ -144,8 +144,8 @@ DxvkLayout resolveDxvkDirectory(const char *configPath) {
   return failure(DxvkStatus::NotConfigured,
                  "DXVK prebuilt binaries are not configured. Set " + std::string(kEnvVar) +
                      " or [dxvk] directory in the INI to a directory containing your own "
-                     "d3d11.dll and dxgi.dll. OpenVoodoo does not download, bundle, load or "
-                     "launch them.");
+                     "d3d11.dll and dxgi.dll. This tree does not download, bundle, load or "
+                     "launch DXVK DLLs.");
 }
 
 } // namespace ov

@@ -9,6 +9,10 @@
 #include <string>
 #include <system_error>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 namespace {
 
 int failures = 0;
@@ -510,7 +514,7 @@ void testDxvkValidation() {
   const ov::DxvkLayout badRequired = ov::validateDxvkDirectory(valid.string());
   CHECK(badRequired.status == ov::DxvkStatus::InvalidFile);
   CHECK(badRequired.error.find("d3d11.dll") != std::string::npos);
-  CHECK(badRequired.error.find("No file was loaded or executed") != std::string::npos);
+  CHECK(badRequired.error.find("No DXVK DLL was loaded or executed") != std::string::npos);
   writePeDll(valid / "d3d11.dll");
 
   // Validation is inspection only. An executable sibling must never be launched.
@@ -546,11 +550,32 @@ void testDxvkValidation() {
   fs::remove_all(missing, ec);
 }
 
+void testDxvkOptionalNonRegularFile() {
+#ifndef _WIN32
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path dir = tempDir("ov_dxvk_fifo");
+  CHECK(fs::create_directory(dir, ec));
+  writePeDll(dir / "d3d11.dll");
+  writePeDll(dir / "dxgi.dll");
+  const fs::path fifo = dir / "d3d9.dll";
+  CHECK(::mkfifo(fifo.c_str(), 0600) == 0);
+
+  const ov::DxvkLayout layout = ov::validateDxvkDirectory(dir.string());
+  CHECK(layout.status == ov::DxvkStatus::Ok);
+  CHECK(layout.error.empty());
+  CHECK(layout.files.size() == 2);
+
+  fs::remove_all(dir, ec);
+#endif
+}
+
 } // namespace
 
 int main() {
   testFactory();
   testDxvkValidation();
+  testDxvkOptionalNonRegularFile();
   testStateRoundTrip();
   testResources();
   testPrimitives();
