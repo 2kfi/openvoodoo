@@ -183,11 +183,11 @@ bool zeroTail(const char *text, size_t from) {
 }
 
 void testAdapterQueries(void *d3d8) {
-  ov::compat::Fn *vtable = reinterpret_cast<ov::compat::Fn *>(d3d8);
+  auto **vtable = reinterpret_cast<Fn **>(d3d8);
   const size_t implementedSlots[] = {5, 6, 7, 11, 12, 14};
   for (size_t slot : implementedSlots)
     for (int arity = 0; arity <= 10; ++arity)
-      assert(vtable[slot] != ov::compat::stubFor(arity) && "adapter query must not be a stub");
+      assert((*vtable)[slot] != ov::compat::stubFor(arity) && "adapter query must not be a stub");
 
   const auto identifier = method<GetAdapterIdentifier8>(d3d8, 5);
   ov::abi::D3DAdapterIdentifier8 id{};
