@@ -45,7 +45,8 @@ fn main() {
                 .arg("/I")
                 .arg(&include)
                 .arg(source)
-                .arg(format!("/Fo\"{}\"", object.display()))
+                .arg("/Fo")
+                .arg(&object)
                 .status()
                 .unwrap()
         } else {
@@ -75,7 +76,7 @@ fn main() {
         Command::new(&ar)
             .args(&ar_args)
             .arg("/nologo")
-            .arg(format!("/OUT:\"{}\"", archive.display()))
+            .arg(format!("/OUT:{}", archive.display()))
             .args(&objects)
             .status()
             .unwrap()
