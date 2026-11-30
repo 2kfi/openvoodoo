@@ -2391,7 +2391,8 @@ void testAbiLayoutAndVtables() {
   checkVtable(d3d8, 16);
   checkVtable(d3d9, 17);
   checkStub(d3d7, 6, 3);
-  checkStub(d3d8, 11, 5);
+  CHECK(vtableSlot(d3d8, 11) != nullptr);
+  CHECK(vtableSlot(d3d8, 11) != ov::compat::stubFor(5));
   checkStub(d3d9, 11, 6);
 
   void *device7 = nullptr;
