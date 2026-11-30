@@ -51,21 +51,19 @@
 
 | Slot(s) | Method | Answer |
 | --- | --- | --- |
-| 5 | `GetAdapterIdentifier` | Adapter 0 only. Driver string `OpenVoodoo software rasterizer`, description `OpenVoodoo D3D8 software adapter`; driver version, vendor/device/subsys/revision, `DeviceIdentifier`, and `WHQLLevel` are zero. `D3DENUM_NO_WHQL_LEVEL` is accepted and has no effect; unknown flags are rejected. No hardware or driver version is claimed. |
-| 6 | `GetAdapterModeCount` | 1 for adapter 0 and `D3DFMT_A8R8G8B8`, 0 for any other adapter or format. This is the fixed CPU mode list, not a monitor mode list. |
-| 7 | `EnumAdapterModes` | Enumerates exactly one mode in this order: 640x480, 60 Hz, `D3DFMT_A8R8G8B8`. Other adapters, formats, or mode indices are rejected. The mode is not set on any display. |
-| 11 | `CheckDeviceMultiSampleType` | `S_OK` with quality level 0 for adapter 0, `D3DDEVTYPE_HAL`/`D3DDEVTYPE_REF`, `D3DFMT_A8R8G8B8`/`D3DFMT_X8R8G8B8`, and `D3DMULTISAMPLE_NONE`. Other formats or multisample types return `D3DERR_NOTAVAILABLE`. The windowed flag is ignored because there is no WSI. |
+| 5 | `GetAdapterIdentifier` | Adapter 0 only. Driver string `OpenVoodoo software rasterizer`, description `OpenVoodoo D3D8 software adapter`; the full 1072-byte x86_64 structure is zeroed first, so driver version, vendor/device/subsys/revision, `DeviceIdentifier`, `WHQLLevel`, and tail padding are zero. `D3DENUM_NO_WHQL_LEVEL` is accepted and has no effect; unknown flags are rejected. No hardware or driver version is claimed. |
+| 6 | `GetAdapterModeCount` | 1 for adapter 0, 0 otherwise. D3D8 takes no format argument; the fixed CPU mode list is `D3DFMT_A8R8G8B8` only, not a monitor mode list. |
+| 7 | `EnumAdapterModes` | Enumerates exactly one mode in this order: 640x480, 60 Hz, `D3DFMT_A8R8G8B8`. D3D8 takes no format argument; other adapters or mode indices are rejected. The mode is not set on any display. |
+| 11 | `CheckDeviceMultiSampleType` | `S_OK` with no output for adapter 0, `D3DDEVTYPE_HAL`/`D3DDEVTYPE_REF`, `D3DFMT_A8R8G8B8`/`D3DFMT_X8R8G8B8`, and `D3DMULTISAMPLE_NONE`. Other formats or multisample types return `D3DERR_NOTAVAILABLE`. The windowed flag is ignored because there is no WSI. |
 | 12 | `CheckDepthStencilMatch` | `D3DERR_NOTAVAILABLE` for any depth-stencil format. The rasterizer's internal depth test is not a selectable D3D depth-stencil format, and no stencil format is implemented. |
 | 14 | `GetAdapterMonitor` | `nullptr` for every adapter: no monitor handle, WSI, or hardware display is available. |
 
-Null identifier/mode output pointers return `E_INVALIDARG`; a null quality-level pointer returns
-`D3DERR_INVALIDCALL`. Unknown adapter, device type, flags, enumeration format, or mode index
-return `D3DERR_INVALIDCALL`. `GetAdapterModeCount` returns 0 for an unsupported format,
-`CheckDeviceMultiSampleType` returns `D3DERR_NOTAVAILABLE` for an unsupported format or
-multisample type, and `CheckDepthStencilMatch` returns `D3DERR_NOTAVAILABLE` for every
-depth-stencil format. The quality-level output is zeroed on any call with a valid pointer, and
-the identifier's version/identity fields are zero on success. These are truthful answers about
-the software shim, not emulated HAL capabilities.
+Null identifier/mode output pointers return `E_INVALIDARG`. Unknown adapter, device type,
+flags, or mode index return `D3DERR_INVALIDCALL`. `CheckDeviceMultiSampleType` returns
+`D3DERR_NOTAVAILABLE` for an unsupported format or multisample type, and
+`CheckDepthStencilMatch` returns `D3DERR_NOTAVAILABLE` for every depth-stencil format. The
+identifier's version/identity fields and tail padding are zero on success. These are truthful
+answers about the software shim, not emulated HAL capabilities.
 
 ## Stubs and limits
 

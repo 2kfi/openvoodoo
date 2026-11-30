@@ -1,6 +1,7 @@
 #pragma once
 
 #include "win32_abi.h"
+#include <cstddef>
 
 namespace ov {
 namespace abi {
@@ -25,7 +26,6 @@ constexpr Guid IID_IDirect3DQuery9 = {0xd9771460, 0xa695, 0x4f26, {0xbb, 0xd3, 0
 constexpr u32 D3D_SDK_VERSION_8 = 220;
 constexpr u32 D3D_SDK_VERSION_9 = 32;
 
-constexpr u32 D3DFMT_UNKNOWN = 0;
 constexpr u32 D3DFMT_A8R8G8B8 = 21;
 constexpr u32 D3DFMT_X8R8G8B8 = 22;
 constexpr u32 D3DFMT_R5G6B5 = 23;
@@ -83,12 +83,11 @@ struct D3DDisplayMode {
   u32 format;
 };
 
-// D3DADAPTER_IDENTIFIER8 (MAX_DEVICE_IDENTIFIER_STRING == 512).
+// D3DADAPTER_IDENTIFIER8 (MAX_DEVICE_IDENTIFIER_STRING == 512); x86_64 LARGE_INTEGER alignment.
 struct D3DAdapterIdentifier8 {
   char driver[512];
   char description[512];
-  u32 driverVersionLow;
-  u32 driverVersionHigh;
+  alignas(8) u64 driverVersion;
   u32 vendorId;
   u32 deviceId;
   u32 subSysId;
@@ -96,7 +95,16 @@ struct D3DAdapterIdentifier8 {
   Guid deviceIdentifier;
   u32 whqlLevel;
 };
-static_assert(sizeof(D3DAdapterIdentifier8) == 1068, "D3DADAPTER_IDENTIFIER8 layout");
+static_assert(sizeof(D3DAdapterIdentifier8) == 1072, "D3DADAPTER_IDENTIFIER8 x64 size");
+static_assert(offsetof(D3DAdapterIdentifier8, driver) == 0, "D3DADAPTER_IDENTIFIER8 driver");
+static_assert(offsetof(D3DAdapterIdentifier8, description) == 512, "D3DADAPTER_IDENTIFIER8 description");
+static_assert(offsetof(D3DAdapterIdentifier8, driverVersion) == 1024, "D3DADAPTER_IDENTIFIER8 version");
+static_assert(offsetof(D3DAdapterIdentifier8, vendorId) == 1032, "D3DADAPTER_IDENTIFIER8 vendor");
+static_assert(offsetof(D3DAdapterIdentifier8, deviceId) == 1036, "D3DADAPTER_IDENTIFIER8 device");
+static_assert(offsetof(D3DAdapterIdentifier8, subSysId) == 1040, "D3DADAPTER_IDENTIFIER8 subsystem");
+static_assert(offsetof(D3DAdapterIdentifier8, revision) == 1044, "D3DADAPTER_IDENTIFIER8 revision");
+static_assert(offsetof(D3DAdapterIdentifier8, deviceIdentifier) == 1048, "D3DADAPTER_IDENTIFIER8 GUID");
+static_assert(offsetof(D3DAdapterIdentifier8, whqlLevel) == 1064, "D3DADAPTER_IDENTIFIER8 WHQL");
 
 struct D3DViewport {
   u32 x;

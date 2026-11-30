@@ -1359,27 +1359,23 @@ HRESULT OV_STDCALL d3d8AdapterIdentifier(void *, UINT adapter, DWORD flags,
   return S_OK;
 }
 
-UINT OV_STDCALL d3d8AdapterModeCount(void *, UINT adapter, DWORD format) {
-  return adapter == 0 && format == abi::D3DFMT_A8R8G8B8 ? kD3D8ModeCount : 0;
+UINT OV_STDCALL d3d8AdapterModeCount(void *, UINT adapter) {
+  return adapter == 0 ? kD3D8ModeCount : 0;
 }
 
-HRESULT OV_STDCALL d3d8EnumAdapterModes(void *, UINT adapter, DWORD format, UINT mode,
+HRESULT OV_STDCALL d3d8EnumAdapterModes(void *, UINT adapter, UINT mode,
                                         abi::D3DDisplayMode *result) {
   if (!result)
     return E_INVALIDARG;
-  if (adapter != 0 || format != abi::D3DFMT_A8R8G8B8 || mode >= kD3D8ModeCount)
+  if (adapter != 0 || mode >= kD3D8ModeCount)
     return abi::D3DERR_INVALIDCALL;
   *result = kD3D8Modes[mode];
   return S_OK;
 }
 
 HRESULT OV_STDCALL d3d8CheckDeviceMultiSampleType(void *, UINT adapter, UINT deviceType,
-                                                  DWORD format, BOOL windowed, DWORD sampleType,
-                                                  DWORD *qualityLevels) {
+                                                  DWORD format, BOOL windowed, DWORD sampleType) {
   (void)windowed; // No WSI is involved, so the shim has no windowed-only modes.
-  if (!qualityLevels)
-    return abi::D3DERR_INVALIDCALL;
-  *qualityLevels = 0;
   if (adapter != 0 || !d3d8DeviceType(deviceType))
     return abi::D3DERR_INVALIDCALL;
   if (!d3d8SoftwareFormat(format) || sampleType != abi::D3DMULTISAMPLE_NONE)
