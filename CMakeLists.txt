@@ -34,7 +34,7 @@ add_library(ov_core STATIC
   src/rasterizer.cpp
   src/backend.cpp
   src/backend_software.cpp
-  src/backend_vulkan.cpp
+  src/dxvk.cpp
   src/input_backend.cpp
   src/config.cpp
   src/api.cpp
@@ -73,6 +73,12 @@ target_link_libraries(ov_input_tests PRIVATE ov_core)
 add_dependencies(ov_input_tests openvoodoo)
 target_compile_options(ov_input_tests PRIVATE ${OV_WARNING_FLAGS})
 add_test(NAME input COMMAND ov_input_tests)
+
+target_sources(ov_core PRIVATE src/input_opengl.cpp)
+add_executable(ov_opengl_input_tests tests/test_input_opengl.cpp)
+target_link_libraries(ov_opengl_input_tests PRIVATE ov_core)
+target_compile_options(ov_opengl_input_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
+add_test(NAME opengl_input COMMAND ov_opengl_input_tests)
 
 add_executable(ov_d3d12_tests tests/test_d3d12.cpp)
 target_link_libraries(ov_d3d12_tests PRIVATE ov_core)

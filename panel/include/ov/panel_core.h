@@ -34,9 +34,10 @@ struct Settings {
   std::string dllPath;
   std::string profilePath;
   std::string configPath = "openvoodoo.ini";
+  std::string dxvkDirectory;  // user-supplied prebuilt DXVK DLLs; never loaded by this tree
   int theme = 2;              // 0 light, 1 dark, 2 follow OS preference
   int logLevel = 1;           // 0 off, 1 info, 2 warn, 3 verbose
-  int renderer = 0;           // 0 software, 1 runtime-loaded Vulkan
+  int renderer = 0;           // 0 software; 1 is a legacy value with no Vulkan runtime
   int scaling = 100;          // percent
   int fullscreen = 0;         // 0 windowed, 1 fullscreen
   int vsync = 0;              // 0 off, 1 on, 2 adaptive (recorded only)

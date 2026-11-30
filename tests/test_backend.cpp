@@ -1,9 +1,13 @@
 #include "ov/backend.h"
-#include "ov/backend_vulkan.h"
-#include <cmath>
+#include "ov/dxvk.h"
+#include <array>
+#include <chrono>
 #include <cstdio>
-#include <cstring>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <system_error>
 
 namespace {
 
@@ -18,16 +22,24 @@ void check(bool condition, const char *expression, int line) {
 
 #define CHECK(expr) check(static_cast<bool>(expr), #expr, __LINE__)
 
-bool mentionsVulkanUnavailability(const char *reason) {
-  const std::string message = reason ? reason : "";
-  if (message.find("Vulkan") == std::string::npos)
-    return false;
-  return message.find("loader") != std::string::npos ||
-         message.find("instance") != std::string::npos ||
-         message.find("physical device") != std::string::npos ||
-         message.find("createInstance") != std::string::npos ||
-         message.find("VkResult") != std::string::npos ||
-         message.find("device") != std::string::npos;
+std::filesystem::path tempDir(const std::string &prefix) {
+  static const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
+  static unsigned long long counter = 0;
+  return std::filesystem::temp_directory_path() /
+         (prefix + "_" + std::to_string(seed) + "_" + std::to_string(counter++));
+}
+
+void writePeDll(const std::filesystem::path &path) {
+  std::array<unsigned char, 128> bytes{};
+  bytes[0] = 'M';
+  bytes[1] = 'Z';
+  bytes[0x3c] = 64;
+  bytes[64] = 'P';
+  bytes[65] = 'E';
+  bytes[64 + 4 + 18] = 0x00;
+  bytes[64 + 4 + 19] = 0x20; // IMAGE_FILE_DLL
+  std::ofstream file(path, std::ios::binary);
+  file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
 
 bool sameMatrix(const ov::Mat4 &a, const ov::Mat4 &b) {
@@ -172,46 +184,30 @@ void testFactory() {
   CHECK(software->initialize(desc) == ov::Status::Ok);
   CHECK(software->frontSurface() != nullptr);
 
-  auto vulkan = ov::createBackend(ov::BackendKind::Vulkan);
-  CHECK(vulkan != nullptr);
-  if (!vulkan)
-    return;
-  CHECK(vulkan->kind() == ov::BackendKind::Vulkan);
-  CHECK(vulkan->frontSurface() == nullptr);
-  const char *why = vulkan->unavailableReason();
-  CHECK(why != nullptr);
-  if (!vulkan->available()) {
-    CHECK(mentionsVulkanUnavailability(why));
-    CHECK(vulkan->initialize(desc) == ov::Status::NoDevice);
-    CHECK(vulkan->clear(ov::makeColor(0xff000000), 1.0f) != ov::Status::Ok);
-    CHECK(vulkan->present() != ov::Status::Ok);
-    CHECK(std::string(vulkan->unavailableReason()).find("Vulkan") != std::string::npos);
-  } else {
-    CHECK(vulkan->initialize(desc) == ov::Status::Ok);
-    CHECK(vulkan->available());
-  }
-
+  CHECK(ov::createBackend(ov::BackendKind::Vulkan) == nullptr);
   CHECK(ov::createBackend(static_cast<ov::BackendKind>(99)) == nullptr);
 
   ov::BackendKind selected = ov::BackendKind::Vulkan;
   const char *reason = nullptr;
   auto best = ov::createBestBackend(&selected, &reason);
   CHECK(best != nullptr);
-  if (best)
-    CHECK(best->kind() == (vulkan->available() ? ov::BackendKind::Vulkan
-                                               : ov::BackendKind::Software));
-  if (vulkan->available()) {
-    CHECK(selected == ov::BackendKind::Vulkan);
-    CHECK(reason == nullptr);
-  } else {
-    CHECK(selected == ov::BackendKind::Software);
-    CHECK(reason != nullptr);
-    CHECK(mentionsVulkanUnavailability(reason));
-  }
+  CHECK(best->kind() == ov::BackendKind::Software);
+  CHECK(selected == ov::BackendKind::Software);
+  CHECK(reason != nullptr);
+  const std::string message = reason ? reason : "";
+  CHECK(message.find("Vulkan backend") != std::string::npos);
+  CHECK(message.find("Software reference backend") != std::string::npos);
+  CHECK(message.find("OV_DXVK_DIR") != std::string::npos);
+  CHECK(message.find("[dxvk] directory") != std::string::npos);
+
+  ov::BackendKind secondSelected = ov::BackendKind::Vulkan;
+  auto second = ov::createBestBackend(&secondSelected, nullptr);
+  CHECK(second != nullptr);
+  CHECK(second->kind() == ov::BackendKind::Software);
+  CHECK(secondSelected == ov::BackendKind::Software);
   auto bestWithoutOutParams = ov::createBestBackend(nullptr, nullptr);
   CHECK(bestWithoutOutParams != nullptr);
-  CHECK(bestWithoutOutParams->kind() ==
-        (vulkan->available() ? ov::BackendKind::Vulkan : ov::BackendKind::Software));
+  CHECK(bestWithoutOutParams->kind() == ov::BackendKind::Software);
 }
 
 void testStateRoundTrip() {
@@ -457,205 +453,104 @@ void testCullStateReachesRasterizer() {
   CHECK(isRed(front->get(32, 32)));
 }
 
-std::vector<ov::u8> presentPixels(ov::VulkanBackend &backend) {
-  std::vector<ov::u8> pixels(64 * 64 * 4);
-  CHECK(backend.readPresentImage(pixels.data(), pixels.size()) == ov::Status::Ok);
-  return pixels;
-}
+void testDxvkValidation() {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  CHECK(std::string(ov::dxvkStatusName(ov::DxvkStatus::NotConfigured)) == "NotConfigured");
+  CHECK(std::string(ov::dxvkDirectoryEnvVar()) == "OV_DXVK_DIR");
+  CHECK(std::string(ov::dxvkDirectoryConfigKey()) == "dxvk.directory");
 
-bool containsColor(const std::vector<ov::u8> &pixels, const ov::Color &expected) {
-  for (size_t i = 0; i + 3 < pixels.size(); i += 4)
-    if (std::abs(static_cast<int>(pixels[i]) - expected.r) < 30 &&
-        std::abs(static_cast<int>(pixels[i + 1]) - expected.g) < 30 &&
-        std::abs(static_cast<int>(pixels[i + 2]) - expected.b) < 30)
-      return true;
-  return false;
-}
+  const fs::path valid = tempDir("ov_dxvk_valid");
+  const fs::path missing = tempDir("ov_dxvk_missing");
+  CHECK(fs::create_directory(valid, ec));
+  CHECK(!fs::exists(missing, ec));
 
-void testVulkanBackend() {
-  auto backend = ov::createBackend(ov::BackendKind::Vulkan);
-  CHECK(backend != nullptr);
-  if (!backend)
-    return;
-  if (!backend->available()) {
-    ov::u64 handle = 0;
-    const ov::u32 texel = 0xff0000ff;
-    CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, &texel, &handle) ==
-          ov::Status::NoDevice);
-    CHECK(backend->createBuffer(&texel, sizeof(texel), &handle) == ov::Status::NoDevice);
-    return;
+  const ov::DxvkLayout missingResult = ov::validateDxvkDirectory(missing.string());
+  CHECK(missingResult.status == ov::DxvkStatus::MissingDirectory);
+  CHECK(!missingResult.error.empty());
+  CHECK(missingResult.error.find("does not exist") != std::string::npos);
+
+  const ov::DxvkLayout emptyResult = ov::validateDxvkDirectory(valid.string());
+  CHECK(emptyResult.status == ov::DxvkStatus::MissingFile);
+  CHECK(emptyResult.error.find("d3d11.dll") != std::string::npos);
+  CHECK(emptyResult.error.find("dxgi.dll") != std::string::npos);
+
+  writePeDll(valid / "d3d11.dll");
+  const ov::DxvkLayout oneResult = ov::validateDxvkDirectory(valid.string());
+  CHECK(oneResult.status == ov::DxvkStatus::MissingFile);
+  CHECK(oneResult.error.find("dxgi.dll") != std::string::npos);
+  CHECK(oneResult.error.find("d3d11.dll") == std::string::npos);
+
+  writePeDll(valid / "dxgi.dll");
+  const ov::DxvkLayout okResult = ov::validateDxvkDirectory(valid.string());
+  CHECK(okResult.status == ov::DxvkStatus::Ok);
+  CHECK(okResult.error.empty());
+  CHECK(okResult.directory == valid.string());
+  CHECK(okResult.files.size() == 2);
+
+  writePeDll(valid / "d3d9.dll");
+  const ov::DxvkLayout withD3d9 = ov::validateDxvkDirectory(valid.string());
+  CHECK(withD3d9.status == ov::DxvkStatus::Ok);
+  CHECK(withD3d9.files.size() == 3);
+
+  {
+    std::ofstream bad(valid / "d3d9.dll", std::ios::binary | std::ios::trunc);
+    bad << "not a PE DLL";
+  }
+  const ov::DxvkLayout badOptional = ov::validateDxvkDirectory(valid.string());
+  CHECK(badOptional.status == ov::DxvkStatus::InvalidFile);
+  CHECK(badOptional.error.find("d3d9.dll") != std::string::npos);
+  CHECK(badOptional.error.find("not a PE DLL") != std::string::npos);
+  writePeDll(valid / "d3d9.dll");
+
+  {
+    std::ofstream bad(valid / "d3d11.dll", std::ios::binary | std::ios::trunc);
+    bad << "text, not a DLL";
+  }
+  const ov::DxvkLayout badRequired = ov::validateDxvkDirectory(valid.string());
+  CHECK(badRequired.status == ov::DxvkStatus::InvalidFile);
+  CHECK(badRequired.error.find("d3d11.dll") != std::string::npos);
+  CHECK(badRequired.error.find("No file was loaded or executed") != std::string::npos);
+  writePeDll(valid / "d3d11.dll");
+
+  // Validation is inspection only. An executable sibling must never be launched.
+  const fs::path marker = valid / "launched.marker";
+  {
+    std::ofstream script(valid / "launch-me.sh");
+    script << "#!/bin/sh\n: > " << marker.string() << "\n";
+  }
+#ifndef _WIN32
+  fs::permissions(valid / "launch-me.sh", fs::perms::owner_exec, ec);
+#endif
+  const ov::DxvkLayout noLaunch = ov::validateDxvkDirectory(valid.string());
+  CHECK(noLaunch.status == ov::DxvkStatus::Ok);
+  CHECK(!fs::exists(marker, ec));
+
+  if (std::getenv(ov::dxvkDirectoryEnvVar()) == nullptr) {
+    const ov::DxvkLayout unconfigured = ov::resolveDxvkDirectory(nullptr);
+    CHECK(unconfigured.status == ov::DxvkStatus::NotConfigured);
+    CHECK(unconfigured.error.find("OV_DXVK_DIR") != std::string::npos);
+
+    const fs::path ini = tempDir("ov_dxvk_ini").string() + ".ini";
+    {
+      std::ofstream file(ini);
+      file << "[dxvk]\ndirectory=" << valid.string() << "\n";
+    }
+    const ov::DxvkLayout fromIni = ov::resolveDxvkDirectory(ini.c_str());
+    CHECK(fromIni.status == ov::DxvkStatus::Ok);
+    CHECK(fromIni.files.size() == 3);
+    std::remove(ini.string().c_str());
   }
 
-  CHECK(backend->initialize({64, 64, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
-  auto *hardware = dynamic_cast<ov::VulkanBackend *>(backend.get());
-  CHECK(hardware != nullptr);
-  if (!hardware)
-    return;
-
-  const ov::u32 texels[4] = {0xff0000ff, 0xff0000ff, 0xff0000ff, 0xff0000ff};
-  ov::u64 texture = 0;
-  CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, texels, &texture) ==
-        ov::Status::Ok);
-  const ov::BackendState custom = distinctiveState(texture);
-  CHECK(backend->restoreState(custom) == ov::Status::Ok);
-  ov::BackendState copy{};
-  CHECK(backend->saveState(&copy) == ov::Status::Ok);
-  CHECK(sameState(copy, custom));
-  ov::BackendState bad = custom;
-  bad.texture = 9999;
-  CHECK(backend->restoreState(bad) == ov::Status::InvalidArgument);
-
-  const ov::u32 red = 0xffff0000;
-  CHECK(backend->updateTexture(texture, 1, 1, &red) == ov::Status::Ok);
-  const ov::u32 big[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
-  CHECK(backend->updateTexture(texture, 3, 3, big) == ov::Status::InvalidArgument);
-
-  CHECK(backend->destroyResource(texture) == ov::Status::Ok);
-  CHECK(backend->saveState(&copy) == ov::Status::Ok);
-  CHECK(copy.texture == 0);
-
-  const ov::BackendVertex triangle[] = {makeVertex(-1, -1, 0, 0xffff0000),
-                                        makeVertex(1, -1, 0, 0xffff0000),
-                                        makeVertex(0, 1, 0, 0xffff0000)};
-  CHECK(backend->restoreState(drawState()) == ov::Status::Ok);
-  resetFrame(*backend);
-  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, triangle, 3) == ov::Status::Ok);
-  CHECK(backend->present() == ov::Status::Ok);
-  CHECK(containsColor(presentPixels(*hardware), {255, 0, 0, 255}));
-
-  const ov::BackendVertex point[] = {makeVertex(0, 0, 0, 0xffff0000)};
-  const ov::BackendVertex line[] = {makeVertex(-1, 0, 0, 0xffff0000),
-                                    makeVertex(1, 0, 0, 0xffff0000)};
-  const ov::BackendVertex strip[] = {makeVertex(-1, -1, 0, 0xffff0000),
-                                     makeVertex(1, -1, 0, 0xffff0000),
-                                     makeVertex(-1, 1, 0, 0xffff0000),
-                                     makeVertex(1, 1, 0, 0xffff0000)};
-  const ov::BackendVertex fan[] = {makeVertex(0, 0, 0, 0xffff0000),
-                                   makeVertex(-1, -1, 0, 0xffff0000),
-                                   makeVertex(1, -1, 0, 0xffff0000),
-                                   makeVertex(1, 1, 0, 0xffff0000),
-                                   makeVertex(-1, 1, 0, 0xffff0000)};
-  const ov::BackendPrimitive primitives[] = {
-      ov::BackendPrimitive::PointList, ov::BackendPrimitive::LineList,
-      ov::BackendPrimitive::TriangleStrip, ov::BackendPrimitive::TriangleFan};
-  const ov::BackendVertex *vertexArrays[] = {point, line, strip, fan};
-  const size_t vertexCounts[] = {1, 2, 4, 5};
-  for (size_t i = 0; i < 4; ++i) {
-    resetFrame(*backend);
-    CHECK(backend->draw(primitives[i], vertexArrays[i], vertexCounts[i]) == ov::Status::Ok);
-    CHECK(backend->present() == ov::Status::Ok);
-    CHECK(containsColor(presentPixels(*hardware), {255, 0, 0, 255}));
-  }
-
-  CHECK(backend->draw(static_cast<ov::BackendPrimitive>(99), triangle, 3) ==
-        ov::Status::Unsupported);
-  const ov::u32 badIndices[3] = {0, 1, 9};
-  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, triangle, 3, 0, badIndices, 3) ==
-        ov::Status::InvalidArgument);
-
-  ov::u64 buffer = 0;
-  CHECK(backend->createBuffer(triangle, sizeof(triangle), &buffer) == ov::Status::Ok);
-  const ov::BackendVertex green[] = {makeVertex(-1, -1, 0, 0xff00ff00),
-                                     makeVertex(1, -1, 0, 0xff00ff00),
-                                     makeVertex(0, 1, 0, 0xff00ff00)};
-  resetFrame(*backend);
-  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, green, 3, buffer) == ov::Status::Ok);
-  CHECK(backend->present() == ov::Status::Ok);
-  const std::vector<ov::u8> fromBuffer = presentPixels(*hardware);
-  CHECK(containsColor(fromBuffer, {255, 0, 0, 255}));
-  CHECK(!containsColor(fromBuffer, {0, 255, 0, 255}));
-
-  CHECK(backend->updateBuffer(buffer, triangle, sizeof(triangle) + 4) ==
-        ov::Status::InvalidArgument);
-  const ov::u32 indices[3] = {0, 1, 2};
-  CHECK(backend->updateBuffer(buffer, green, sizeof(green)) == ov::Status::Ok);
-  resetFrame(*backend);
-  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, nullptr, 3, buffer, indices, 3) ==
-        ov::Status::Ok);
-  CHECK(backend->present() == ov::Status::Ok);
-  CHECK(containsColor(presentPixels(*hardware), {0, 255, 0, 255}));
-
-  ov::u64 blueTexture = 0;
-  CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, texels, &blueTexture) ==
-        ov::Status::Ok);
-  ov::BackendState textured = drawState();
-  textured.texture = blueTexture;
-  CHECK(backend->restoreState(textured) == ov::Status::Ok);
-  const ov::BackendVertex white[] = {makeVertex(-1, -1, 0, 0xffffffff, 0, 0),
-                                     makeVertex(1, -1, 0, 0xffffffff, 1, 0),
-                                     makeVertex(0, 1, 0, 0xffffffff, 0.5f, 1)};
-  resetFrame(*backend);
-  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, white, 3) == ov::Status::Ok);
-  CHECK(backend->present() == ov::Status::Ok);
-  CHECK(containsColor(presentPixels(*hardware), {0, 0, 255, 255}));
-
-  ov::BackendState culled = drawState();
-  culled.cull = ov::CullMode::Clockwise;
-  CHECK(backend->restoreState(culled) == ov::Status::Ok);
-  const ov::BackendVertex clockwise[] = {makeVertex(-1, -1, 0, 0xffff0000),
-                                         makeVertex(0, 1, 0, 0xffff0000),
-                                         makeVertex(1, -1, 0, 0xffff0000)};
-  resetFrame(*backend);
-  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, clockwise, 3) == ov::Status::Ok);
-  CHECK(backend->present() == ov::Status::Ok);
-  CHECK(!containsColor(presentPixels(*hardware), {255, 0, 0, 255}));
-}
-
-void testVulkanFrameReuse() {
-  auto backend = ov::createBackend(ov::BackendKind::Vulkan);
-  CHECK(backend != nullptr);
-  if (!backend || !backend->available()) {
-    std::puts("vulkan frame reuse test: skipped (no Vulkan device)");
-    return;
-  }
-  std::puts("vulkan frame reuse test: running with Vulkan device");
-  CHECK(backend->initialize({64, 64, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
-  auto *hardware = dynamic_cast<ov::VulkanBackend *>(backend.get());
-  CHECK(hardware != nullptr);
-  if (!hardware)
-    return;
-
-  CHECK(backend->restoreState(drawState()) == ov::Status::Ok);
-  CHECK(backend->clear(ov::makeColor(0xff000000), 1.0f) == ov::Status::Ok);
-
-  const ov::BackendVertex redTriangle[] = {makeVertex(-1, -1, 0, 0xffff0000),
-                                           makeVertex(0, -1, 0, 0xffff0000),
-                                           makeVertex(-0.5f, 1, 0, 0xffff0000)};
-  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, redTriangle, 3) == ov::Status::Ok);
-
-  const ov::u32 blueTexels[4] = {0xff0000ff, 0xff0000ff, 0xff0000ff, 0xff0000ff};
-  ov::u64 texture = 0;
-  CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, blueTexels, &texture) ==
-        ov::Status::Ok);
-  ov::BackendState textured = drawState();
-  textured.texture = texture;
-  CHECK(backend->restoreState(textured) == ov::Status::Ok);
-
-  const ov::BackendVertex whiteTriangle[] = {makeVertex(0, -1, 0, 0xffffffff, 0, 0),
-                                             makeVertex(1, -1, 0, 0xffffffff, 1, 0),
-                                             makeVertex(0.5f, 1, 0, 0xffffffff, 0.5f, 1)};
-  ov::u64 vertexBuffer = 0;
-  CHECK(backend->createBuffer(whiteTriangle, sizeof(whiteTriangle), &vertexBuffer) ==
-        ov::Status::Ok);
-  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, nullptr, 3, vertexBuffer) ==
-        ov::Status::Ok);
-
-  // Both resources are still referenced by the active frame when they are destroyed.
-  CHECK(backend->destroyResource(texture) == ov::Status::Ok);
-  CHECK(backend->destroyResource(vertexBuffer) == ov::Status::Ok);
-  CHECK(backend->present() == ov::Status::Ok);
-
-  const std::vector<ov::u8> pixels = presentPixels(*hardware);
-  CHECK(containsColor(pixels, {255, 0, 0, 255}));
-  CHECK(containsColor(pixels, {0, 0, 255, 255}));
+  fs::remove_all(valid, ec);
+  fs::remove_all(missing, ec);
 }
 
 } // namespace
 
 int main() {
   testFactory();
-  testVulkanBackend();
-  testVulkanFrameReuse();
+  testDxvkValidation();
   testStateRoundTrip();
   testResources();
   testPrimitives();

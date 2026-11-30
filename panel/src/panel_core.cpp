@@ -68,12 +68,12 @@ const char *const kStatusMeanings[] = {
 const char *const kLimitations[] = {
     "Software rasterizer is the fallback, not hardware acceleration.",
     "No native Windows runtime validation in this tree; this UI has not been run on Windows here.",
-    "No hardware, GPU or WSI validation; Vulkan hardware validation deferred / not performed.",
-    "No hardware GPU ICD is installed on this test host; GPU/driver-specific behavior and "
-    "performance remain unverified.",
-    "A SwiftShader software ICD can exercise the Vulkan API and offscreen rendering tests when "
-    "supplied via VK_ICD_FILENAMES.",
-    "Vulkan Present targets an offscreen image with explicit readback, not WSI/window presentation",
+    "No hardware, GPU or WSI validation; the in-tree Vulkan runtime has been removed.",
+    "DXVK DLLs are user-supplied and launched explicitly; no binary is bundled, downloaded, "
+    "loaded or executed here.",
+    "DXVK configuration (OV_DXVK_DIR or [dxvk] directory) checks file presence and PE headers "
+    "only, not real DXVK behavior.",
+    "Backend selection stays Software; DXVK settings do not change it and imply no equivalence.",
     "Hardware-only rows are gaps, not implementations; unsupported/missing slots return E_NOTIMPL.",
     "D3D8 is UNVERIFIED: exact ABI parity is not claimed; method names and slots are "
     "MinGW-w64-derived.",
@@ -141,6 +141,7 @@ void writeSettings(OVConfig *config, const std::string &path, const Settings &s)
   ov_config_set_string(config, "general.dllpath", s.dllPath.c_str());
   ov_config_set_string(config, "general.profilepath", s.profilePath.c_str());
   ov_config_set_string(config, "general.configpath", path.c_str());
+  ov_config_set_string(config, "dxvk.directory", s.dxvkDirectory.c_str());
   writeInt(config, "general.theme", s.theme);
   writeInt(config, "general.loglevel", s.logLevel);
   writeInt(config, "general.renderer", s.renderer);
@@ -200,7 +201,7 @@ bool validate(const Settings &s, std::vector<std::string> *errors) {
   if (s.logLevel < 0 || s.logLevel > 3)
     note(errors, "Logging level must be 0-3.");
   if (s.renderer < 0 || s.renderer > 1)
-    note(errors, "Renderer must be Software (0) or runtime-loaded Vulkan (1).");
+    note(errors, "Renderer must be Software (0); value 1 is a legacy preference with no runtime effect.");
   if (s.scaling < 50 || s.scaling > 400)
     note(errors, "Scaling must be between 50 and 400 percent.");
   if (s.vsync < 0 || s.vsync > 2)
@@ -239,6 +240,7 @@ bool loadSettings(const std::string &path, Settings *settings,
     return false;
 
   s.configPath = path;
+  s.dxvkDirectory = readText(config, "dxvk.directory", s.dxvkDirectory);
   s.targetExecutable = readText(config, "general.targetexecutable", s.targetExecutable);
   s.dllPath = readText(config, "general.dllpath", s.dllPath);
   s.profilePath = readText(config, "general.profilepath", s.profilePath);

@@ -284,10 +284,14 @@ void populateBindings(AppState &state) {
           L"Per-game profile location. No files are created here unless you save.");
   addText(state, 0, L"Config file", &s.configPath,
           L"INI file used by Save and Load. The public C ABI config API performs I/O.");
+  addText(state, 0, L"DXVK DLL directory", &s.dxvkDirectory,
+          L"Your own prebuilt DXVK DLLs; saved as [dxvk] directory. The panel never loads, "
+          L"copies or launches them. OV_DXVK_DIR overrides this value.");
   addChoice(state, 0, L"Logging level", &s.logLevel,
             {L"Off", L"Info", L"Warn", L"Verbose"}, L"Recorded logging level; not a runtime flag.");
-  addChoice(state, 0, L"Renderer", &s.renderer, {L"Software", L"Vulkan (runtime-loaded)"},
-            L"Vulkan is loaded at runtime and renders offscreen. No WSI or GPU validation here.");
+  addChoice(state, 0, L"Renderer", &s.renderer, {L"Software", L"Legacy (no runtime effect)"},
+            L"The in-tree Vulkan runtime was removed. Backend selection always uses Software; "
+            L"DXVK DLLs are launched explicitly by the user.");
   addNumber(state, 0, L"Scaling (%)", &s.scaling, 50, 400, L"Allowed range: 50-400 percent.");
   addChoice(state, 0, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
             L"Profile preference only; this UI does not change a display mode.");
@@ -359,7 +363,7 @@ void populateBindings(AppState &state) {
 
   addStatic(state, 5, L"Wrapper version", widen(ov_version()), 0);
   addStatic(state, 5, L"Windows runtime", L"Not validated here; no native run in this tree", 0);
-  addStatic(state, 5, L"Hardware / WSI", L"Not validated; Vulkan hardware validation deferred", 0);
+  addStatic(state, 5, L"Hardware / WSI", L"Not validated; no in-tree Vulkan runtime", 0);
   addStatic(state, 5, L"Export gate", L"PE inspection only", 0);
   addStatic(state, 5, L"Config I/O", L"Public ov_config_* C ABI", 0);
   addStatic(state, 5, L"Parity", L"No dgVoodoo2 equivalence claim", 1);
@@ -662,7 +666,7 @@ void drawPreview(HDC hdc, const AppState &state) {
   std::wostringstream details;
   details << L"Preview: schematic only\n"
           << L"Renderer: "
-          << (state.settings.renderer == 1 ? L"Vulkan (runtime-loaded)" : L"Software") << L"\n"
+          << (state.settings.renderer == 1 ? L"Legacy (no runtime effect)" : L"Software") << L"\n"
           << L"Scaling: " << state.settings.scaling << L"%   Filter: "
           << (state.settings.textureFilter == 1 ? L"bilinear" : L"nearest") << L"\n"
           << L"Mode: "

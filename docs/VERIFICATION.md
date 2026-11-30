@@ -26,40 +26,44 @@ cross-compiles `libopenvoodoo.dll` with MinGW and inspects the PE export table
 against `scripts/expected_exports.txt`. This is cross-compilation and export
 inspection only; it does not run the DLL on Windows or exercise a runtime/GPU
 path. Real MSVC x64 is gated separately by `.github/workflows/msvc-x64.yml` on
-`windows-latest`: `cl.exe`/`link.exe`, CMake/Ninja configure and build, all 13
-CTest targets, Rust MSVC release build, and DLL/EXE artifact upload.
+`windows-latest`: `cl.exe`/`link.exe`, CMake/Ninja configure and build, all 14
+CTest targets (including `opengl_input`), Rust MSVC release build, and DLL/EXE artifact upload.
 MSVC x86/Win32 is unsupported: CMake rejects it at configure time.
 
 Each check prints `PASS` or `FAIL` as it completes. A failing check prints its captured log.
 The script continues through all checks, prints a summary, and exits nonzero if any check
 failed. A clean run ends with `VERIFICATION PASSED`.
 
-## Optional SwiftShader mode
+## DXVK configuration mode
 
-The default, no-ICD configuration is the required green configuration: the Vulkan backend
-is unavailable and the Vulkan-specific paths in the `backend` target skip or check the
-no-device behavior. To exercise real Vulkan API and offscreen rendering tests with the
-host-provided SwiftShader software ICD (not repo-bundled):
+There is no in-tree Vulkan backend and no optional SwiftShader test mode. The
+required green configuration is the default one: `createBestBackend` returns the
+Software reference backend and reports a fallback reason that names the removed
+Vulkan backend and the user-supplied DXVK option. No environment variable can
+select Vulkan again.
 
-```sh
-VK_ICD_FILENAMES=/opt/vscodium-bin/vk_swiftshader_icd.json \
-  OV_VERIFY_TMP=/tmp/opencode/ov-verify-swiftshader scripts/verify.sh
-```
-
-SwiftShader is a software ICD, not a hardware GPU ICD. Hardware/driver-specific behavior
-and performance remain unverified, and Vulkan Present is offscreen with explicit readback,
-not WSI/window presentation.
+`OV_DXVK_DIR` and `[dxvk] directory` are only inputs to file/PE-header
+inspection; see [DXVK.md](DXVK.md). The `backend` target covers valid, missing,
+incomplete and non-PE directories, INI resolution and no implicit launch using
+synthetic files. No real DXVK DLL, GPU, driver, WSI or Windows runtime is used
+or required by the gate. Setting `OV_DXVK_DIR` does not change backend selection
+and does not need a different verification command.
 
 ## Checks
 
-- **gcc/clang configure, build, ctest** — Debug builds with `g++` and `clang++`, then all 13
-  registered CTest targets: `core`, `backend`, `input`, `d3d12`, `d3d10`, `d3d11`, `d3d7`,
-  `d3d8`, `d3d9`, `ddraw`, `glide`, `app_corpus`, `panel`. The CXX compiler must be the C++
+- **gcc/clang configure, build, ctest** — Debug builds with `g++` and `clang++`, then all 14
+  registered CTest targets: `core`, `backend`, `input`, `opengl_input`, `d3d12`, `d3d10`,
+  `d3d11`, `d3d7`, `d3d8`, `d3d9`, `ddraw`, `glide`, `app_corpus`, `panel`. The CXX compiler must be the C++
   driver: passing `gcc` or `clang` as `CMAKE_CXX_COMPILER` fails at link time on `operator new`
   and libstdc++ symbols.
+- **dxvk validation** — part of the `backend` target: synthetic PE-header files verify an
+  accepted directory, a missing directory, missing required DLLs, a non-PE DLL, optional
+  `d3d9.dll`, INI resolution and no implicit launch. No real third-party DLL is involved.
+- **opengl input** — the `opengl_input` target exercises the dependency-free OpenGL input
+  translation backend; see [OPENGL_INPUT.md](OPENGL_INPUT.md).
 - **asan/ubsan configure, build, ctest** — full mode only. Adds
   `-fsanitize=address,undefined -fno-omit-frame-pointer`, matching link flags, and
-  `UBSAN_OPTIONS=halt_on_error=1`, then runs the same 13 CTest targets. UBSan errors fail the
+  `UBSAN_OPTIONS=halt_on_error=1`, then runs the same 14 CTest targets. UBSan errors fail the
   check immediately rather than being logged and ignored.
 - **rust fmt/clippy/test/release build** — formatting, lint with `-D warnings`, unit tests,
   and an optimized build in `rust/`.

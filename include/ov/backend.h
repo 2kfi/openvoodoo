@@ -9,6 +9,9 @@
 
 namespace ov {
 
+// Vulkan is kept as a legacy source/ABI value so parallel branches still compile.
+// No in-tree Vulkan implementation is built or selected; user-supplied DXVK
+// prebuilt DLLs are inspected by "ov/dxvk.h", never loaded or launched here.
 enum class BackendKind { Software, Vulkan };
 
 enum class Status {

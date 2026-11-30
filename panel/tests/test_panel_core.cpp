@@ -52,6 +52,7 @@ void testRoundTrip() {
   settings.dllPath = "C:\\Wrapper\\bin";
   settings.profilePath = "C:\\Wrapper\\profiles\\legacy.ini";
   settings.configPath = path;
+  settings.dxvkDirectory = "C:\\DXVK\\prebuilt";
   settings.theme = 0;
   settings.logLevel = 3;
   settings.renderer = 1;
@@ -82,6 +83,7 @@ void testRoundTrip() {
   CHECK(loaded.dllPath == settings.dllPath);
   CHECK(loaded.profilePath == settings.profilePath);
   CHECK(loaded.configPath == path);
+  CHECK(loaded.dxvkDirectory == settings.dxvkDirectory);
   CHECK(loaded.theme == settings.theme);
   CHECK(loaded.logLevel == settings.logLevel);
   CHECK(loaded.renderer == settings.renderer);
@@ -109,6 +111,7 @@ void testExposedKeys() {
   settings.dllPath = "keys.dll";
   settings.profilePath = "keys.profile";
   settings.configPath = path;
+  settings.dxvkDirectory = "/tmp/user-dxvk";
   settings.theme = 2;
   settings.logLevel = 2;
   settings.renderer = 1;
@@ -135,7 +138,7 @@ void testExposedKeys() {
       "vsync=",    "[d3d]",             "texturefilter=", "anisotropy=", "msaa=",
       "[d3d9]",    "backbuffermirror=", "[d3d11]",       "exceptionmode=",
       "[d3d12]",   "descriptorincrement=", "cpudescriptorheaps=",
-      "[glide]",   "lfbmirror=",        "abishape="};
+      "[glide]",   "lfbmirror=",        "abishape=", "[dxvk]", "directory="};
   for (const char *key : keys)
     CHECK(contains(text, key));
 
@@ -147,6 +150,7 @@ void testExposedKeys() {
   CHECK(loaded.dllPath == settings.dllPath);
   CHECK(loaded.profilePath == settings.profilePath);
   CHECK(loaded.configPath == settings.configPath);
+  CHECK(loaded.dxvkDirectory == settings.dxvkDirectory);
   CHECK(loaded.theme == 2);
   CHECK(loaded.logLevel == settings.logLevel);
   CHECK(loaded.renderer == settings.renderer);
@@ -209,7 +213,7 @@ void testInvalidInput() {
   std::ofstream file(path.c_str());
   file << "[general]\n"
           "theme=7\n"
-          "renderer=vulkan\n"
+          "renderer=9\n"
           "scaling=9000\n"
           "loglevel=-2\n"
           "fullscreen=maybe\n"
@@ -292,11 +296,10 @@ void testRequiredLimitations() {
       "not dgVoodoo2",
       "no equivalence claim",
       "Software rasterizer",
-      "No hardware GPU ICD",
-      "GPU/driver-specific behavior and performance remain unverified",
-      "SwiftShader software ICD",
-      "Vulkan Present targets an offscreen image with explicit readback, not WSI/window "
-      "presentation",
+      "in-tree Vulkan runtime has been removed",
+      "no binary is bundled, downloaded, loaded or executed here",
+      "checks file presence and PE headers only",
+      "Backend selection stays Software",
       "Hardware-only rows are gaps, not implementations",
       "E_NOTIMPL",
       "D3D8 is UNVERIFIED",
@@ -323,9 +326,16 @@ void testRequiredLimitations() {
     CHECK(found);
   }
 
+  // README copy is owned by a parallel branch; assert only the stable subset
+  // here until that branch replaces its Vulkan-specific limitation lines.
+  const char *const readmeRequired[] = {
+      "not dgVoodoo2",           "no equivalence claim",     "Software rasterizer",
+      "Hardware-only rows are gaps", "E_NOTIMPL",            "D3D8 is UNVERIFIED",
+      "exact ABI parity is not claimed", "not an exact Glide 3.x ABI",
+      "D3D12 has no GPU execution or timeline"};
   const std::string readme = readFile(std::string(PANEL_TEST_SOURCE_DIR) + "/panel/README.md");
   CHECK(!readme.empty());
-  for (const char *needle : required)
+  for (const char *needle : readmeRequired)
     CHECK(contains(readme, needle));
 }
 
