@@ -1334,6 +1334,69 @@ ULONG OV_STDCALL d3dRelease(void *face) {
 
 UINT OV_STDCALL d3dAdapterCount(void *) { return 1; }
 
+constexpr char kD3D8SoftwareDriver[] = "OpenVoodoo software rasterizer";
+constexpr char kD3D8SoftwareDescription[] = "OpenVoodoo D3D8 software adapter";
+constexpr abi::D3DDisplayMode kD3D8Modes[] = {{640, 480, 60, abi::D3DFMT_A8R8G8B8}};
+constexpr UINT kD3D8ModeCount = sizeof(kD3D8Modes) / sizeof(kD3D8Modes[0]);
+
+bool d3d8SoftwareFormat(DWORD format) {
+  return format == abi::D3DFMT_A8R8G8B8 || format == abi::D3DFMT_X8R8G8B8;
+}
+
+bool d3d8DeviceType(UINT deviceType) {
+  return deviceType == abi::D3DDEVTYPE_HAL || deviceType == abi::D3DDEVTYPE_REF;
+}
+
+HRESULT OV_STDCALL d3d8AdapterIdentifier(void *, UINT adapter, DWORD flags,
+                                         abi::D3DAdapterIdentifier8 *identifier) {
+  if (!identifier)
+    return E_INVALIDARG;
+  if (adapter != 0 || (flags & ~abi::D3DENUM_NO_WHQL_LEVEL) != 0)
+    return abi::D3DERR_INVALIDCALL;
+  std::memset(identifier, 0, sizeof(*identifier));
+  std::strcpy(identifier->driver, kD3D8SoftwareDriver);
+  std::strcpy(identifier->description, kD3D8SoftwareDescription);
+  return S_OK;
+}
+
+UINT OV_STDCALL d3d8AdapterModeCount(void *, UINT adapter, DWORD format) {
+  return adapter == 0 && format == abi::D3DFMT_A8R8G8B8 ? kD3D8ModeCount : 0;
+}
+
+HRESULT OV_STDCALL d3d8EnumAdapterModes(void *, UINT adapter, DWORD format, UINT mode,
+                                        abi::D3DDisplayMode *result) {
+  if (!result)
+    return E_INVALIDARG;
+  if (adapter != 0 || format != abi::D3DFMT_A8R8G8B8 || mode >= kD3D8ModeCount)
+    return abi::D3DERR_INVALIDCALL;
+  *result = kD3D8Modes[mode];
+  return S_OK;
+}
+
+HRESULT OV_STDCALL d3d8CheckDeviceMultiSampleType(void *, UINT adapter, UINT deviceType,
+                                                  DWORD format, BOOL windowed, DWORD sampleType,
+                                                  DWORD *qualityLevels) {
+  (void)windowed; // No WSI is involved, so the shim has no windowed-only modes.
+  if (!qualityLevels)
+    return abi::D3DERR_INVALIDCALL;
+  *qualityLevels = 0;
+  if (adapter != 0 || !d3d8DeviceType(deviceType))
+    return abi::D3DERR_INVALIDCALL;
+  if (!d3d8SoftwareFormat(format) || sampleType != abi::D3DMULTISAMPLE_NONE)
+    return abi::D3DERR_NOTAVAILABLE;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL d3d8CheckDepthStencilMatch(void *, UINT adapter, UINT deviceType, DWORD,
+                                              DWORD, DWORD) {
+  if (adapter != 0 || !d3d8DeviceType(deviceType))
+    return abi::D3DERR_INVALIDCALL;
+  // The rasterizer has an internal depth test but no selectable D3D depth-stencil format.
+  return abi::D3DERR_NOTAVAILABLE;
+}
+
+void *OV_STDCALL d3d8AdapterMonitor(void *, UINT) { return nullptr; }
+
 HRESULT OV_STDCALL d3dDisplayMode(void *, UINT, abi::D3DDisplayMode *mode) {
   if (!mode)
     return E_INVALIDARG;
@@ -5993,10 +6056,16 @@ void initVtables() {
   set<5>(D3DObject::vtbl7, d3dCreateVertexBuffer7);
   set<7>(D3DObject::vtbl7, d3dEvictManagedTextures7);
   set<4>(D3DObject::vtbl8, d3dAdapterCount);
+  set<5>(D3DObject::vtbl8, d3d8AdapterIdentifier);
+  set<6>(D3DObject::vtbl8, d3d8AdapterModeCount);
+  set<7>(D3DObject::vtbl8, d3d8EnumAdapterModes);
   set<8>(D3DObject::vtbl8, d3dDisplayMode);
   set<9>(D3DObject::vtbl8, d3dCheck);
   set<10>(D3DObject::vtbl8, d3dCheckFormat);
+  set<11>(D3DObject::vtbl8, d3d8CheckDeviceMultiSampleType);
+  set<12>(D3DObject::vtbl8, d3d8CheckDepthStencilMatch);
   set<13>(D3DObject::vtbl8, d3dGetCaps);
+  set<14>(D3DObject::vtbl8, d3d8AdapterMonitor);
   set<15>(D3DObject::vtbl8, d3dCreateDevice89);
   set<4>(D3DObject::vtbl9, d3dAdapterCount);
   set<8>(D3DObject::vtbl9, d3dDisplayMode);

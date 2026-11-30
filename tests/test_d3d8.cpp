@@ -33,6 +33,16 @@ using CreateDevice = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWO
                                      ov::abi::D3DPresentParameters *, void **);
 using NoArgs = ov::HRESULT (*)(void *);
 using NoArgsUint = ov::UINT (*)(void *);
+using GetAdapterIdentifier8 =
+    ov::HRESULT (*)(void *, ov::UINT, ov::DWORD, ov::abi::D3DAdapterIdentifier8 *);
+using GetAdapterModeCount8 = ov::UINT (*)(void *, ov::UINT, ov::DWORD);
+using EnumAdapterModes8 =
+    ov::HRESULT (*)(void *, ov::UINT, ov::DWORD, ov::UINT, ov::abi::D3DDisplayMode *);
+using CheckMultiSample8 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::DWORD, ov::BOOL,
+                                          ov::DWORD, ov::DWORD *);
+using CheckDepthStencil8 =
+    ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::DWORD, ov::DWORD, ov::DWORD);
+using GetAdapterMonitor8 = void *(*)(void *, ov::UINT);
 using GetCaps = ov::HRESULT (*)(void *, void *);
 using GetCreation = ov::HRESULT (*)(void *, void *);
 using Present = ov::HRESULT (*)(void *, const ov::Rect *, const ov::Rect *, void *, const void *);
@@ -93,6 +103,11 @@ const ov::Guid kIidTexture8 = {0xe4cdd575, 0x2866, 0x4f01, {0xb1, 0x2e, 0x7e, 0x
 const ov::Guid kIidSurface8 = {0xb96eebca, 0xb326, 0x4ea5, {0x88, 0x2f, 0x2f, 0xf5, 0xba, 0xe0, 0x21, 0xdd}};
 const ov::Guid kIidVertexBuffer8 = {0x8aeeeac7, 0x05f9, 0x44d4, {0xb5, 0x91, 0, 0x0b, 0x0d, 0xf1, 0xcb, 0x95}};
 constexpr ov::DWORD kD3DSPD_IUNKNOWN = 0x1; // d3d8.h
+constexpr ov::DWORD kD3DFMT_D16 = 80;
+constexpr ov::DWORD kD3DFMT_D24S8 = 75;
+constexpr ov::DWORD kD3DMULTISAMPLE_2_SAMPLES = 1;
+constexpr char kSoftwareDriver8[] = "OpenVoodoo software rasterizer";
+constexpr char kSoftwareDescription8[] = "OpenVoodoo D3D8 software adapter";
 
 const int d3d8Arity[] = {2, 0, 0, 1, 0, 3, 1, 3, 2, 5, 6, 5, 5, 3, 1, 6};
 const int dev8Arity[97] = {
@@ -133,6 +148,8 @@ void testLayout() {
   assert(ov::abi::IID_IDirect3DSurface8 == kIidSurface8);
   assert(ov::abi::IID_IDirect3DVertexBuffer8 == kIidVertexBuffer8);
   assert(ov::abi::D3D_SDK_VERSION_8 == 220);
+  assert(ov::abi::D3DENUM_NO_WHQL_LEVEL == 2 && ov::abi::D3DMULTISAMPLE_NONE == 0);
+  static_assert(sizeof(ov::abi::D3DAdapterIdentifier8) == 1068, "D3DADAPTER_IDENTIFIER8 layout");
 
   assert(sizeof(ov::abi::D3DMatrix) == 64);
   assert(sizeof(ov::abi::D3DViewport) == 24);
@@ -147,6 +164,126 @@ void testLayout() {
          ov::abi::D3DPT_TRIANGLEFAN == 6);
   // d3d_abi.h keeps the D3D7 value; D3D8 calls use the real value locally.
   assert(ov::abi::D3DRS_ALPHAREF == 16);
+}
+
+bool zeroTail(const char *text, size_t from) {
+  for (size_t i = from; i < 512; ++i)
+    if (text[i] != 0)
+      return false;
+  return true;
+}
+
+void testAdapterQueries(void *d3d8) {
+  ov::compat::Fn *vtable = reinterpret_cast<ov::compat::Fn *>(d3d8);
+  const size_t implementedSlots[] = {5, 6, 7, 11, 12, 14};
+  for (size_t slot : implementedSlots)
+    for (int arity = 0; arity <= 10; ++arity)
+      assert(vtable[slot] != ov::compat::stubFor(arity) && "adapter query must not be a stub");
+
+  const auto identifier = method<GetAdapterIdentifier8>(d3d8, 5);
+  ov::abi::D3DAdapterIdentifier8 id{};
+  std::memset(&id, 0xcc, sizeof(id));
+  assert(identifier(d3d8, 0, ov::abi::D3DENUM_NO_WHQL_LEVEL, &id) == ov::S_OK);
+  assert(std::strcmp(id.driver, kSoftwareDriver8) == 0);
+  assert(std::strcmp(id.description, kSoftwareDescription8) == 0);
+  assert(zeroTail(id.driver, std::strlen(kSoftwareDriver8)));
+  assert(zeroTail(id.description, std::strlen(kSoftwareDescription8)));
+  assert(id.driverVersionLow == 0 && id.driverVersionHigh == 0);
+  assert(id.vendorId == 0 && id.deviceId == 0 && id.subSysId == 0 && id.revision == 0);
+  assert(id.deviceIdentifier == ov::Guid{} && "no hardware identity");
+  assert(id.whqlLevel == 0);
+
+  ov::abi::D3DAdapterIdentifier8 rejected{};
+  std::memset(&rejected, 0x5a, sizeof(rejected));
+  const ov::abi::D3DAdapterIdentifier8 untouched = rejected;
+  assert(identifier(d3d8, 1, 0, &rejected) == ov::abi::D3DERR_INVALIDCALL);
+  assert(identifier(d3d8, 0, 1, &rejected) == ov::abi::D3DERR_INVALIDCALL);
+  assert(identifier(d3d8, 0, 0, nullptr) == ov::E_INVALIDARG);
+  assert(std::memcmp(&rejected, &untouched, sizeof(rejected)) == 0);
+
+  const auto modeCount = method<GetAdapterModeCount8>(d3d8, 6);
+  assert(modeCount(d3d8, 0, ov::abi::D3DFMT_A8R8G8B8) == 1);
+  assert(modeCount(d3d8, 0, ov::abi::D3DFMT_X8R8G8B8) == 0);
+  assert(modeCount(d3d8, 0, ov::abi::D3DFMT_UNKNOWN) == 0);
+  assert(modeCount(d3d8, 1, ov::abi::D3DFMT_A8R8G8B8) == 0);
+
+  const auto enumModes = method<EnumAdapterModes8>(d3d8, 7);
+  struct ExpectedMode {
+    ov::UINT width;
+    ov::UINT height;
+    ov::UINT refreshRate;
+    ov::DWORD format;
+  };
+  const ExpectedMode expected[] = {{640, 480, 60, ov::abi::D3DFMT_A8R8G8B8}};
+  size_t visits = 0;
+  for (ov::UINT index = 0; index < modeCount(d3d8, 0, ov::abi::D3DFMT_A8R8G8B8); ++index) {
+    ov::abi::D3DDisplayMode mode{0xdeadbeefu, 0xdeadbeefu, 0xdeadbeefu, 0xdeadbeefu};
+    assert(enumModes(d3d8, 0, ov::abi::D3DFMT_A8R8G8B8, index, &mode) == ov::S_OK);
+    assert(visits < sizeof(expected) / sizeof(expected[0]));
+    assert(mode.width == expected[visits].width && mode.height == expected[visits].height &&
+           mode.refreshRate == expected[visits].refreshRate &&
+           mode.format == expected[visits].format);
+    ++visits;
+  }
+  assert(visits == 1 && visits == sizeof(expected) / sizeof(expected[0]));
+
+  ov::abi::D3DDisplayMode rejectedMode{0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au, 0x5a5a5a5au};
+  const ov::abi::D3DDisplayMode untouchedMode = rejectedMode;
+  assert(enumModes(d3d8, 0, ov::abi::D3DFMT_A8R8G8B8, 1, &rejectedMode) ==
+         ov::abi::D3DERR_INVALIDCALL);
+  assert(enumModes(d3d8, 1, ov::abi::D3DFMT_A8R8G8B8, 0, &rejectedMode) ==
+         ov::abi::D3DERR_INVALIDCALL);
+  assert(enumModes(d3d8, 0, ov::abi::D3DFMT_X8R8G8B8, 0, &rejectedMode) ==
+         ov::abi::D3DERR_INVALIDCALL);
+  assert(enumModes(d3d8, 0, ov::abi::D3DFMT_A8R8G8B8, 0, nullptr) == ov::E_INVALIDARG);
+  assert(std::memcmp(&rejectedMode, &untouchedMode, sizeof(rejectedMode)) == 0);
+
+  const auto checkMultiSample = method<CheckMultiSample8>(d3d8, 11);
+  ov::DWORD qualityLevels = 0xdeadbeefu;
+  assert(checkMultiSample(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, ov::abi::D3DFMT_A8R8G8B8, 1,
+                          ov::abi::D3DMULTISAMPLE_NONE, &qualityLevels) == ov::S_OK);
+  assert(qualityLevels == 0);
+  qualityLevels = 0xdeadbeefu;
+  assert(checkMultiSample(d3d8, 0, ov::abi::D3DDEVTYPE_REF, ov::abi::D3DFMT_X8R8G8B8, 0,
+                          ov::abi::D3DMULTISAMPLE_NONE, &qualityLevels) == ov::S_OK);
+  assert(qualityLevels == 0);
+  qualityLevels = 7;
+  assert(checkMultiSample(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, ov::abi::D3DFMT_A8R8G8B8, 1,
+                          kD3DMULTISAMPLE_2_SAMPLES, &qualityLevels) ==
+         ov::abi::D3DERR_NOTAVAILABLE);
+  assert(qualityLevels == 0);
+  qualityLevels = 7;
+  assert(checkMultiSample(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, ov::abi::D3DFMT_R5G6B5, 0,
+                          ov::abi::D3DMULTISAMPLE_NONE, &qualityLevels) ==
+         ov::abi::D3DERR_NOTAVAILABLE);
+  assert(qualityLevels == 0);
+  qualityLevels = 7;
+  assert(checkMultiSample(d3d8, 1, ov::abi::D3DDEVTYPE_HAL, ov::abi::D3DFMT_A8R8G8B8, 1,
+                          ov::abi::D3DMULTISAMPLE_NONE, &qualityLevels) ==
+         ov::abi::D3DERR_INVALIDCALL);
+  assert(qualityLevels == 0);
+  assert(checkMultiSample(d3d8, 0, 99, ov::abi::D3DFMT_A8R8G8B8, 1,
+                          ov::abi::D3DMULTISAMPLE_NONE, &qualityLevels) ==
+         ov::abi::D3DERR_INVALIDCALL);
+  assert(checkMultiSample(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, ov::abi::D3DFMT_A8R8G8B8, 1,
+                          ov::abi::D3DMULTISAMPLE_NONE, nullptr) == ov::abi::D3DERR_INVALIDCALL);
+
+  const auto checkDepthStencil = method<CheckDepthStencil8>(d3d8, 12);
+  assert(checkDepthStencil(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, ov::abi::D3DFMT_A8R8G8B8,
+                           ov::abi::D3DFMT_A8R8G8B8, kD3DFMT_D16) ==
+         ov::abi::D3DERR_NOTAVAILABLE);
+  assert(checkDepthStencil(d3d8, 0, ov::abi::D3DDEVTYPE_REF, ov::abi::D3DFMT_X8R8G8B8,
+                           ov::abi::D3DFMT_X8R8G8B8, kD3DFMT_D24S8) ==
+         ov::abi::D3DERR_NOTAVAILABLE);
+  assert(checkDepthStencil(d3d8, 1, ov::abi::D3DDEVTYPE_HAL, ov::abi::D3DFMT_A8R8G8B8,
+                           ov::abi::D3DFMT_A8R8G8B8, kD3DFMT_D16) ==
+         ov::abi::D3DERR_INVALIDCALL);
+  assert(checkDepthStencil(d3d8, 0, 99, ov::abi::D3DFMT_A8R8G8B8, ov::abi::D3DFMT_A8R8G8B8,
+                           kD3DFMT_D16) == ov::abi::D3DERR_INVALIDCALL);
+
+  const auto monitor = method<GetAdapterMonitor8>(d3d8, 14);
+  assert(monitor(d3d8, 0) == nullptr && "no monitor handle is available");
+  assert(monitor(d3d8, 1) == nullptr);
 }
 
 struct Vertex {
@@ -834,6 +971,7 @@ int main() {
   void *d3d8 = ov::Direct3DCreate8(ov::abi::D3D_SDK_VERSION_8);
   assert(d3d8 != nullptr);
   checkVtable(d3d8, d3d8Arity, 16, "IDirect3D8");
+  testAdapterQueries(d3d8);
 
   void *device = nullptr;
   assert(method<CreateDevice>(d3d8, 15)(d3d8, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,

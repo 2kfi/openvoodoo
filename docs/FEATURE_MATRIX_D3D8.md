@@ -24,6 +24,9 @@
 - Device: cooperative level, texture memory, `GetDirect3D`, caps, display mode, creation
   parameters, reset, present, back-buffer views, raster status, gamma ramp, info, validation,
   and index-buffer binding with a base vertex index.
+- Adapter/device queries: object slots 5, 6, 7, 11, 12, and 14 answer from the shim's fixed
+  software configuration. They do not query a driver, GPU, monitor, WSI, or display server.
+  `GetAdapterMonitor` always returns `nullptr` (no monitor handle exists in this build).
 - Resources: single-level ARGB8888/X8R8G8B8 textures, vertex buffers with FVF decoding, 16- and
   32-bit index buffers, render-target/depth/image surface views, `CopyRects`, `UpdateTexture`,
   and front-buffer copies.
@@ -43,6 +46,26 @@
   exists.
   `CaptureStateBlock` keeps the original block's full/legacy flag; `DeleteStateBlock` releases
   captured references.
+
+## Software query answers
+
+| Slot(s) | Method | Answer |
+| --- | --- | --- |
+| 5 | `GetAdapterIdentifier` | Adapter 0 only. Driver string `OpenVoodoo software rasterizer`, description `OpenVoodoo D3D8 software adapter`; driver version, vendor/device/subsys/revision, `DeviceIdentifier`, and `WHQLLevel` are zero. `D3DENUM_NO_WHQL_LEVEL` is accepted and has no effect; unknown flags are rejected. No hardware or driver version is claimed. |
+| 6 | `GetAdapterModeCount` | 1 for adapter 0 and `D3DFMT_A8R8G8B8`, 0 for any other adapter or format. This is the fixed CPU mode list, not a monitor mode list. |
+| 7 | `EnumAdapterModes` | Enumerates exactly one mode in this order: 640x480, 60 Hz, `D3DFMT_A8R8G8B8`. Other adapters, formats, or mode indices are rejected. The mode is not set on any display. |
+| 11 | `CheckDeviceMultiSampleType` | `S_OK` with quality level 0 for adapter 0, `D3DDEVTYPE_HAL`/`D3DDEVTYPE_REF`, `D3DFMT_A8R8G8B8`/`D3DFMT_X8R8G8B8`, and `D3DMULTISAMPLE_NONE`. Other formats or multisample types return `D3DERR_NOTAVAILABLE`. The windowed flag is ignored because there is no WSI. |
+| 12 | `CheckDepthStencilMatch` | `D3DERR_NOTAVAILABLE` for any depth-stencil format. The rasterizer's internal depth test is not a selectable D3D depth-stencil format, and no stencil format is implemented. |
+| 14 | `GetAdapterMonitor` | `nullptr` for every adapter: no monitor handle, WSI, or hardware display is available. |
+
+Null identifier/mode output pointers return `E_INVALIDARG`; a null quality-level pointer returns
+`D3DERR_INVALIDCALL`. Unknown adapter, device type, flags, enumeration format, or mode index
+return `D3DERR_INVALIDCALL`. `GetAdapterModeCount` returns 0 for an unsupported format,
+`CheckDeviceMultiSampleType` returns `D3DERR_NOTAVAILABLE` for an unsupported format or
+multisample type, and `CheckDepthStencilMatch` returns `D3DERR_NOTAVAILABLE` for every
+depth-stencil format. The quality-level output is zeroed on any call with a valid pointer, and
+the identifier's version/identity fields are zero on success. These are truthful answers about
+the software shim, not emulated HAL capabilities.
 
 ## Stubs and limits
 
@@ -85,7 +108,9 @@ Other approximations:
 
 ## Verification
 
-`tests/test_d3d8.cpp` checks layouts, vtables and stub arities, backend/kind agreement with
+`tests/test_d3d8.cpp` checks layouts, vtables and stub arities, adapter identifier bytes, the
+fixed mode-list count/order and rejected mode indices, multisample/depth-stencil answers,
+no-monitor returns, backend/kind agreement with
 `ov::createBestBackend`, software caps, resources, bound-index drawing, index-buffer binding/clearing and rejection of non-index
 buffers, state blocks, private data (binary
 round trip, interface refcounts, absent-GUID and size errors, replacement/clear), and a

@@ -25,6 +25,7 @@ constexpr Guid IID_IDirect3DQuery9 = {0xd9771460, 0xa695, 0x4f26, {0xbb, 0xd3, 0
 constexpr u32 D3D_SDK_VERSION_8 = 220;
 constexpr u32 D3D_SDK_VERSION_9 = 32;
 
+constexpr u32 D3DFMT_UNKNOWN = 0;
 constexpr u32 D3DFMT_A8R8G8B8 = 21;
 constexpr u32 D3DFMT_X8R8G8B8 = 22;
 constexpr u32 D3DFMT_R5G6B5 = 23;
@@ -32,6 +33,8 @@ constexpr u32 D3DFMT_X1R5G5B5 = 25;
 constexpr u32 D3DDEVTYPE_HAL = 1;
 constexpr u32 D3DDEVTYPE_REF = 2;
 constexpr u32 D3DCREATE_SOFTWARE_VERTEXPROCESSING = 0x00000020;
+constexpr u32 D3DENUM_NO_WHQL_LEVEL = 0x00000002;
+constexpr u32 D3DMULTISAMPLE_NONE = 0;
 
 constexpr u32 D3DTS_VIEW = 2;
 constexpr u32 D3DTS_PROJECTION = 3;
@@ -79,6 +82,21 @@ struct D3DDisplayMode {
   u32 refreshRate;
   u32 format;
 };
+
+// D3DADAPTER_IDENTIFIER8 (MAX_DEVICE_IDENTIFIER_STRING == 512).
+struct D3DAdapterIdentifier8 {
+  char driver[512];
+  char description[512];
+  u32 driverVersionLow;
+  u32 driverVersionHigh;
+  u32 vendorId;
+  u32 deviceId;
+  u32 subSysId;
+  u32 revision;
+  Guid deviceIdentifier;
+  u32 whqlLevel;
+};
+static_assert(sizeof(D3DAdapterIdentifier8) == 1068, "D3DADAPTER_IDENTIFIER8 layout");
 
 struct D3DViewport {
   u32 x;
