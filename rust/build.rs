@@ -41,7 +41,15 @@ fn main() {
         let status = if msvc {
             Command::new(&cxx)
                 .args(&cxx_args)
-                .args(["/nologo", "/std:c++17", "/O2", "/EHsc", "/MD", "/DNOMINMAX=1", "/c"])
+                .args([
+                    "/nologo",
+                    "/std:c++17",
+                    "/O2",
+                    "/EHsc",
+                    "/MD",
+                    "/DNOMINMAX=1",
+                    "/c",
+                ])
                 .arg("/I")
                 .arg(&include)
                 .arg(source)
