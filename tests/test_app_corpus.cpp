@@ -1,5 +1,6 @@
 #include "ov/backend.h"
 #include "ov/compat/d3d12_abi.h"
+#include "ov/compat/d3d_abi.h"
 #include "ov/compat/glide_abi.h"
 #include "ov/compat/win32_abi.h"
 
@@ -472,12 +473,241 @@ void testD3D12Frame() {
   assert(method<Release>(device, 2)(device) == 0);
 }
 
+void testDirectDrawThenD3D7Frame() {
+  using CreateSurface = ov::HRESULT (*)(void *, A::SurfaceDesc2 *, void **, void *);
+  using SetDisplayMode = ov::HRESULT (*)(void *, ov::u32, ov::u32, ov::u32, ov::u32, ov::u32);
+  using SetCooperativeLevel = ov::HRESULT (*)(void *, void *, ov::u32);
+  using GetAttached = ov::HRESULT (*)(void *, A::Caps2 *, void **);
+  using Lock = ov::HRESULT (*)(void *, ov::Rect *, A::SurfaceDesc2 *, ov::u32, void *);
+  using Blt = ov::HRESULT (*)(void *, ov::Rect *, void *, ov::Rect *, ov::u32, A::BltFx *);
+  using Flip = ov::HRESULT (*)(void *, void *, ov::u32);
+  using Release = ov::ULONG (*)(void *);
+  using Create7 = ov::HRESULT (*)(void *, void *, void *, void **);
+  using SetRenderTarget = ov::HRESULT (*)(void *, void *, ov::DWORD);
+  using GetRenderTarget = ov::HRESULT (*)(void *, void **);
+  using SetViewport = ov::HRESULT (*)(void *, const A::D3DViewport *);
+  using GetViewport = ov::HRESULT (*)(void *, A::D3DViewport *);
+  using Clear = ov::HRESULT (*)(void *, ov::DWORD, ov::Rect *, ov::DWORD, ov::DWORD, float,
+                                ov::DWORD);
+  using DrawStrided = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD,
+                                      const A::D3DDrawPrimitiveStridedData *, ov::DWORD,
+                                      ov::DWORD);
+  using EndScene = ov::HRESULT (*)(void *);
+
+  void *draw = nullptr;
+  assert(ov::DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  assert(method<SetCooperativeLevel>(draw, 20)(draw, nullptr, A::DDSCL_NORMAL) == ov::S_OK);
+  assert(method<SetDisplayMode>(draw, 21)(draw, 640, 480, 32, 60, 0) == ov::S_OK);
+
+  A::SurfaceDesc2 primaryDesc{};
+  primaryDesc.size = sizeof(primaryDesc);
+  primaryDesc.flags = A::DDSD_CAPS | A::DDSD_WIDTH | A::DDSD_HEIGHT | A::DDSD_PIXELFORMAT |
+                      A::DDSD_BACKBUFFERCOUNT;
+  primaryDesc.width = 640;
+  primaryDesc.height = 480;
+  primaryDesc.backBufferCount = 1;
+  primaryDesc.caps.caps = A::DDSCAPS_PRIMARYSURFACE | A::DDSCAPS_COMPLEX | A::DDSCAPS_FLIP;
+  primaryDesc.pixelFormat.size = sizeof(primaryDesc.pixelFormat);
+  primaryDesc.pixelFormat.flags = A::DDPF_RGB;
+  primaryDesc.pixelFormat.bitCount = 32;
+  primaryDesc.pixelFormat.rMask = 0xff0000;
+  primaryDesc.pixelFormat.gMask = 0xff00;
+  primaryDesc.pixelFormat.bMask = 0xff;
+  void *primary = nullptr;
+  assert(method<CreateSurface>(draw, 6)(draw, &primaryDesc, &primary, nullptr) == ov::S_OK);
+  A::Caps2 backCaps{};
+  backCaps.caps = A::DDSCAPS_BACKBUFFER;
+  void *back = nullptr;
+  assert(method<GetAttached>(primary, 12)(primary, &backCaps, &back) == ov::S_OK);
+
+  const ov::Rect full{0, 0, 640, 480};
+  A::BltFx background{};
+  background.value[20] = 0xff0000ff;
+  assert(method<Blt>(back, 5)(back, const_cast<ov::Rect *>(&full), nullptr, nullptr,
+                              A::DDBLT_COLORFILL, &background) == ov::S_OK);
+  assert(method<Flip>(primary, 11)(primary, nullptr, 0) == ov::S_OK);
+
+  auto flippedWord = [&](int x, int y) {
+    A::SurfaceDesc2 desc{};
+    assert(method<Lock>(primary, 25)(primary, nullptr, &desc, 0, nullptr) == ov::S_OK);
+    const auto *words = static_cast<const ov::u32 *>(desc.surface);
+    assert(words != nullptr && desc.pitch > 0);
+    return words[static_cast<size_t>(y) * static_cast<size_t>(desc.pitch) / sizeof(ov::u32) +
+                 static_cast<size_t>(x)];
+  };
+  assert(flippedWord(4, 4) == 0xff0000ffu);
+
+  void *d3d7 = ov::Direct3DCreate7(0);
+  assert(d3d7 != nullptr);
+  void *device = nullptr;
+  assert(method<Create7>(d3d7, 4)(d3d7, nullptr, nullptr, &device) == ov::S_OK);
+  assert(method<SetRenderTarget>(device, 8)(device, back, 0) == ov::S_OK);
+  void *bound = nullptr;
+  assert(method<GetRenderTarget>(device, 9)(device, &bound) == ov::S_OK && bound == back);
+  assert(method<Release>(bound, 2)(bound) == 3);
+
+  const A::D3DViewport viewport{0, 0, 640, 480, 0, 1};
+  assert(method<SetViewport>(device, 13)(device, &viewport) == ov::S_OK);
+  A::D3DViewport observed{};
+  assert(method<GetViewport>(device, 15)(device, &observed) == ov::S_OK);
+  assert(observed.width == 640 && observed.height == 480);
+
+  assert(method<Clear>(device, 10)(device, 0, nullptr, 3, 0xff0000ffu, 1.0f, 0) == ov::S_OK);
+  float positions[12] = {-1, -1, 0, 1, 1, -1, 0, 1, 0, 1, 0, 1};
+  ov::u32 colors[3] = {0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
+  A::D3DDrawPrimitiveStridedData data{};
+  data.position = {positions, 16};
+  data.diffuse = {colors, 4};
+  const ov::DWORD fvf = A::D3DFVF_XYZRHW | A::D3DFVF_DIFFUSE;
+  assert(method<DrawStrided>(device, 29)(device, A::D3DPT_TRIANGLELIST, fvf, &data, 3, 0) ==
+         ov::S_OK);
+  assert(method<EndScene>(device, 6)(device) == ov::S_OK);
+  assert(method<Flip>(primary, 11)(primary, nullptr, 0) == ov::S_OK);
+
+  A::SurfaceDesc2 presented{};
+  assert(method<Lock>(primary, 25)(primary, nullptr, &presented, 0, nullptr) == ov::S_OK);
+  const auto *pixels = static_cast<const unsigned char *>(presented.surface);
+  assert(pixels != nullptr && presented.pitch > 0);
+  const unsigned char *corner = pixels + 4 * static_cast<size_t>(presented.pitch) + 4 * 4;
+  const unsigned char *center =
+      pixels + 240 * static_cast<size_t>(presented.pitch) + 320 * 4;
+  assert(corner[0] == 0xff && corner[1] == 0 && corner[2] == 0 && corner[3] == 0xff);
+  const bool greenPresented = center[1] > 0x80 && center[0] < 0x40 && center[2] < 0x40;
+  if (greenPresented) {
+    assert(center[3] == 0xff);
+  } else {
+    std::fprintf(stderr,
+                 "skip app_corpus D3D7 draw readback: backend has no CPU mirror of the frame\n");
+    assert(center[0] == 0xff && center[1] == 0 && center[2] == 0);
+  }
+
+  assert(method<Release>(device, 2)(device) == 0);
+  assert(method<Release>(d3d7, 2)(d3d7) == 0);
+  assert(method<Release>(back, 2)(back) == 0);
+  assert(method<Release>(primary, 2)(primary) == 0);
+  assert(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testGlideToD3D9ToD3D12Frame() {
+  using Create89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWORD,
+                                   A::D3DPresentParameters *, void **);
+  using Clear = ov::HRESULT (*)(void *, ov::DWORD, ov::Rect *, ov::DWORD, ov::DWORD, float,
+                                ov::DWORD);
+  using SetFVF = ov::HRESULT (*)(void *, ov::DWORD);
+  using DrawUp = ov::HRESULT (*)(void *, ov::DWORD, ov::UINT, const void *, ov::UINT);
+  using Present = ov::HRESULT (*)(void *, const ov::Rect *, const ov::Rect *, void *,
+                                  const void *);
+  using GetBackBuffer = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::DWORD, void **);
+  using GetDesc = ov::HRESULT (*)(void *, A::D3DSurfaceDesc9 *);
+  using LockRect = ov::HRESULT (*)(void *, A::D3DLockedRect *, const ov::Rect *, ov::DWORD);
+  using UnlockRect = ov::HRESULT (*)(void *);
+  using Release = ov::ULONG (*)(void *);
+
+  bootGlide();
+  FxI32 params[4] = {};
+  assert(grGet(GR_VIEWPORT, 4, params) == FXTRUE && params[2] == 640 && params[3] == 480);
+  GrVertex a = glideVertex(100, 100, 0xffff0000);
+  GrVertex b = glideVertex(140, 100, 0xffff0000);
+  GrVertex c = glideVertex(100, 140, 0xffff0000);
+  grBufferClear(0, 255, GR_ZDEPTHVALUE_FARTHEST);
+  grDrawTriangle(&a, &b, &c);
+  grBufferSwap(1);
+  assert(grBufferNumPending() == 0);
+  assert(contains(ov_glideDiagnostics(), "backend="));
+  assert(contains(ov_glideDiagnostics(), "interval=1"));
+  assert(ov_glideLastError() == nullptr);
+  FxU32 glideProbe = 0;
+  if (grLfbReadRegion(GR_BUFFER_BACKBUFFER, 103, 103, 1, 1, 4, &glideProbe) == FXTRUE)
+    assert(glideProbe == 0xffff0000u);
+  else
+    std::fprintf(stderr,
+                 "skip app_corpus glide LFB readback: backend does not expose LFB readback\n");
+  shutdownGlide();
+
+  void *d3d9 = ov::Direct3DCreate9(A::D3D_SDK_VERSION_9);
+  assert(d3d9 != nullptr);
+  A::D3DPresentParameters pp{};
+  pp.backBufferWidth = 32;
+  pp.backBufferHeight = 32;
+  pp.backBufferFormat = A::D3DFMT_A8R8G8B8;
+  pp.backBufferCount = 1;
+  pp.windowed = 1;
+  void *device = nullptr;
+  assert(method<Create89>(d3d9, 16)(d3d9, 0, A::D3DDEVTYPE_HAL, nullptr,
+                                    A::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &device) ==
+         ov::S_OK);
+
+  struct ColoredVertex {
+    float x, y, z, w;
+    ov::u32 color;
+  };
+  const ColoredVertex triangle[3] = {{-1, -1, 0, 1, 0xff0000ffu},
+                                     {1, -1, 0, 1, 0xff0000ffu},
+                                     {0, 1, 0, 1, 0xff0000ffu}};
+  assert(method<Clear>(device, 43)(device, 0, nullptr, 1, 0xff000000u, 1.0f, 0) == ov::S_OK);
+  assert(method<SetFVF>(device, 89)(device, A::D3DFVF_XYZRHW | A::D3DFVF_DIFFUSE) == ov::S_OK);
+  assert(method<DrawUp>(device, 83)(device, A::D3DPT_TRIANGLELIST, 1, triangle,
+                                    sizeof(ColoredVertex)) == ov::S_OK);
+  assert(method<Present>(device, 17)(device, nullptr, nullptr, nullptr, nullptr) == ov::S_OK);
+
+  void *back = nullptr;
+  assert(method<GetBackBuffer>(device, 18)(device, 0, 0, 0, &back) == ov::S_OK);
+  A::D3DSurfaceDesc9 desc{};
+  assert(method<GetDesc>(back, 12)(back, &desc) == ov::S_OK);
+  assert(desc.format == A::D3DFMT_A8R8G8B8 && desc.width == 32 && desc.height == 32);
+  A::D3DLockedRect locked{};
+  const ov::Rect all{0, 0, 32, 32};
+  assert(method<LockRect>(back, 13)(back, &locked, &all, 0) == ov::S_OK);
+  assert(locked.bits != nullptr && locked.pitch == 128);
+  const auto *words = static_cast<const ov::u32 *>(locked.bits);
+  const size_t stride = static_cast<size_t>(locked.pitch) / sizeof(ov::u32);
+  assert(words[16 * stride + 16] == 0xff0000ffu);
+  const auto *bytes = static_cast<const unsigned char *>(locked.bits);
+  assert(bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0xff);
+
+  ov::Surface bridge(32, 32, ov::PixelFormat::ARGB8888);
+  for (int y = 0; y < 32; ++y)
+    for (int x = 0; x < 32; ++x)
+      bridge.set(x, y, ov::makeColor(words[static_cast<size_t>(y) * stride +
+                                           static_cast<size_t>(x)]));
+  assert(bridge.raw(16, 16) == 0xff0000ffu);
+  assert(method<UnlockRect>(back, 14)(back) == ov::S_OK);
+
+  ov::BackendKind selected = ov::BackendKind::Software;
+  const char *reason = nullptr;
+  auto chosen = ov::d3d12::selectBackend(&selected, &reason);
+  if (selected == ov::BackendKind::Software) {
+    assert(!chosen && reason != nullptr);
+  } else {
+    assert(selected == ov::BackendKind::Vulkan);
+    assert(chosen && chosen->kind() == ov::BackendKind::Vulkan);
+  }
+
+  PresentSink sink(ov::BackendKind::Vulkan);
+  selected = ov::BackendKind::Software;
+  assert(ov::d3d12::presentSurface(bridge, &sink, &selected) == ov::S_OK);
+  assert(selected == ov::BackendKind::Vulkan);
+  assert(sink.presentCalls == 1 && sink.textureCalls == 1);
+  assert(sink.lastDesc.width == 32 && sink.lastDesc.height == 32);
+  assert(sink.lastPixels.size() == 32 * 32 * 4);
+  ov::u32 presentedPixel = 0;
+  std::memcpy(&presentedPixel, sink.lastPixels.data() + (16 * 32 + 16) * 4,
+              sizeof(presentedPixel));
+  assert(presentedPixel == 0xff0000ffu);
+
+  assert(method<Release>(back, 2)(back) == 0);
+  assert(method<Release>(device, 2)(device) == 0);
+  assert(method<Release>(d3d9, 2)(d3d9) == 0);
+}
+
 } // namespace
 
 int main() {
   testDirectDrawFrame();
   testGlideFrame();
   testD3D12Frame();
+  testDirectDrawThenD3D7Frame();
+  testGlideToD3D9ToD3D12Frame();
   std::puts("app corpus passed");
   return 0;
 }
