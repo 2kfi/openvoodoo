@@ -24,6 +24,121 @@ struct Face {
   void *object;
 };
 
+struct PrivateDataEntry {
+  Guid guid{};
+  std::vector<u8> bytes;
+  void *iface = nullptr; // AddRef'd IUnknown*, mutually exclusive with bytes payload
+};
+
+struct PrivateDataStore {
+  std::vector<PrivateDataEntry> entries;
+
+  ~PrivateDataStore() { clear(); }
+
+  PrivateDataEntry *find(const Guid &guid) {
+    for (auto &e : entries) if (e.guid == guid) return &e;
+    return nullptr;
+  }
+  const PrivateDataEntry *find(const Guid &guid) const {
+    for (const auto &e : entries) if (e.guid == guid) return &e;
+    return nullptr;
+  }
+
+  void erase(const Guid &guid) {
+    for (auto it = entries.begin(); it != entries.end(); ++it) {
+      if (it->guid == guid) {
+        releaseEntry(*it);
+        entries.erase(it);
+        return;
+      }
+    }
+  }
+
+  void clear() {
+    for (auto &e : entries) releaseEntry(e);
+    entries.clear();
+  }
+
+  static void releaseEntry(PrivateDataEntry &e) {
+    if (e.iface) {
+      using ReleaseFn = ULONG(OV_STDCALL *)(void *);
+      auto *vt = *reinterpret_cast<void ***>(e.iface);
+      reinterpret_cast<ReleaseFn>(vt[2])(e.iface);
+      e.iface = nullptr;
+    }
+    e.bytes.clear();
+  }
+};
+
+inline HRESULT privateDataSet(PrivateDataStore &store, const Guid &guid, UINT dataSize,
+                              const void *data) {
+  if (!data) {
+    if (dataSize != 0) return E_INVALIDARG;
+    store.erase(guid);
+    return S_OK;
+  }
+  if (dataSize == 0) return E_INVALIDARG;
+  const auto *src = static_cast<const u8 *>(data);
+  std::vector<u8> payload(src, src + dataSize); // copy before touching the stored entry
+  PrivateDataEntry *e = store.find(guid);
+  if (!e) {
+    store.entries.push_back(PrivateDataEntry{});
+    e = &store.entries.back();
+    e->guid = guid;
+  } else {
+    PrivateDataStore::releaseEntry(*e);
+    e->guid = guid;
+  }
+  e->bytes.swap(payload);
+  e->iface = nullptr;
+  return S_OK;
+}
+
+inline HRESULT privateDataSetInterface(PrivateDataStore &store, const Guid &guid,
+                                       const void *iface) {
+  if (!iface) {
+    store.erase(guid);
+    return S_OK;
+  }
+  using AddRefFn = ULONG(OV_STDCALL *)(void *);
+  auto *unk = const_cast<void *>(iface);
+  auto *vt = *reinterpret_cast<void ***>(unk);
+  PrivateDataEntry *e = store.find(guid);
+  if (!e) store.entries.reserve(store.entries.size() + 1); // keep push_back non-throwing after AddRef
+  reinterpret_cast<AddRefFn>(vt[1])(unk);
+  if (!e) {
+    store.entries.push_back(PrivateDataEntry{});
+    e = &store.entries.back();
+    e->guid = guid;
+  } else {
+    PrivateDataStore::releaseEntry(*e);
+    e->guid = guid;
+  }
+  e->iface = unk;
+  e->bytes.clear();
+  return S_OK;
+}
+
+inline HRESULT privateDataGet(const PrivateDataStore &store, const Guid &guid, UINT *dataSize,
+                              void *data) {
+  if (!dataSize) return E_INVALIDARG;
+  const PrivateDataEntry *e = store.find(guid);
+  if (!e) return E_FAIL;
+  if (e->iface) return E_FAIL; // interface-stored data not readable as raw bytes
+  const UINT size = static_cast<UINT>(e->bytes.size());
+  if (!data) {
+    *dataSize = size;
+    return S_OK;
+  }
+  if (*dataSize < size) {
+    *dataSize = size;
+    return E_INVALIDARG;
+  }
+  std::memcpy(data, e->bytes.data(), size);
+  *dataSize = size;
+  return S_OK;
+}
+
 struct Device;
 struct Resource;
 struct DescriptorHeap;
@@ -235,6 +350,7 @@ struct Device {
   std::vector<std::weak_ptr<Resource>> resources;
   std::vector<std::weak_ptr<DescriptorHeap>> heaps;
   std::shared_ptr<Device> keeper;
+  PrivateDataStore privateData;
 };
 
 struct Resource {
@@ -634,6 +750,22 @@ ULONG OV_STDCALL deviceAddRef(void *face) {
 }
 
 ULONG OV_STDCALL deviceRelease(void *face) { return release(as<Device>(face, &Device::vtbl)); }
+
+HRESULT OV_STDCALL deviceGetPrivateData(void *face, const Guid &guid, UINT *dataSize, void *data) {
+  Device *device = as<Device>(face, &Device::vtbl);
+  return device ? privateDataGet(device->privateData, guid, dataSize, data) : E_INVALIDARG;
+}
+
+HRESULT OV_STDCALL deviceSetPrivateData(void *face, const Guid &guid, UINT dataSize,
+                                        const void *data) {
+  Device *device = as<Device>(face, &Device::vtbl);
+  return device ? privateDataSet(device->privateData, guid, dataSize, data) : E_INVALIDARG;
+}
+
+HRESULT OV_STDCALL deviceSetPrivateDataInterface(void *face, const Guid &guid, const void *iface) {
+  Device *device = as<Device>(face, &Device::vtbl);
+  return device ? privateDataSetInterface(device->privateData, guid, iface) : E_INVALIDARG;
+}
 
 UINT OV_STDCALL deviceGetNodeCount(void *) { return 1; }
 
@@ -1847,6 +1979,10 @@ void initVtables() {
   set<0>(Device::vtbl, deviceQuery);
   set<1>(Device::vtbl, deviceAddRef);
   set<2>(Device::vtbl, deviceRelease);
+  set<3>(Device::vtbl, deviceGetPrivateData);
+  set<4>(Device::vtbl, deviceSetPrivateData);
+  set<5>(Device::vtbl, deviceSetPrivateDataInterface);
+  // Slot 6 (SetName) stays an arity-correct E_NOTIMPL stub.
   set<7>(Device::vtbl, deviceGetNodeCount);
   set<8>(Device::vtbl, deviceCreateQueue);
   set<9>(Device::vtbl, deviceCreateAllocator);

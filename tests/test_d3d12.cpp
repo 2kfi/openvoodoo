@@ -58,6 +58,34 @@ template <typename Fn> Fn method(void *face, size_t slot) {
 using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
 using Ref = ov::ULONG (*)(void *);
 using NoArgs = ov::HRESULT (*)(void *);
+using GetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, ov::UINT *, void *);
+using SetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, ov::UINT, const void *);
+using SetPrivateDataInterface = ov::HRESULT (*)(void *, const ov::Guid &, const void *);
+
+ov::ULONG OV_STDCALL fakeAddRef(void *object);
+ov::ULONG OV_STDCALL fakeRelease(void *object);
+
+// Minimal IUnknown-shaped interface: the shim calls vtable slots 1 and 2.
+struct FakeUnknown {
+  using Fn = void (*)();
+  Fn *vtbl;
+  ov::ULONG refs = 1;
+  Fn table[3];
+
+  FakeUnknown() : vtbl(table) {
+    table[0] = nullptr;
+    table[1] = reinterpret_cast<Fn>(&fakeAddRef);
+    table[2] = reinterpret_cast<Fn>(&fakeRelease);
+  }
+};
+
+ov::ULONG OV_STDCALL fakeAddRef(void *object) {
+  return ++static_cast<FakeUnknown *>(object)->refs;
+}
+
+ov::ULONG OV_STDCALL fakeRelease(void *object) {
+  return --static_cast<FakeUnknown *>(object)->refs;
+}
 
 class FakeBackend final : public ov::Backend {
 public:
@@ -357,8 +385,8 @@ void testLayoutAndArity() {
     return fn(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
               nullptr, nullptr);
   };
-  const size_t deviceImplemented[] = {0,  1,  2,  7,  8,  9,  10, 12, 14, 15, 16, 17,
-                                      18, 19, 20, 21, 22, 23, 24, 27, 28, 36, 39};
+  const size_t deviceImplemented[] = {0,  1,  2,  3,  4,  5,  7,  8,  9, 10, 12, 14, 15,
+                                      16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 28, 36, 39};
   for (size_t slot = 0; slot < 44; ++slot) {
     bool implemented = false;
     for (size_t index : deviceImplemented)
@@ -368,7 +396,95 @@ void testLayoutAndArity() {
       CHECK(callStub(device, slot) == ov::E_NOTIMPL);
   }
   CHECK(method<NoArgs>(device, 37)(device) == ov::E_NOTIMPL);
+  const ov::d3d12::Vtbl *deviceVtbl = ov::d3d12::vtblFor(ov::d3d12::ObjectKind::Device);
+  CHECK(deviceVtbl != nullptr);
+  CHECK((*deviceVtbl)[6] == ov::compat::stubFor(1)); // slot 6 SetName is still a stub
+  using SetNameStub = ov::HRESULT (*)(void *, const void *);
+  CHECK(method<SetNameStub>(device, 6)(device, nullptr) == ov::E_NOTIMPL);
   CHECK(method<Ref>(device, 2)(device) == 0);
+}
+
+void testDevicePrivateData() {
+  const ov::d3d12::Vtbl *vtbl = ov::d3d12::vtblFor(ov::d3d12::ObjectKind::Device);
+  CHECK(vtbl != nullptr);
+  CHECK((*vtbl)[3] != nullptr && (*vtbl)[4] != nullptr && (*vtbl)[5] != nullptr);
+  size_t arityCount = 0;
+  const int *arity = ov::d3d12::arityTable(ov::d3d12::ObjectKind::Device, &arityCount);
+  CHECK(arity != nullptr && arityCount == 44);
+  CHECK(arity[3] == 3 && arity[4] == 3 && arity[5] == 2 && arity[6] == 1);
+
+  void *device = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &device) ==
+        ov::S_OK);
+  CHECK(device != nullptr);
+  const auto get = method<GetPrivateData>(device, 3);
+  const auto set = method<SetPrivateData>(device, 4);
+  const auto setInterface = method<SetPrivateDataInterface>(device, 5);
+
+  const ov::Guid tag = {0x11111111, 0x2222, 0x3333, {1, 2, 3, 4, 5, 6, 7, 8}};
+  const ov::Guid absentTag = {0x99999999, 0xaaaa, 0xbbbb, {9, 8, 7, 6, 5, 4, 3, 2}};
+  const ov::u8 payload[5] = {1, 2, 3, 4, 5};
+
+  ov::UINT size = 0;
+  CHECK(get(device, absentTag, &size, nullptr) == ov::E_FAIL);
+
+  CHECK(set(device, tag, sizeof(payload), payload) == ov::S_OK);
+  size = 0;
+  CHECK(get(device, tag, &size, nullptr) == ov::S_OK && size == sizeof(payload));
+  ov::u8 out[sizeof(payload)] = {};
+  size = sizeof(out);
+  CHECK(get(device, tag, &size, out) == ov::S_OK);
+  CHECK(size == sizeof(payload) && std::memcmp(out, payload, sizeof(payload)) == 0);
+
+  ov::u8 small[2] = {0xaa, 0xbb};
+  size = sizeof(small);
+  CHECK(get(device, tag, &size, small) == ov::E_INVALIDARG);
+  CHECK(size == sizeof(payload) && small[0] == 0xaa && small[1] == 0xbb);
+
+  const ov::u8 replacement[3] = {9, 8, 7};
+  CHECK(set(device, tag, sizeof(replacement), replacement) == ov::S_OK);
+  ov::u8 out2[sizeof(replacement)] = {};
+  size = sizeof(out2);
+  CHECK(get(device, tag, &size, out2) == ov::S_OK && size == sizeof(replacement));
+  CHECK(std::memcmp(out2, replacement, sizeof(replacement)) == 0);
+
+  CHECK(set(device, tag, 0, nullptr) == ov::S_OK);
+  size = 123;
+  CHECK(get(device, tag, &size, nullptr) == ov::E_FAIL);
+  CHECK(set(device, absentTag, 1, nullptr) == ov::E_INVALIDARG);
+  CHECK(set(device, absentTag, 0, payload) == ov::E_INVALIDARG);
+  CHECK(get(device, tag, nullptr, out) == ov::E_INVALIDARG);
+  CHECK(get(device, tag, nullptr, nullptr) == ov::E_INVALIDARG);
+
+  FakeUnknown first;
+  CHECK(setInterface(device, tag, &first) == ov::S_OK);
+  CHECK(first.refs == 2);
+  size = 0;
+  CHECK(get(device, tag, &size, nullptr) == ov::E_FAIL); // interface is not readable as bytes
+  FakeUnknown second;
+  CHECK(setInterface(device, tag, &second) == ov::S_OK);
+  CHECK(first.refs == 1 && second.refs == 2);
+  CHECK(setInterface(device, tag, nullptr) == ov::S_OK);
+  CHECK(second.refs == 1);
+  CHECK(setInterface(device, tag, &second) == ov::S_OK);
+  CHECK(second.refs == 2);
+  CHECK(set(device, tag, sizeof(payload), payload) == ov::S_OK);
+  CHECK(second.refs == 1);
+  CHECK(setInterface(device, tag, &second) == ov::S_OK);
+  CHECK(second.refs == 2);
+  CHECK(set(device, tag, 0, nullptr) == ov::S_OK);
+  CHECK(second.refs == 1);
+  CHECK(setInterface(device, absentTag, nullptr) == ov::S_OK);
+  CHECK(method<Ref>(device, 2)(device) == 0);
+
+  void *owner = nullptr;
+  CHECK(ov::D3D12CreateDevice(nullptr, A::D3D12_SDK_VERSION, A::IID_ID3D12Device, &owner) ==
+        ov::S_OK);
+  FakeUnknown held;
+  CHECK(method<SetPrivateDataInterface>(owner, 5)(owner, tag, &held) == ov::S_OK);
+  CHECK(held.refs == 2);
+  CHECK(method<Ref>(owner, 2)(owner) == 0); // final release destroys the device and its store
+  CHECK(held.refs == 1);
 }
 
 void testResourceLifecycle() {
@@ -944,6 +1060,7 @@ void testUnmangledExports() {
 
 int main() {
   testLayoutAndArity();
+  testDevicePrivateData();
   testResourceLifecycle();
   testCommandReplay();
   testStateRoundTrip();
