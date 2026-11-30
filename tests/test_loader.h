@@ -19,16 +19,21 @@ namespace ovtest {
 // exists: never call through the returned module on Windows.
 inline bool hasExport(const char *name) {
 #if defined(_WIN32)
-  void *module = GetModuleHandleA("libopenvoodoo.dll");
-  bool loaded = false;
-  if (!module) {
-    module = LoadLibraryA("libopenvoodoo.dll");
-    loaded = true;
+  // MSVC emits openvoodoo.dll; MinGW emits libopenvoodoo.dll.
+  for (const char *dll : {"openvoodoo.dll", "libopenvoodoo.dll"}) {
+    void *module = GetModuleHandleA(dll);
+    bool loaded = false;
+    if (!module) {
+      module = LoadLibraryA(dll);
+      loaded = true;
+    }
+    const bool found = module && GetProcAddress(module, name) != nullptr;
+    if (loaded && module)
+      FreeLibrary(module);
+    if (found)
+      return true;
   }
-  const bool found = module && GetProcAddress(module, name) != nullptr;
-  if (loaded && module)
-    FreeLibrary(module);
-  return found;
+  return false;
 #else
   // Tests execute static ov_core; look up the shared library for export checks.
   void *module = dlopen("./libopenvoodoo.so", RTLD_NOW | RTLD_LOCAL);

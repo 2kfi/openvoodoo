@@ -14,6 +14,10 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(WIN32)
   add_compile_definitions(NOMINMAX=1)
 endif()
+if(MSVC)
+  # ICF would merge distinct COM stubs that share a body, breaking vtable identity checks.
+  add_link_options(/OPT:NOICF)
+endif()
 
 set(OV_WARNING_FLAGS
   $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-Wall>
