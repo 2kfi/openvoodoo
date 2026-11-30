@@ -19,11 +19,11 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | Direct3D 9 | 189 | 1 | 190 | 84 | 23 | 83 | 0 |
 | Direct3D 10 | 201 | 2 | 203 | 98 | 26 | 75 | 4 |
 | Direct3D 11 | 289 | 2 | 291 | 134 | 34 | 119 | 4 |
-| Direct3D 12 | 207 | 2 | 209 | 85 | 19 | 84 | 21 |
+| Direct3D 12 | 207 | 2 | 209 | 88 | 19 | 81 | 21 |
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **702** | **282** | **424** | **29** |
+| **Total** | **1304** | **133** | **1437** | **705** | **282** | **421** | **29** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the CPU-side draw shim methods from `7e28ea3` are reflected below, with notes from `docs/FEATURE_MATRIX_DRAW.md`. Evidence line numbers are approximate historical pointers.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
@@ -1321,7 +1321,7 @@ D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV
 | Direct3D 11 | `D3D11CreateDevice` | Approximated | `src/d3d11.cpp:822` `D3D11CreateDevice` | Creates shim device/context; adapter and driver type ignored |
 | Direct3D 11 | `D3D11CreateDeviceAndSwapChain` | Approximated | `src/d3d11.cpp:848` `D3D11CreateDeviceAndSwapChain` | Creates shim device/context/swapchain; WSI arguments ignored |
 ## Direct3D 12 — merged
-Source: `src/d3d12.cpp`; per-API notes: `docs/FEATURE_MATRIX_D3D12.md`. Fences, heaps, query heaps and root signatures are CPU-side objects; descriptor heaps accept four heap types as CPU-token heaps with shim (not driver) increments; no GPU timeline, GPU-visible descriptor or swapchain is fabricated.
+Source: `src/d3d12.cpp`; per-API notes: `docs/FEATURE_MATRIX_D3D12.md`. Device slots 3-5 implement CPU-side GUID-keyed private data; slot 6 `SetName` remains an arity-correct stub. Fences, heaps, query heaps and root signatures are CPU-side objects; descriptor heaps accept four heap types as CPU-token heaps with shim (not driver) increments; no GPU timeline, GPU-visible descriptor or swapchain is fabricated.
 D3D12 device, command queue, allocator, graphics command list, descriptor heap, resource and debug vtables. Commands replay through the software rasterizer; no GPU queue is present.
 ### ID3D12Device
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -1329,9 +1329,9 @@ D3D12 device, command queue, allocator, graphics command list, descriptor heap, 
 | D3D12 device | 0 | `QueryInterface` | Implemented | `src/d3d12.cpp:613` `deviceQuery` | COM identity; supported IIDs share one refcount |
 | D3D12 device | 1 | `AddRef` | Implemented | `src/d3d12.cpp:581` `deviceAddRef` | Shared shim refcount |
 | D3D12 device | 2 | `Release` | Implemented | `src/d3d12.cpp:623` `deviceRelease` | Shared shim refcount |
-| D3D12 device | 3 | `GetPrivateData` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D12 device | 4 | `SetPrivateData` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| D3D12 device | 5 | `SetPrivateDataInterface` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| D3D12 device | 3 | `GetPrivateData` | Implemented | `src/d3d12.cpp:754` `deviceGetPrivateData` | Reads GUID-keyed CPU shim bytes; null data queries size |
+| D3D12 device | 4 | `SetPrivateData` | Implemented | `src/d3d12.cpp:760` `deviceSetPrivateData` | Copies bytes or clears the entry for null data with size 0 |
+| D3D12 device | 5 | `SetPrivateDataInterface` | Implemented | `src/d3d12.cpp:767` `deviceSetPrivateDataInterface` | Stores an AddRef'd shim interface or clears the entry |
 | D3D12 device | 6 | `SetName` | Unsupported | `src/d3d12.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | D3D12 device | 7 | `GetNodeCount` | Approximated | `src/d3d12.cpp:625` `deviceGetNodeCount` | Fixed one-node topology value |
 | D3D12 device | 8 | `CreateCommandQueue` | Implemented | `src/d3d12.cpp:636` `deviceCreateQueue` | Creates a software command queue |
