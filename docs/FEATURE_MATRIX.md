@@ -15,7 +15,7 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | DirectDraw | 195 | 3 | 198 | 82 | 97 | 19 | 0 |
 | Direct3D 7 | 66 | 1 | 67 | 43 | 16 | 8 | 0 |
-| Direct3D 8 | 157 | 1 | 158 | 85 | 34 | 39 | 0 |
+| Direct3D 8 | 157 | 1 | 158 | 91 | 34 | 33 | 0 |
 | Direct3D 9 | 189 | 1 | 190 | 84 | 23 | 83 | 0 |
 | Direct3D 10 | 201 | 2 | 203 | 98 | 26 | 75 | 4 |
 | Direct3D 11 | 289 | 2 | 291 | 134 | 34 | 119 | 4 |
@@ -23,7 +23,7 @@ No dgVoodoo2 equivalence is claimed. Binary layout, method order and arity were 
 | Glide | 0 | 62 | 62 | 26 | 33 | 3 | 0 |
 | C ABI | 0 | 29 | 29 | 29 | 0 | 0 | 0 |
 | Rust wrapper | 0 | 30 | 30 | 30 | 0 | 0 | 0 |
-| **Total** | **1304** | **133** | **1437** | **696** | **282** | **430** | **29** |
+| **Total** | **1304** | **133** | **1437** | **702** | **282** | **424** | **29** |
 ## DirectDraw — merged
 DirectDraw landed at `5b76d01`; the CPU-side draw shim methods from `7e28ea3` are reflected below, with notes from `docs/FEATURE_MATRIX_DRAW.md`. Evidence line numbers are approximate historical pointers.
 DirectDraw 1/2/3/4/7 use separate object vtables with version-correct arities. There is no distinct DirectDraw5 IID or vtable in the installed headers or local ABI: callers use the 28-slot IDirectDraw4 table, so the IDirectDraw4 rows above are the DDraw5 surface as well. The shim exposes one 49-slot IDirectDrawSurface7-style surface table for all surface versions; separate DDraw1-4 surface and palette interfaces are not provided. DDraw5 needs no separate rows because no separate vtable exists in source.
@@ -345,16 +345,16 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 object | 2 | `Release` | Implemented | `src/d3d.cpp:177` `d3dRelease` | Shared software refcount |
 | Direct3D 8 object | 3 | `RegisterSoftwareDevice` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | Direct3D 8 object | 4 | `GetAdapterCount` | Approximated | `src/d3d.cpp:185` `d3dAdapterCount` | Reports one adapter |
-| Direct3D 8 object | 5 | `GetAdapterIdentifier` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 object | 6 | `GetAdapterModeCount` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 object | 7 | `EnumAdapterModes` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 object | 5 | `GetAdapterIdentifier` | Implemented | `src/d3d.cpp:1350` `d3d8AdapterIdentifier` | Returns one zeroed software adapter identity; no driver/GPU query |
+| Direct3D 8 object | 6 | `GetAdapterModeCount` | Implemented | `src/d3d.cpp:1363` `d3d8AdapterModeCount` | Reports one fixed mode for adapter 0 |
+| Direct3D 8 object | 7 | `EnumAdapterModes` | Implemented | `src/d3d.cpp:1366` `d3d8EnumAdapterModes` | Copies the fixed 640x480@60 A8R8G8B8 mode; invalid inputs leave output untouched |
 | Direct3D 8 object | 8 | `GetAdapterDisplayMode` | Approximated | `src/d3d.cpp:187` `d3dDisplayMode` | Fixed software display mode |
 | Direct3D 8 object | 9 | `CheckDeviceType` | Approximated | `src/d3d.cpp:194` `d3dCheck` | Always succeeds without real format/type validation |
 | Direct3D 8 object | 10 | `CheckDeviceFormat` | Approximated | `src/d3d.cpp:195` `d3dCheckFormat` | Always succeeds without real format/type validation |
-| Direct3D 8 object | 11 | `CheckDeviceMultiSampleType` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
-| Direct3D 8 object | 12 | `CheckDepthStencilMatch` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 object | 11 | `CheckDeviceMultiSampleType` | Implemented | `src/d3d.cpp:1377` `d3d8CheckDeviceMultiSampleType` | Accepts only A8R8G8B8/X8R8G8B8 with multisample none; no quality output in D3D8 |
+| Direct3D 8 object | 12 | `CheckDepthStencilMatch` | Implemented | `src/d3d.cpp:1386` `d3d8CheckDepthStencilMatch` | Reports no selectable D3D depth-stencil format |
 | Direct3D 8 object | 13 | `GetDeviceCaps` | Approximated | `src/d3d.cpp:207` `d3dGetCaps` | Zeroed caps prefix |
-| Direct3D 8 object | 14 | `GetAdapterMonitor` | Unsupported | `src/d3d.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| Direct3D 8 object | 14 | `GetAdapterMonitor` | Implemented | `src/d3d.cpp:1394` `d3d8AdapterMonitor` | Always returns nullptr; no monitor handle exists in the shim |
 | Direct3D 8 object | 15 | `CreateDevice` | Implemented | `src/d3d.cpp:1407` `d3dCreateDevice89` | d3dCreateDevice89 builds the version-8 vtable and software backend |
 ### IDirect3DDevice8
 | API/interface | Slot | Method | Status | Evidence | Gap note |
@@ -509,6 +509,7 @@ D3D8 object, 97-slot device, texture, texture-surface and vertex-buffer vtables.
 | Direct3D 8 vertex buffers | 11 | `Lock` | Implemented | `src/d3d.cpp:1319` `bufferLock89` | Locks vertex-buffer bytes |
 | Direct3D 8 vertex buffers | 12 | `Unlock` | Implemented | `src/d3d.cpp:6246` `bufferUnlock8` | Uploads the software buffer through the backend |
 | Direct3D 8 vertex buffers | 13 | `GetDesc` | Implemented | `src/d3d.cpp:6247` `bufferGetDesc8` | Returns stored format, type, size and FVF |
+Source: `src/d3d.cpp`; per-API notes: `docs/FEATURE_MATRIX_D3D8.md`. D3D8 adapter, mode, multisample, depth-stencil and monitor queries answer from a fixed software configuration; no driver, GPU, monitor or WSI is queried, and `GetAdapterMonitor` returns `nullptr`. The `D3DADAPTER_IDENTIFIER8` mirror matches the x86_64 SDK layout.
 ### Exports
 | API/interface | Method/slot | Status | Evidence | Gap note |
 | --- | --- | --- | --- | --- |
