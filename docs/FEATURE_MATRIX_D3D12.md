@@ -63,6 +63,14 @@ Additional interfaces created by this shim follow the same rule:
 - Synchronization: fence value get/signal and queue signal/wait use a mutex and
   condition variable. This is CPU-side synchronization only; it does not model a
   GPU timeline.
+- Device private data: `ID3D12Device` slots 3-5 are a CPU-side GUID-keyed shim
+  store on the device object. Slot 3 `GetPrivateData` reads copied bytes, queries
+  the required size with null data, and reports absent tags and interface-as-bytes
+  reads as `E_FAIL`; slot 4 `SetPrivateData` copies bytes or clears the tag for
+  null data with size 0; slot 5 `SetPrivateDataInterface` stores an AddRef'd
+  `IUnknown`-shaped interface, released on replacement, clear or device
+  destruction. This is shim storage only: no backend, driver, debug-layer or WSI
+  private data is claimed. Slot 6 `SetName` is not implemented here.
 - Debug: `ID3D12Debug::EnableDebugLayer` is accepted (no layer is loaded).
 - Present: the internal `ov::d3d12::presentSurface` helper uploads the surface
   and calls `Backend::present` only when a Vulkan backend is available and
@@ -77,7 +85,7 @@ Slots are zero-based. All of these keep their exact vtable arity and return
 
 | Interface | Slots | Notes |
 | --- | --- | --- |
-| `ID3D12Device` | 3-6, 11, 13, 25-26, 29-35, 37-38, 40-43 | Private data/name, compute PSO, feature support, custom heaps, placed/reserved/shared resources, residency, event markers, tiling, adapter LUID, stable power, command signatures. |
+| `ID3D12Device` | 6, 11, 13, 25-26, 29-35, 37-38, 40-43 | `SetName` only (slots 3-5 private data are implemented), compute PSO, feature support, custom heaps, placed/reserved/shared resources, residency, event markers, tiling, adapter LUID, stable power, command signatures. |
 | `ID3D12Resource` | 3-6, 12-14 | Private data/name, subresource read/write, heap properties. |
 | `ID3D12DescriptorHeap` | 3-6 | Private data/name. |
 | `ID3D12CommandAllocator` | 3-7 | Private data/name, `GetDevice`. |
@@ -88,6 +96,9 @@ Slots are zero-based. All of these keep their exact vtable arity and return
 | `ID3D12Fence` | 3-7, 9 | Private data/name, event signaling (`SetEventOnCompletion`). |
 | `ID3D12QueryHeap` | 3-7 | Private data/name. |
 | `ID3D12Heap` | 3-8 | Private data/name, `GetDesc`. |
+
+Slot 6 (`SetName`) stays an arity-correct stub returning `E_NOTIMPL`; no name
+string is stored or forwarded.
 
 Explicit no-ops (documented, not silent): resource barriers and discard; debug
 layer enable; blend factor and stencil reference are recorded but the backend
@@ -123,7 +134,10 @@ matrix).
 field offsets, resource lifecycle, command replay pixels, backend state
 round-trip through a directly constructed `FakeBackend`, real factory fallback,
 present path selection (software rejected, Vulkan accepted via direct
-injection), unmangled export lookup, SDK-derived root/wiring checks for
+injection), device private-data slots 3-5 (byte copy, size query, short buffer,
+clear, absent tag, invalid combinations, interface refcounts and release on
+device destruction) with slot 6 asserted to remain a stub, unmangled export
+lookup, SDK-derived root/wiring checks for
 device slots 25/26 and command-list slots 29-33 (including live calls to slots
 31 and 33), and descriptor heap type coverage (all four types, uniform nonzero
 increments, shader-visible acceptance, invalid type/flag rejection, incremented
