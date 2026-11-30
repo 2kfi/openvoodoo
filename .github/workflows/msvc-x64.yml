@@ -1,0 +1,50 @@
+name: MSVC x64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  msvc-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Show actual compiler
+        shell: cmd
+        run: |
+          where cl
+          cl /Bv
+
+      - name: Configure
+        shell: cmd
+        run: cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        shell: cmd
+        run: cmake --build build-msvc --config Release --parallel
+
+      - name: Test
+        shell: cmd
+        run: ctest --test-dir build-msvc -C Release --output-on-failure
+
+      - name: Rust MSVC build
+        shell: cmd
+        run: cargo build --release --manifest-path rust/Cargo.toml
+
+      - name: Upload MSVC binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: openvoodoo-msvc-x64
+          path: |
+            build-msvc/Release/openvoodoo.dll
+            build-msvc/Release/ov_control_panel.exe
+          if-no-files-found: error
