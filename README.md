@@ -1,6 +1,12 @@
 # OpenVoodoo
 
-OpenVoodoo is a small clean-room compatibility layer with the API surface of dgVoodoo2: DirectDraw, Direct3D 7/8/9, D3D10/11/12 output shims, Glide 2.x/3.x, configuration, a stable C ABI, and a Rust wrapper. It builds as a C++17 static library and shared library. It is not dgVoodoo2 and makes no equivalence claim.
+<p align="center">
+  <img src="assets/brand/logo-horizontal.svg" alt="OpenVoodoo" width="420">
+</p>
+
+<p align="center"><strong>An open compatibility layer for legacy graphics APIs.</strong><br>Legacy graphics. Open by design.</p>
+
+OpenVoodoo is an open compatibility layer for legacy graphics APIs. This tree is a small clean-room implementation with an API surface that includes DirectDraw, Direct3D 7/8/9, D3D10/11/12 output shims, Glide 2.x/3.x, configuration, a stable C ABI, and a Rust wrapper. It builds as a C++17 static library and shared library. It is not dgVoodoo2 and makes no equivalence claim.
 
 Wine headers and upstream dgVoodoo2 were used as ABI and signature references only. No upstream source code is included. Public Khronos Vulkan ABI declarations and constants in `include/ov/backend_vulkan_abi.h` are used as ABI facts only; no Khronos implementation code was copied, and no additional license claim is made.
 

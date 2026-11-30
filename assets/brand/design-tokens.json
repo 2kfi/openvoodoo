@@ -1,0 +1,40 @@
+{
+  "color": {
+    "ov-bg": "#0B1018",
+    "ov-surface": "#141D2A",
+    "ov-surface-raised": "#1B2838",
+    "ov-border": "#2A394B",
+    "ov-text": "#EDF3FA",
+    "ov-text-muted": "#A6B4C5",
+    "ov-cyan": "#59D6F5",
+    "ov-blue": "#568CFA",
+    "ov-violet": "#9885F5",
+    "ov-amber": "#F2B866",
+    "ov-green": "#78CDAA",
+    "ov-red": "#F07878",
+    "ov-light-bg": "#F3F6FA",
+    "ov-light-surface": "#FFFFFF",
+    "ov-light-surface-raised": "#EAF0F6",
+    "ov-light-border": "#D5DEE8",
+    "ov-light-text": "#172230",
+    "ov-light-text-muted": "#526274"
+  },
+  "font": {
+    "ui": "Inter, 'Segoe UI', system-ui, -apple-system, sans-serif",
+    "mono": "'IBM Plex Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace"
+  },
+  "space": {
+    "1": "4px",
+    "2": "8px",
+    "3": "12px",
+    "4": "16px",
+    "6": "24px",
+    "8": "32px",
+    "10": "40px",
+    "12": "48px"
+  },
+  "radius": {
+    "control": "8px",
+    "panel": "12px"
+  }
+}

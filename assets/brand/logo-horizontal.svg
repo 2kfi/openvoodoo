@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 396 96" width="792" height="192" role="img" aria-labelledby="title">
+  <title id="title">OpenVoodoo</title>
+  <g transform="translate(8 12) scale(1.125)">
+    <g fill="none" stroke="#EDF3FA" stroke-width="6" stroke-linecap="square" stroke-linejoin="miter">
+      <path d="M11 32V11h21"/>
+      <path d="M53 32V11H32"/>
+      <path d="M53 32v21H32"/>
+      <path d="M11 32v21h21"/>
+    </g>
+    <path d="M18 21h6v6h6v6h4v-6h6v-6h6" fill="none" stroke="#59D6F5" stroke-width="6" stroke-linecap="square" stroke-linejoin="miter"/>
+    <rect x="22" y="46" width="20" height="4" fill="#568CFA"/>
+  </g>
+  <text x="104" y="62" fill="#EDF3FA" font-family="Inter, 'Segoe UI', 'Noto Sans', system-ui, sans-serif" font-size="46" font-weight="700" letter-spacing="-0.8">OpenVoodoo</text>
+</svg>

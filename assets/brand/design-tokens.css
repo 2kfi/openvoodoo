@@ -1,0 +1,36 @@
+:root {
+  --ov-bg: #0B1018;
+  --ov-surface: #141D2A;
+  --ov-surface-raised: #1B2838;
+  --ov-border: #2A394B;
+  --ov-text: #EDF3FA;
+  --ov-text-muted: #A6B4C5;
+  --ov-cyan: #59D6F5;
+  --ov-blue: #568CFA;
+  --ov-violet: #9885F5;
+  --ov-amber: #F2B866;
+  --ov-green: #78CDAA;
+  --ov-red: #F07878;
+
+  --ov-light-bg: #F3F6FA;
+  --ov-light-surface: #FFFFFF;
+  --ov-light-surface-raised: #EAF0F6;
+  --ov-light-border: #D5DEE8;
+  --ov-light-text: #172230;
+  --ov-light-text-muted: #526274;
+
+  --ov-font-ui: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  --ov-font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  --ov-space-1: 4px;
+  --ov-space-2: 8px;
+  --ov-space-3: 12px;
+  --ov-space-4: 16px;
+  --ov-space-6: 24px;
+  --ov-space-8: 32px;
+  --ov-space-10: 40px;
+  --ov-space-12: 48px;
+
+  --ov-radius-control: 8px;
+  --ov-radius-panel: 12px;
+}
