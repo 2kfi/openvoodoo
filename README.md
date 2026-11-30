@@ -27,7 +27,7 @@ cmake --build build-msvc --config Release
 ctest --test-dir build-msvc -C Release --output-on-failure
 ```
 
-Native Windows/MSVC compilation and execution were not performed in this Linux environment; the local Windows gate is MinGW x64 PE export inspection only. No runtime or GPU validation is claimed.
+MSVC x64 compile, link, all 13 CTest tests, and `cargo build --release` are verified in GitHub Actions (`windows-latest`) with `cl.exe` 19.52 and `link.exe` 14.52. The CI job uses Ninja with `cl.exe`; the Visual Studio generator above is for local VS 2022 installations. No Windows runtime or GPU validation is claimed.
 
 ## Usage
 
