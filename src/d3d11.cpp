@@ -639,6 +639,7 @@ struct DeviceObject {
   PrivateData privateData;
   u32 flags = 0;
   u32 level = abi11::D3D_FEATURE_LEVEL_11_0;
+  u32 exceptionMode = 0;
   ContextObject *context = nullptr;
   std::unique_ptr<Backend> backend;
   bool localBackend = false;
@@ -1044,6 +1045,17 @@ HRESULT OV_STDCALL deviceCheckMultisampleQualityLevels(void *, u32 format, u32 s
 
 u32 OV_STDCALL deviceGetFeatureLevel(void *face) { return asDevice(face)->level; }
 u32 OV_STDCALL deviceGetCreationFlags(void *face) { return asDevice(face)->flags; }
+
+// The MinGW-w64 header defines no exception flags, so only the zero mode is accepted.
+HRESULT OV_STDCALL deviceSetExceptionMode(void *face, u32 raiseFlags) {
+  if (raiseFlags)
+    return E_INVALIDARG;
+  asDevice(face)->exceptionMode = 0;
+  return S_OK;
+}
+
+u32 OV_STDCALL deviceGetExceptionMode(void *face) { return asDevice(face)->exceptionMode; }
+
 HRESULT OV_STDCALL deviceGetDeviceRemovedReason(void *) { return S_OK; }
 
 HRESULT OV_STDCALL deviceGetImmediateContext(void *face, void **result) {
@@ -1875,6 +1887,8 @@ void initVtables() {
   set<38>(DeviceObject::vtbl, deviceGetCreationFlags);
   set<39>(DeviceObject::vtbl, deviceGetDeviceRemovedReason);
   set<40>(DeviceObject::vtbl, deviceGetImmediateContext);
+  set<41>(DeviceObject::vtbl, deviceSetExceptionMode);
+  set<42>(DeviceObject::vtbl, deviceGetExceptionMode);
 
   fillStubs(ContextObject::vtbl, contextArity, 115);
   set<0>(ContextObject::vtbl, contextQuery);

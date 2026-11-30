@@ -329,6 +329,7 @@ using CreateShader = ov::HRESULT (*)(void *, const void *, size_t, void *, void 
 using CreateQuery = ov::HRESULT (*)(void *, const void *, void **);
 using CheckMsaa = ov::HRESULT (*)(void *, u32, u32, u32 *);
 using GetU32 = u32 (*)(void *);
+using SetExceptionMode = ov::HRESULT (*)(void *, u32);
 using GetType = ov::HRESULT (*)(void *, u32 *);
 using BufferDescFn = ov::HRESULT (*)(void *, A::BufferDesc *);
 using TextureDescFn = ov::HRESULT (*)(void *, A::Texture2DDesc *);
@@ -598,6 +599,44 @@ void testHardwareResourcesAndState() {
   assert(method<Ref>(texture, 2)(texture) == 0);
   assert(method<Ref>(indexBuffer, 2)(indexBuffer) == 0);
   assert(method<Ref>(vertexBuffer, 2)(vertexBuffer) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+void testDeviceExceptionMode() {
+  injectBackend(TestMode::HardwareBackend);
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  const u32 creationFlags = A::D3D11_CREATE_DEVICE_SINGLETHREADED;
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, creationFlags, levels, 1,
+                               A::D3D11_SDK_VERSION, &device, &level, &context) == ov::S_OK);
+
+  auto **table = *reinterpret_cast<void ***>(device);
+  assert(table[41] != nullptr && table[42] != nullptr);
+  assertVtable(device, 43);
+  assert(table[43] == nullptr); // device vtable still ends at 43 slots
+
+  const auto setExceptionMode = method<SetExceptionMode>(device, 41);
+  const auto getExceptionMode = method<GetU32>(device, 42);
+  const auto getCreationFlags = method<GetU32>(device, 38);
+  const auto getFeatureLevel = method<GetU32>(device, 37);
+
+  assert(getCreationFlags(device) == creationFlags);
+  assert(getFeatureLevel(device) == A::D3D_FEATURE_LEVEL_11_0);
+  assert(getExceptionMode(device) == 0);
+
+  assert(setExceptionMode(device, 0) == ov::S_OK);
+  assert(getExceptionMode(device) == 0);
+  assert(setExceptionMode(device, 1) == ov::E_INVALIDARG);
+  assert(getExceptionMode(device) == 0);
+  assert(setExceptionMode(device, 0xffffffffu) == ov::E_INVALIDARG);
+  assert(getExceptionMode(device) == 0);
+  assert(getCreationFlags(device) == creationFlags);
+  assert(getFeatureLevel(device) == A::D3D_FEATURE_LEVEL_11_0);
+  assert(level == A::D3D_FEATURE_LEVEL_11_0);
+
   assert(method<Ref>(context, 2)(context) == 0);
   assert(method<Ref>(device, 2)(device) == 0);
 }
@@ -1233,6 +1272,7 @@ void testProductionFactorySelection() {
 int main() {
   testAbiAndExports();
   testHardwareResourcesAndState();
+  testDeviceExceptionMode();
   testPrivateData(); // CPU-side shim store, not backend/driver private data
   testHardwarePresentPath();
   testSoftwareFallbackPixels();

@@ -62,7 +62,7 @@ below.
 
 ## Implemented vtable slots
 
-- Device: 0-3, 5, 7, 9-12, 15, 20-24, 30, 34-40.
+- Device: 0-3, 5, 7, 9-12, 15, 20-24, 30, 34-42.
 - Immediate context: 0-6, 8-19, 24, 33, 35-36, 43-45, 48, 50, 53, 83, 95-96,
   110-113.
 - Swapchain: 0-5, 7-9, 12.
@@ -75,6 +75,14 @@ copies bytes, a null or zero-size set clears the tag, `GetPrivateData` supports
 size queries and rejects short buffers without a partial copy, and
 `SetPrivateDataInterface` AddRefs/Releases an external `IUnknown` through vtable
 slots 1/2. This is shim memory only; it is not visible to the backend or driver.
+
+Device slots 41/42 (`SetExceptionMode`/`GetExceptionMode`) are a CPU-only zero-mode
+shim. The stored mode starts at 0; `SetExceptionMode(0)` returns `S_OK`, while any
+nonzero flag returns `E_INVALIDARG` and leaves the stored value unchanged. No
+exception flag constants exist in the MinGW-w64 header, so none are accepted.
+`GetExceptionMode` returns the stored CPU-side value. This state is separate from
+creation flags and feature level and is not passed to a backend or driver.
+
 Swapchain slot 7 (`IDXGIDeviceSubObject::GetDevice`) still returns the owning
 D3D11 device for `IID_IUnknown` and `IID_ID3D11Device`. On buffers, textures and
 state/layout/shader/query objects, slot 3 (`GetDevice`) is assigned but writes
@@ -93,7 +101,7 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
 | Device | 4, 6 | 1D/3D textures; only `CreateTexture2D` is implemented. |
 | Device | 8 | `CreateUnorderedAccessView`; UAV creation is not exposed. |
 | Device | 13, 14, 16-19 | Geometry, hull, domain and compute shaders, stream output; bytecode objects are opaque and only VS/PS creation is accepted. |
-| Device | 25-29, 31-33, 41-42 | Predicates, counters, deferred contexts, shared resources, format/counter/feature queries, exception mode. |
+| Device | 25-29, 31-33 | Predicates, counters, deferred contexts, shared resources, format/counter/feature queries. |
 | Context | 7, 16 | Constant buffers; private data is implemented via the CPU-side store. |
 | Context | 20-23, 25-32 | Instanced/indirect draws, GS bindings, VS/GS shader resources and samplers, begin/end queries, predication. |
 | Context | 34, 37-42 | UAV binding, stream output, draw-auto, compute dispatch. |
