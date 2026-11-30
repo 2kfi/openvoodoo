@@ -101,6 +101,15 @@ std::unique_ptr<ov::Backend> mirroredFactory(ov::BackendKind *selected, const ch
   if (reason) *reason = nullptr;
   return b;
 }
+std::unique_ptr<ov::Backend> mirroredVulkanFactory(ov::BackendKind *selected, const char **reason) {
+  auto b = std::make_unique<InjectedBackend>();
+  b->kindValue = ov::BackendKind::Vulkan;
+  b->withMirror = true;
+  g_injected = b.get();
+  if (selected) *selected = ov::BackendKind::Vulkan;
+  if (reason) *reason = nullptr;
+  return b;
+}
 
 static void expectGuid(const ov::Guid &actual, ov::u32 data1, ov::u16 data2, ov::u16 data3,
                        const ov::u8 *data4) {
@@ -248,6 +257,7 @@ static void test_vtable_and_exports() {
   assert(ovtest::hasExport("D3D10CreateDevice"));
   assert(ovtest::hasExport("D3D10CreateDeviceAndSwapChain"));
   assert(ovtest::hasExport("D3D10GetSwapChainPresentPath"));
+  assert(std::strcmp(D3D10GetSwapChainPresentPath(nullptr), "error") == 0);
 
   m<ULONG(OV_STDCALL*)(void*)>(sc,2)(sc);
   m<ULONG(OV_STDCALL*)(void*)>(device,2)(device);
@@ -396,7 +406,7 @@ static void test_vtable_arity_and_stubs() {
 
   const VTableSpec specs[] = {
     {"device",     *reinterpret_cast<Fn*const*>(device), device, 98, kDeviceSlotExpect,
-     {0,1,2,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,66,67,68,69,70,71,73,75,76,77,83,84,85,86,94}},
+     {0,1,2,6,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,66,67,68,69,70,71,73,75,76,77,83,84,85,86,94}},
     {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,3,4,5,7,8,9,12}},
     {"texture2d",  *reinterpret_cast<Fn*const*>(tex),    tex,    13, kTextureSlotExpect,  {0,1,2,3,4,5,6,10,11,12}},
     {"buffer",     *reinterpret_cast<Fn*const*>(buf),    buf,    13, kBufferSlotExpect,   {0,1,2,3,4,5,6,10,11,12}},
@@ -609,10 +619,17 @@ static void test_draw_present_path() {
   using RSSetVP = void(OV_STDCALL*)(void*,UINT,const D3D10_VIEWPORT*);
   m<RSSetVP>(device,30)(device,1,&vp);
 
-  // Clear via backend
+  // Clear via backend; the CPU mirror must show the clear before any present.
   float green[4] = {0,1,0,1};
   using ClearRTV = void(OV_STDCALL*)(void*,void*,const float*);
   m<ClearRTV>(device,35)(device,rtv,green);
+  using MapTex = HRESULT(OV_STDCALL*)(void*,UINT,UINT,UINT,void*);
+  using UnmapTex = void(OV_STDCALL*)(void*,UINT);
+  D3D10_MAPPED_TEXTURE2D clearMap{};
+  assert(m<MapTex>(bb,10)(bb,0,1,0,&clearMap) == S_OK && clearMap.data);
+  const u8 *clearedPixel = static_cast<const u8*>(clearMap.data) + 32 * clearMap.rowPitch + 32 * 4;
+  assert(clearedPixel[1] > 200 && clearedPixel[0] < 50 && clearedPixel[2] < 50); // BGRA green
+  m<UnmapTex>(bb,11)(bb,0);
 
   // Draw a red triangle through backend
   BackendVertex verts[3]{};
@@ -636,20 +653,17 @@ static void test_draw_present_path() {
   using Present = HRESULT(OV_STDCALL*)(void*,UINT,UINT);
   assert(m<Present>(sc,8)(sc,0,0) == S_OK);
 
-  // Present path selection: software fallback or hardware backend.
+  // Present path is labeled by the selected backend, not by an unprovable hardware claim.
   using GetPath = const char*(OV_STDCALL*)(void*);
   GetPath getPath = &D3D10GetSwapChainPresentPath;
   assert(getPath);
   const char *path = getPath(sc);
   assert(path && (std::strcmp(path, "software-fallback") == 0 ||
-                  std::strcmp(path, "hardware") == 0));
+                  std::strcmp(path, "backend:vulkan") == 0));
 
   // CPU-mirror readback. On the software path Clear+Draw+Present must produce red at the center.
-  // On the Vulkan-labeled path the shim deliberately does not copy backend pixels into the CPU
-  // mirror, so assert that documented result instead of claiming GPU readback.
+  // A Vulkan backend exposes no CPU front surface here, so the mirror keeps the CPU-side clear.
   D3D10_MAPPED_TEXTURE2D mt{};
-  using MapTex = HRESULT(OV_STDCALL*)(void*,UINT,UINT,UINT,void*);
-  using UnmapTex = void(OV_STDCALL*)(void*,UINT);
   const bool softwarePath = std::strcmp(path, "software-fallback") == 0;
   if (m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data) {
     const u8 *px = static_cast<const u8*>(mt.data) + 32 * mt.rowPitch + 32 * 4;
@@ -659,9 +673,11 @@ static void test_draw_present_path() {
       assert(px[0] < 50);  // B
     } else {
       assert(px[1] > 200); // green from ClearRenderTargetView's CPU mirror
-      assert(px[2] < 50);  // no drawn red copied from the backend
+      assert(px[2] < 50);  // no backend draw pixels copied without a CPU front surface
       assert(px[0] < 50);
-      std::fprintf(stderr, "skip d3d10 GPU pixel validation: hardware label, CPU mirror only\n");
+      std::fprintf(stderr,
+                   "skip d3d10 Vulkan pixel validation: backend exposes no CPU front surface; "
+                   "no hardware-GPU or WSI claim\n");
     }
     m<UnmapTex>(bb,11)(bb,0);
   } else {
@@ -719,6 +735,48 @@ static void test_injected_present_mirror_pixels() {
   std::printf("ok injected mirror pixels\n");
 }
 
+static void test_injected_vulkan_mirror_pixels() {
+  using namespace ov;
+  using namespace ov::abi10;
+  g_injected = nullptr;
+  ov::d3d10::setBackendFactoryForTests(&mirroredVulkanFactory);
+
+  void *device = nullptr, *sc = nullptr;
+  DXGI_SWAP_CHAIN_DESC desc{};
+  desc.bufferDesc.width = 8; desc.bufferDesc.height = 8; desc.bufferDesc.format = 28;
+  desc.sampleDesc.count = 1; desc.bufferCount = 1; desc.bufferUsage = 0x20;
+  assert(D3D10CreateDeviceAndSwapChain(nullptr,1,nullptr,0,D3D10_SDK_VERSION,&desc,&sc,&device) == S_OK);
+  assert(g_injected && g_injected->kindValue == BackendKind::Vulkan);
+
+  using GB = HRESULT(OV_STDCALL*)(void*,UINT,const Guid&,void**);
+  void *bb = nullptr;
+  assert(m<GB>(sc,9)(sc,0,IID_ID3D10Texture2D,&bb) == S_OK && bb);
+  using MapTex = HRESULT(OV_STDCALL*)(void*,UINT,UINT,UINT,void*);
+  using UnmapTex = void(OV_STDCALL*)(void*,UINT);
+  D3D10_MAPPED_TEXTURE2D mt{};
+  assert(m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data);
+  auto blue = [&]() { return static_cast<const u8*>(mt.data) + 4 * mt.rowPitch + 4 * 4; };
+  assert(blue()[0] < 50); // no backend mirror before Present
+
+  using Present = HRESULT(OV_STDCALL*)(void*,UINT,UINT);
+  assert(m<Present>(sc,8)(sc,0,0) == S_OK);
+  assert(g_injected->presentCalls == 1);
+  assert(m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data);
+  assert(blue()[0] > 200); // backend-owned present still copies an exposed CPU mirror
+  assert(blue()[1] < 50 && blue()[2] < 50);
+  m<UnmapTex>(bb,11)(bb,0);
+
+  using GetPath = const char*(OV_STDCALL*)(void*);
+  GetPath getPath = &D3D10GetSwapChainPresentPath;
+  assert(getPath && std::strcmp(getPath(sc), "backend:vulkan") == 0);
+
+  auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
+  rel(bb); rel(sc); rel(device);
+  ov::d3d10::setBackendFactoryForTests(nullptr);
+  g_injected = nullptr;
+  std::printf("ok injected vulkan mirror pixels\n");
+}
+
 static void test_clear_depth_keeps_color() {
   using namespace ov;
   using namespace ov::abi10;
@@ -774,6 +832,7 @@ static void test_clear_depth_keeps_color() {
   assert(front && front->valid());
   const Color frontPixel = front->get(4,4);
   assert(frontPixel.r == 0 && frontPixel.g > 200 && frontPixel.b == 0);
+  assert(std::strcmp(D3D10GetSwapChainPresentPath(sc), "software-fallback") == 0);
 
   auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
   rel(dsv); rel(rtv); rel(bb); rel(sc); rel(device);
@@ -782,7 +841,7 @@ static void test_clear_depth_keeps_color() {
   std::printf("ok clear depth keeps color\n");
 }
 
-static void test_injected_hardware_present() {
+static void test_injected_vulkan_present() {
   using namespace ov;
   using namespace ov::abi10;
   g_injected = nullptr;
@@ -819,23 +878,32 @@ static void test_injected_hardware_present() {
   // saveState's viewport is replaced by the bound RTV size, but other backend defaults survive.
   assert(g_injected->restored.viewport.left == 0 && g_injected->restored.viewport.top == 0);
   assert(g_injected->restored.viewport.right == 16 && g_injected->restored.viewport.bottom == 16);
+  assert(g_injected->restored.scissor.left == 0 && g_injected->restored.scissor.top == 0);
+  assert(g_injected->restored.scissor.right == 16 && g_injected->restored.scissor.bottom == 16);
   assert(g_injected->restored.alphaTest == 17);
+  assert(!g_injected->restored.depthTest && !g_injected->restored.depthWrite);
+  assert(g_injected->restored.blend == ov::BlendMode::None);
+  assert(g_injected->restored.cull == ov::CullMode::None);
 
   // Bind D3D10 state and verify the translated state reaches the injected backend on Draw.
   D3D10BlendDesc bdesc{}; bdesc.blendEnable[0]=1; bdesc.srcBlend=1; bdesc.destBlend=1;
   D3D10DepthStencilDesc dsdesc{}; dsdesc.depthEnable=1; dsdesc.depthWriteMask=1;
   D3D10RasterizerDesc rsdesc{}; rsdesc.cullMode=2; rsdesc.scissorEnable=1;
-  void *bs=nullptr,*dss=nullptr,*rss=nullptr;
+  D3D10SamplerDesc ssdesc{}; ssdesc.filter=21; ssdesc.addressU=1;
+  void *bs=nullptr,*dss=nullptr,*rss=nullptr,*ss=nullptr;
   using CreateState = HRESULT(OV_STDCALL*)(void*,const void*,void**);
   assert(m<CreateState>(device,83)(device,&bdesc,&bs) == S_OK && bs);
   assert(m<CreateState>(device,84)(device,&dsdesc,&dss) == S_OK && dss);
   assert(m<CreateState>(device,85)(device,&rsdesc,&rss) == S_OK && rss);
+  assert(m<CreateState>(device,86)(device,&ssdesc,&ss) == S_OK && ss);
   using SetBlend = void(OV_STDCALL*)(void*,void*,const float[4],UINT);
   using SetDS = void(OV_STDCALL*)(void*,void*,UINT);
   using SetRS = void(OV_STDCALL*)(void*,void*);
   m<SetBlend>(device,25)(device,bs,green,0xffffffffu);
   m<SetDS>(device,26)(device,dss,0);
   m<SetRS>(device,29)(device,rss);
+  void *samplers[1] = {ss};
+  m<void(OV_STDCALL*)(void*,UINT,UINT,void*const*)>(device,6)(device,0,1,samplers);
   D3D10_VIEWPORT vp{2,3,10,11,0.0f,1.0f};
   using RSSetVP = void(OV_STDCALL*)(void*,UINT,const D3D10_VIEWPORT*);
   m<RSSetVP>(device,30)(device,1,&vp);
@@ -873,6 +941,8 @@ static void test_injected_hardware_present() {
   assert(g_injected->restored.cull == ov::CullMode::CounterClockwise);
   assert(g_injected->restored.blend == ov::BlendMode::Additive);
   assert(g_injected->restored.depthTest && g_injected->restored.depthWrite);
+  assert(g_injected->restored.filter == ov::TextureFilter::Bilinear);
+  assert(g_injected->restored.wrap == ov::WrapMode::Repeat);
   assert(g_injected->restored.texture == 0);
 
   // DrawIndexed must route through the same backend with decoded u16 indices.
@@ -901,14 +971,14 @@ static void test_injected_hardware_present() {
   GetPath getPath = &D3D10GetSwapChainPresentPath;
   assert(getPath);
   const char *path = getPath(sc);
-  assert(path && std::strcmp(path, "hardware") == 0);
+  assert(path && std::strcmp(path, "backend:vulkan") == 0);
 
   auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
-  rel(ib); rel(vb); rel(rss); rel(dss); rel(bs); rel(rtv); rel(bb); rel(sc); rel(device);
+  rel(ss); rel(ib); rel(vb); rel(rss); rel(dss); rel(bs); rel(rtv); rel(bb); rel(sc); rel(device);
 
   ov::d3d10::setBackendFactoryForTests(nullptr);
   g_injected = nullptr;
-  std::printf("ok injected hardware present/draw/state\n");
+  std::printf("ok injected vulkan present/draw/state\n");
 }
 
 static void test_private_data() {
@@ -1086,8 +1156,9 @@ int main() {
   test_private_data();
   test_draw_present_path();
   test_injected_present_mirror_pixels();
+  test_injected_vulkan_mirror_pixels();
   test_clear_depth_keeps_color();
-  test_injected_hardware_present();
+  test_injected_vulkan_present();
   std::printf("all d3d10 checks passed\\n");
   return 0;
 }

@@ -8,7 +8,7 @@ layouts. The shim is a compatibility layer over `ov::Backend`, not a D3D10 drive
 
 | Interface | Slots | Result |
 | --- | ---: | --- |
-| `ID3D10Device` | 98 | Slot table arities match MinGW `d3d10.h`; key slots wired, remaining slots are arity-correct E_NOTIMPL stubs. |
+| `ID3D10Device` | 98 | Slot table arities match MinGW `d3d10.h`; key slots (including slot 6 `PSSetSamplers`) wired, remaining slots are arity-correct E_NOTIMPL stubs. |
 | `IDXGISwapChain` | 18 | Exact slot count/arity; Present/GetBuffer/GetDesc/GetDevice/QueryInterface/AddRef/Release implemented. |
 | `ID3D10Texture2D` | 13 | QueryInterface/AddRef/Release/GetDevice/Map/Unmap/GetDesc implemented. |
 | `ID3D10Buffer` | 13 | QueryInterface/AddRef/Release/GetDevice/Map/Unmap/GetDesc implemented. |
@@ -51,7 +51,8 @@ creation input, not backend state.
 - Views/state objects: RTV/DSV/SRV creation, blend/depth-stencil/rasterizer/sampler
   state creation, `OMSetRenderTargets`, `OMSetBlendState`, `OMSetDepthStencilState`,
   `RSSetState`, `RSSetViewports`, `RSSetScissorRects`, `IASetPrimitiveTopology`,
-  `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetInputLayout` (stored), `ClearState`, `Flush`.
+  `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetInputLayout` (stored),
+  `PSSetSamplers` (slot 6), `ClearState`, `Flush`.
   In the feature matrix `IASetInputLayout`, `OMSetRenderTargets`, `OMSetBlendState`,
   `OMSetDepthStencilState` and `RSSetState` are `Approximated`: state is stored and
   only partially mapped (no layout semantics, no bound DSV/depth target in draws,
@@ -65,36 +66,41 @@ creation input, not backend state.
 - State translation (`buildBackendState`): first viewport (or RTV[0] resource
   size), first scissor rect when `scissorEnable`, cull mode, blend enable and
   slot-0 source/destination factors as a best-effort `BlendMode`, depth
-  enable/write, and sampler slot 0 filter/`addressU`. Not applied: blend op,
-  `BlendFactor`/sample mask, stencil ref/funcs/ops/mask, fill mode, depth func,
-  depth bias, extra viewports/scissor rects, and other sampler slots/address
-  modes; draws do not bind a DSV/depth target. Best-effort
+  enable/write, and sampler slot 0 filter/`addressU` (samplers bound through
+  slot 6 `PSSetSamplers`). Not applied: blend op, `BlendFactor`/sample mask,
+  stencil ref/funcs/ops/mask, fill mode, depth func, depth bias, extra
+  viewports/scissor rects, and other sampler slots/address modes; draws do not
+  bind a DSV/depth target. Best-effort
   mappings: `D3D10_CULL_FRONT/BACK` -> `CullMode::CounterClockwise/Clockwise`;
   unknown filter -> `Nearest`/`Bilinear` heuristic; unsupported address modes ->
   `Clamp`; unsupported topology falls back to triangle/line/point list as applicable.
 
 ## Present path
 
-`SwapChain::Present` routes through `ov::Backend`:
+`SwapChain::Present` always calls `Backend::present()` on the selected backend.
+The reported path comes from that backend's `kind()`, not from a hardware
+assumption; `ov::Backend` exposes no device-type or WSI query.
 
-- **Vulkan path (may be SwiftShader software; not hardware-GPU validation)**: when
-  `ov::createBestBackend` selects `BackendKind::Vulkan`
-  and initialization succeeds through that real backend, the source sets
-  `hardwarePresentPath` to true and `presentPath="hardware"`. That string is a
-  source label for any initialized Vulkan backend, including a software ICD.
-  Present calls `Backend::present()` with no `ov::Surface` copy on this path.
-- **Software fallback**: when the real factory selects software, or Vulkan is
-  unavailable/fails to initialize on this host, the shim uses the factory/software
-  backend when usable, otherwise the embedded local `SoftwareBackend` as a last
-  resort. `presentPath="software-fallback"` and reason is prefixed
-  `Vulkan backend:` (factory reason). The source emits the `"hardware"` label
-  only when a Vulkan backend initializes; on an ICD-less host it does not.
+- **`backend:vulkan`**: a Vulkan backend initialized. This may be a software ICD
+  such as SwiftShader; the label names the backend kind only. If that backend
+  exposes a CPU `frontSurface()`, present copies it to the swapchain front
+  surface and to the backbuffer CPU mirror; otherwise no pixel copy is made.
+- **`software-fallback`**: the selected backend reports `BackendKind::Software`,
+  including a factory-selected software backend and the embedded local
+  `SoftwareBackend` used when Vulkan is unavailable or fails to initialize.
+  The factory rejection/initialization-failure reason is retained internally
+  and prefixed `Vulkan backend:`. CPU front-surface copy behavior is the same
+  as above and is driven by `frontSurface()`, not by the path label.
+- **Errors / uninitialized**: `"error-no-backend"` when Present is called with
+  no backend, `"error-backend-present"` when `Backend::present()` fails, and
+  `"none"` before any backend is initialized.
 
 `OV_EXPORT const char *OV_STDCALL D3D10GetSwapChainPresentPath(void *swapChain)`
-reports the last present path string for the swapchain (`"hardware"`,
-`"software-fallback"`, `"error:..."`, or `"none"`). The `"hardware"` value is
-the source label for the Vulkan path, not evidence of a hardware GPU or WSI
-presentation.
+keeps its signature and reports the last present path for the swapchain
+(`"backend:vulkan"`, `"software-fallback"`, `"error-no-backend"`,
+`"error-backend-present"`, `"none"`, or `"error"` for a null swapchain). It no
+longer returns `"hardware"`: no initialized backend in this shim can prove a
+hardware GPU, WSI presentation, or driver execution.
 
 ## Explicitly unsupported / limitations
 
@@ -107,11 +113,12 @@ presentation.
 - D3D10 depth/stencil/blend equations and many enum values are approximated to
   `ov::BackendState` capabilities; unsupported combinations are documented by behavior,
   not silently fabricated as full D3D10 fidelity.
-- Real Vulkan hardware present is not exercisable on this ICD-less host; the
-  observed runtime path is truthful `software-fallback` with factory reason.
-  An injected Vulkan backend test proves the Vulkan present path uses the
-  selected backend without the software Surface mirror; it does not validate
-  hardware-GPU execution or WSI presentation.
+- Hardware-GPU and WSI present are not verified here. This ICD-less host uses
+  `software-fallback`; a SwiftShader ICD can initialize a Vulkan backend but
+  still reports `backend:vulkan` (backend kind only), not hardware execution.
+  Injected-backend tests prove routing and CPU mirror behavior only; they do
+  not validate a GPU, driver, or window system. Pixel checks that need real
+  backend output are conditional and print a skip reason when unavailable.
 - `ResolveSubresource`, `CopyResource`, `CopySubresourceRegion`, `GenerateMips`,
   multisample resolve, and format conversion beyond basic RGBA8/BGRA8/RGBA16F/R32F
   paths are limited or stubbed.
@@ -128,7 +135,15 @@ presentation.
   SDK-literal GUIDs, binary copy, interface AddRef/Release replacement and
   clear, absent-GUID errors, null/out-size edge cases, and large payload;
   device slot count/arity expectations are also asserted.
-- State capture/restore through `Backend::saveState`/`restoreState`.
-- Draw output pixels through backend-routed draw/clear.
-- Present path selection/reporting (`D3D10GetSwapChainPresentPath`) and truthful software fallback behavior.
-- Injected Vulkan backend (via `ov::d3d10::setBackendFactoryForTests`) proving `Present` uses the selected backend and reports `hardware`.
+- State capture/restore through `Backend::saveState`/`restoreState`: backend
+  defaults survive clear/draw, viewport/scissor/cull/blend/depth/sampler
+  translation reaches `restoreState`, and `PSSetSamplers` (slot 6) binds state.
+- Draw/clear output pixels through backend-routed draw/clear, including the CPU
+  mirror after clear and the software front-surface copy after Present.
+- Present path selection/reporting (`D3D10GetSwapChainPresentPath`): null-pointer
+  error, truthful `software-fallback`, and `backend:vulkan` labels with no
+  hardware claim. Vulkan pixel validation is skipped with a printed reason when
+  no CPU front surface is exposed.
+- Injected backends (via `ov::d3d10::setBackendFactoryForTests`) prove Present
+  routes to the selected backend, copies an exposed CPU mirror on both software
+  and Vulkan labels, and skips the copy when no front surface is exposed.

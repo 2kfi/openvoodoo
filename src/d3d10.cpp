@@ -500,7 +500,6 @@ struct DeviceObject {
   std::unique_ptr<Backend> backend;
   BackendKind backendKind = BackendKind::Software;
   std::string backendReason;
-  bool hardwarePresentPath = false;
   std::string presentPath;
   DeviceState state;
   std::shared_ptr<Texture2DObject> backBufferRef; // weak-ish tracking via shared_ptr ownership in swapchain
@@ -706,6 +705,12 @@ static std::string vulkanFallbackReason(const char *reason) {
   return std::string("Vulkan backend: ") + s;
 }
 
+// Backend exposes no device-type or WSI query, so label the selected backend
+// rather than claiming hardware execution.
+static const char *presentPathFor(BackendKind kind) {
+  return kind == BackendKind::Vulkan ? "backend:vulkan" : "software-fallback";
+}
+
 Status ensureBackend(DeviceObject *device, int width, int height) {
   if (!device) return Status::InvalidArgument;
   if (device->backend) return Status::Ok;
@@ -722,17 +727,10 @@ Status ensureBackend(DeviceObject *device, int width, int height) {
   if (backend) {
     Status st = backend->initialize(desc);
     if (st == Status::Ok) {
+      device->backendKind = backend->kind();
+      device->backendReason = backend->kind() == BackendKind::Software ? vulkanFallbackReason(reason) : "";
+      device->presentPath = presentPathFor(device->backendKind);
       device->backend = std::move(backend);
-      device->backendKind = selected;
-      if (selected == BackendKind::Vulkan) {
-        device->backendReason.clear();
-        device->hardwarePresentPath = true;
-        device->presentPath = "hardware";
-      } else {
-        device->backendReason = vulkanFallbackReason(reason);
-        device->hardwarePresentPath = false;
-        device->presentPath = "software-fallback";
-      }
       return Status::Ok;
     }
     reason = reason ? reason : "backend initialization failed";
@@ -744,8 +742,7 @@ Status ensureBackend(DeviceObject *device, int width, int height) {
   device->backend = std::move(fallback);
   device->backendKind = BackendKind::Software;
   device->backendReason = vulkanFallbackReason(reason ? reason : "factory returned no backend");
-  device->hardwarePresentPath = false;
-  device->presentPath = "software-fallback";
+  device->presentPath = presentPathFor(device->backendKind);
   return Status::Ok;
 }
 
@@ -1254,6 +1251,13 @@ void OV_STDCALL deviceOMSetRenderTargets(void *face, UINT numViews, void *const 
   if (dsv) device->state.dsv = asView(dsv)->keeper;
 }
 
+void OV_STDCALL devicePSSetSamplers(void *face, UINT startSlot, UINT numSamplers, void *const *samplers) {
+  DeviceObject *device = asDevice(face);
+  for (UINT i = 0; i < numSamplers && (startSlot + i) < 16; ++i) {
+    const UINT slot = startSlot + i;
+    device->state.samplerStates[slot] = (samplers && samplers[i]) ? asState(samplers[i])->keeper : nullptr;
+  }
+}
 void OV_STDCALL deviceRSSetState(void *face, void *stateFace) {
   DeviceObject *device = asDevice(face);
   device->state.rasterizerState = stateFace ? asState(stateFace)->keeper : nullptr;
@@ -1368,21 +1372,15 @@ HRESULT OV_STDCALL swapChainPresent(void *face, UINT, UINT) {
     sc->lastPresentPath = "error-no-backend";
     return E_FAIL;
   }
-  // Always present through backend
+  // Present is owned by the selected backend regardless of its label.
   Status st = device->backend->present();
   if (st != Status::Ok) {
     sc->lastPresentPath = "error-backend-present";
     return E_FAIL;
   }
 
-  if (device->hardwarePresentPath) {
-    // Hardware path: never copy through ov::Surface
-    sc->lastPresentPath = "hardware";
-    return S_OK;
-  }
-
-  // Documented software fallback
-  sc->lastPresentPath = "software-fallback";
+  sc->lastPresentPath = device->presentPath;
+  // Copy only when the backend actually exposes a CPU front surface.
   Surface *front = device->backend->frontSurface();
   if (front && front->valid()) {
     if (!sc->front.valid() || sc->front.width() != front->width() || sc->front.height() != front->height())
@@ -1532,6 +1530,7 @@ void initVtables() {
   set<0>(DeviceObject::vtbl, deviceQuery);
   set<1>(DeviceObject::vtbl, deviceAddRef);
   set<2>(DeviceObject::vtbl, deviceRelease);
+  set<6>(DeviceObject::vtbl, devicePSSetSamplers);
   set<8>(DeviceObject::vtbl, deviceDrawIndexed);
   set<9>(DeviceObject::vtbl, deviceDraw);
   set<11>(DeviceObject::vtbl, deviceIASetInputLayout);
@@ -1642,8 +1641,7 @@ DeviceObject *createDevice() {
   // Backend initialized lazily on swapchain creation or first use.
   device->backendKind = BackendKind::Software;
   device->backendReason = "Vulkan backend: not initialized";
-  device->hardwarePresentPath = false;
-  device->presentPath = "software-fallback";
+  device->presentPath = "none";
   return device;
 }
 
@@ -1673,7 +1671,7 @@ SwapChainObject *createSwapChain(DeviceObject *device, const abi10::DXGI_SWAP_CH
   Texture2DObject *bb = createTexture2D(device, &texDesc, nullptr, true);
   sc->backBuffer = bb->keeper;
   sc->front.create(w, h, PixelFormat::ARGB8888);
-  sc->lastPresentPath = device ? device->presentPath : "software-fallback";
+  sc->lastPresentPath = device ? device->presentPath : "none";
   return sc;
 }
 
