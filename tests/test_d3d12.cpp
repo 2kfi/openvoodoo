@@ -97,7 +97,7 @@ public:
     lastDesc = desc;
     return ov::Status::Ok;
   }
-  bool available() const override { return true; }
+  bool available() const override { return availableOverride; }
   const char *unavailableReason() const override { return "none"; }
   ov::Status createTexture(int width, int height, ov::PixelFormat, const void *data,
                            ov::u64 *handle) override {
@@ -155,6 +155,7 @@ public:
   ov::Surface *frontSurface() override { return nullptr; }
 
   ov::BackendKind kind_;
+  bool availableOverride = true;
   bool initialized = false;
   ov::BackendDesc lastDesc{};
   ov::BackendState saved{};
@@ -674,8 +675,99 @@ void testCommandReplay() {
   method<void (*)(void *, ov::UINT, void *const *)>(queue, 10)(queue, 1, lists);
   void *copied = nullptr;
   CHECK(method<Map>(copy, 8)(copy, 0, nullptr, &copied) == ov::S_OK);
-  CHECK(static_cast<const ov::u32 *>(copied)[0] == 0xff00ff00);
+  const auto *copiedWords = static_cast<const ov::u32 *>(copied);
+  CHECK(copiedWords[0] == 0xff00ff00);
+  CHECK(copiedWords[32 * 64 + 32] == red); // CopyResource covers the whole surface
 
+  // DrawIndexed and CopyBufferRegion replay on the same CPU mirror.
+  void *indexResource = nullptr;
+  A::D3D12ResourceDesc indexDesc{};
+  indexDesc.dimension = A::D3D12_RESOURCE_DIMENSION_BUFFER;
+  indexDesc.width = 3;
+  indexDesc.height = 1;
+  indexDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  indexDesc.sampleDesc.count = 1;
+  indexDesc.layout = A::D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12HeapProperties *, ov::u32,
+                               const A::D3D12ResourceDesc *, ov::u32, const void *,
+                               const ov::Guid &, void **)>(device, 27)(
+            device, &props, A::D3D12_HEAP_FLAG_NONE, &indexDesc, A::D3D12_RESOURCE_STATE_COMMON,
+            nullptr, A::IID_ID3D12Resource, &indexResource) == ov::S_OK);
+  void *indexBytes = nullptr;
+  CHECK(method<Map>(indexResource, 8)(indexResource, 0, nullptr, &indexBytes) == ov::S_OK);
+  const ov::u16 indices[3] = {0, 1, 2};
+  std::memcpy(indexBytes, indices, sizeof(indices));
+  method<void (*)(void *, ov::UINT, const A::D3D12Range *)>(indexResource, 9)(indexResource, 0,
+                                                                              nullptr);
+
+  void *indexedList = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, ov::u32, void *, void *, const ov::Guid &,
+                               void **)>(device, 12)(device, 0,
+                                                     A::D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                                     nullptr, A::IID_ID3D12GraphicsCommandList,
+                                                     &indexedList) == ov::S_OK);
+  method<void (*)(void *, ov::u32)>(indexedList, 20)(indexedList,
+                                                    A::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  method<void (*)(void *, ov::UINT, const A::D3D12Viewport *)>(indexedList, 21)(indexedList, 1,
+                                                                               &viewport);
+  method<void (*)(void *, ov::UINT, const ov::Rect *)>(indexedList, 22)(indexedList, 1, &scissor);
+  method<void (*)(void *, ov::UINT, ov::UINT, const A::D3D12VertexBufferView *)>(indexedList, 44)(
+      indexedList, 0, 1, &view);
+  const A::D3D12CpuDescriptorHandle indexedTargets[1] = {rtv};
+  method<void (*)(void *, ov::UINT, const A::D3D12CpuDescriptorHandle *, ov::BOOL,
+                  const A::D3D12CpuDescriptorHandle *)>(indexedList, 46)(indexedList, 1,
+                                                                        indexedTargets, 0, nullptr);
+  method<void (*)(void *, A::D3D12CpuDescriptorHandle, const float *, ov::UINT,
+                  const ov::Rect *)>(indexedList, 48)(indexedList, rtv, green, 0, nullptr);
+  // D3D12_INDEX_BUFFER_VIEW: BufferLocation, SizeInBytes, Format (R16_UINT).
+  ov::u8 indexViewBytes[16] = {};
+  const ov::u64 indexAddress = reinterpret_cast<ov::u64>(indexBytes);
+  const ov::u32 indexSize = sizeof(indices);
+  const ov::u32 indexFormat = 0x39;
+  std::memcpy(indexViewBytes, &indexAddress, sizeof(indexAddress));
+  std::memcpy(indexViewBytes + 8, &indexSize, sizeof(indexSize));
+  std::memcpy(indexViewBytes + 12, &indexFormat, sizeof(indexFormat));
+  method<void (*)(void *, const void *)>(indexedList, 43)(indexedList, indexViewBytes);
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::UINT, ov::UINT)>(
+            indexedList, 13)(indexedList, 3, 1, 0, 0, 0) == ov::S_OK);
+  CHECK(method<NoArgs>(indexedList, 9)(indexedList) == ov::S_OK);
+  void *indexedLists[1] = {indexedList};
+  method<void (*)(void *, ov::UINT, void *const *)>(queue, 10)(queue, 1, indexedLists);
+  void *indexedPixels = nullptr;
+  CHECK(method<Map>(target, 8)(target, 0, nullptr, &indexedPixels) == ov::S_OK);
+  CHECK(static_cast<const ov::u32 *>(indexedPixels)[32 * 64 + 32] == red);
+
+  void *byteDest = nullptr;
+  A::D3D12ResourceDesc byteDesc = vbDesc;
+  byteDesc.width = 1;
+  CHECK(method<ov::HRESULT (*)(void *, const A::D3D12HeapProperties *, ov::u32,
+                               const A::D3D12ResourceDesc *, ov::u32, const void *,
+                               const ov::Guid &, void **)>(device, 27)(
+            device, &props, A::D3D12_HEAP_FLAG_NONE, &byteDesc, A::D3D12_RESOURCE_STATE_COMMON,
+            nullptr, A::IID_ID3D12Resource, &byteDest) == ov::S_OK);
+  void *copyListForBytes = nullptr;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, ov::u32, void *, void *, const ov::Guid &,
+                               void **)>(device, 12)(device, 0,
+                                                     A::D3D12_COMMAND_LIST_TYPE_DIRECT, allocator,
+                                                     nullptr, A::IID_ID3D12GraphicsCommandList,
+                                                     &copyListForBytes) == ov::S_OK);
+  method<void (*)(void *, ov::u64, void *, ov::u64, ov::u64)>(copyListForBytes, 15)(
+      copyListForBytes, 0, byteDest, reinterpret_cast<ov::u64>(mapped), sizeof(ov::u32));
+  CHECK(method<NoArgs>(copyListForBytes, 9)(copyListForBytes) == ov::S_OK);
+  void *byteLists[1] = {copyListForBytes};
+  method<void (*)(void *, ov::UINT, void *const *)>(queue, 10)(queue, 1, byteLists);
+  void *bytePixels = nullptr;
+  CHECK(method<Map>(byteDest, 8)(byteDest, 0, nullptr, &bytePixels) == ov::S_OK);
+  ov::u32 copiedWord = 0;
+  std::memcpy(&copiedWord, bytePixels, sizeof(copiedWord));
+  ov::u32 sourceWord = 0;
+  std::memcpy(&sourceWord, mapped, sizeof(sourceWord));
+  CHECK(copiedWord == sourceWord && copiedWord != 0);
+
+  CHECK(method<Ref>(byteDest, 2)(byteDest) == 0);
+  CHECK(method<Ref>(copyListForBytes, 2)(copyListForBytes) == 0);
+  CHECK(method<Ref>(indexResource, 2)(indexResource) == 0);
+  CHECK(method<Ref>(indexedList, 2)(indexedList) == 0);
   CHECK(method<Ref>(copyList, 2)(copyList) == 0);
   CHECK(method<Ref>(list, 2)(list) == 0);
   CHECK(method<Ref>(heap, 2)(heap) == 0);
@@ -743,6 +835,8 @@ void testStateRoundTrip() {
   CHECK(roundTrip.blend == state.blend);
   CHECK(roundTrip.cull == state.cull);
   CHECK(roundTrip.depthTest == state.depthTest && roundTrip.depthWrite == state.depthWrite);
+  CHECK(roundTrip.alphaTest == state.alphaTest && roundTrip.texture == state.texture);
+  CHECK(backend.saveState(nullptr) == ov::Status::InvalidArgument);
   CHECK(method<Ref>(pso, 2)(pso) == 0);
   CHECK(method<Ref>(list, 2)(list) == 0);
   CHECK(method<Ref>(allocator, 2)(allocator) == 0);
@@ -1007,6 +1101,37 @@ void testDescriptorHeapTypes() {
   CHECK(method<Ref>(device, 2)(device) == 0);
 }
 
+void testBackendResourceUpload() {
+  FakeBackend backend(ov::BackendKind::Vulkan);
+  const ov::BackendDesc desc{2, 2, ov::PixelFormat::ARGB8888};
+  CHECK(backend.initialize(desc) == ov::Status::Ok);
+  CHECK(backend.initialized && backend.lastDesc.width == 2 && backend.lastDesc.height == 2);
+
+  const ov::u32 pixels[4] = {0xff112233u, 0xff445566u, 0xff778899u, 0xffaabbccu};
+  ov::u64 texture = 0;
+  CHECK(backend.createTexture(2, 2, ov::PixelFormat::ARGB8888, pixels, &texture) ==
+        ov::Status::Ok);
+  CHECK(texture != 0 && backend.createTextureCalls == 1);
+  CHECK(backend.lastPixels.size() == sizeof(pixels));
+  CHECK(std::memcmp(backend.lastPixels.data(), pixels, sizeof(pixels)) == 0);
+  CHECK(backend.updateTexture(texture, 2, 2, pixels) == ov::Status::Ok);
+
+  const ov::u32 words[2] = {0x12345678u, 0x9abcdef0u};
+  ov::u64 buffer = 0;
+  CHECK(backend.createBuffer(words, sizeof(words), &buffer) == ov::Status::Ok);
+  CHECK(buffer != 0 && backend.createBufferCalls == 1);
+  CHECK(backend.lastPixels.size() == sizeof(words));
+  CHECK(std::memcmp(backend.lastPixels.data(), words, sizeof(words)) == 0);
+  CHECK(backend.updateBuffer(buffer, words, sizeof(words)) == ov::Status::Ok);
+  CHECK(backend.createBuffer(words, sizeof(words), nullptr) == ov::Status::InvalidArgument);
+
+  CHECK(backend.destroyResource(texture) == ov::Status::Ok);
+  CHECK(backend.destroyResource(buffer) == ov::Status::Ok);
+  CHECK(backend.destroyCalls == 2);
+  CHECK(backend.destroyResource(0) == ov::Status::InvalidArgument);
+  CHECK(backend.destroyCalls == 2);
+}
+
 void testPresentSelection() {
   ov::Surface surface(4, 4, ov::PixelFormat::ARGB8888);
   surface.clear(ov::makeColor(0xff112233));
@@ -1034,19 +1159,52 @@ void testPresentSelection() {
   }
 
   auto software = std::make_unique<FakeBackend>(ov::BackendKind::Software);
+  selected = ov::BackendKind::Vulkan;
   CHECK(ov::d3d12::presentSurface(surface, software.get(), &selected) == ov::E_FAIL);
+  CHECK(selected == ov::BackendKind::Software); // reports the actual backend kind
   CHECK(software->presentCalls == 0);
 
-  // presentSurface already accepts a Backend*, so the hardware path can be
+  FakeBackend unavailable(ov::BackendKind::Vulkan);
+  unavailable.availableOverride = false;
+  selected = ov::BackendKind::Software;
+  CHECK(ov::d3d12::presentSurface(surface, &unavailable, &selected) == ov::E_FAIL);
+  CHECK(selected == ov::BackendKind::Vulkan);
+  CHECK(unavailable.presentCalls == 0);
+
+  selected = ov::BackendKind::Vulkan;
+  CHECK(ov::d3d12::presentSurface(surface, nullptr, &selected) == ov::E_FAIL);
+  CHECK(selected == ov::BackendKind::Software);
+
+  // presentSurface already accepts a Backend*, so the injectable path can be
   // exercised without replacing the real factory or adding a source hook.
   FakeBackend hardware(ov::BackendKind::Vulkan);
+  ov::Surface invalid;
+  selected = ov::BackendKind::Software;
+  CHECK(ov::d3d12::presentSurface(invalid, &hardware, &selected) == ov::E_INVALIDARG);
+  CHECK(selected == ov::BackendKind::Vulkan);
+  CHECK(hardware.presentCalls == 0 && hardware.createTextureCalls == 0);
+
+  selected = ov::BackendKind::Software;
   CHECK(ov::d3d12::presentSurface(surface, &hardware, &selected) == ov::S_OK);
   CHECK(selected == ov::BackendKind::Vulkan);
   CHECK(hardware.presentCalls == 1);
-  CHECK(hardware.createTextureCalls >= 1);
+  CHECK(hardware.createTextureCalls == 1 && hardware.destroyCalls == 1);
   CHECK(hardware.lastDesc.width == 4 && hardware.lastDesc.height == 4);
   CHECK(hardware.lastPixels.size() == 64);
-  CHECK(ov::d3d12::presentSurface(surface, nullptr, &selected) == ov::E_FAIL);
+  ov::u32 presented = 0;
+  std::memcpy(&presented, hardware.lastPixels.data(), sizeof(presented));
+  CHECK(presented == 0xff112233u);
+
+  // Real backend presence is environment-dependent; a software ICD is not a GPU.
+  auto vulkan = ov::createBackend(ov::BackendKind::Vulkan);
+  const char *why = vulkan ? vulkan->unavailableReason() : "no Vulkan backend";
+  if (!vulkan || !vulkan->available())
+    std::printf("SKIP real Vulkan present: %s\n", why ? why : "unavailable");
+  else {
+    selected = ov::BackendKind::Software;
+    CHECK(ov::d3d12::presentSurface(surface, vulkan.get(), &selected) == ov::S_OK);
+    CHECK(selected == ov::BackendKind::Vulkan);
+  }
 }
 
 void testUnmangledExports() {
@@ -1066,6 +1224,7 @@ int main() {
   testStateRoundTrip();
   testSdkRootSlots();
   testDescriptorHeapTypes();
+  testBackendResourceUpload();
   testPresentSelection();
   testUnmangledExports();
   if (failures) {

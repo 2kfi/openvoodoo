@@ -48,7 +48,8 @@ Additional interfaces created by this shim follow the same rule:
 - Resource lifecycle: `Map`, `Unmap`, `GetDesc`, `GetGPUVirtualAddress`.
   Committed resources own both a CPU mirror surface and, when a hardware backend
   is available, an `ov::Backend` buffer or texture handle. Handles are destroyed
-  on final release.
+  on final release. Tests verify the backend texture/buffer upload and destroy
+  contract with a directly constructed backend.
 - Command recording: topology (point/line/triangle list and strip/fan), viewport,
   scissor, vertex/index buffers, render targets, blend/depth/cull state from
   pipeline state, blend factor, stencil reference, graphics/compute root
@@ -60,6 +61,8 @@ Additional interfaces created by this shim follow the same rule:
   state is restored with `Backend::restoreState`, resource mirrors are uploaded
   and `Backend::draw` is issued using an uploaded `BackendVertex` buffer.
   After execution the backend state is captured with `Backend::saveState`.
+  Tests verify CPU-mirror output for clears, draws, indexed draws, whole-resource
+  copies and byte-range copies.
 - Synchronization: fence value get/signal and queue signal/wait use a mutex and
   condition variable. This is CPU-side synchronization only; it does not model a
   GPU timeline.
@@ -72,11 +75,13 @@ Additional interfaces created by this shim follow the same rule:
   destruction. This is shim storage only: no backend, driver, debug-layer or WSI
   private data is claimed. Slot 6 `SetName` is not implemented here.
 - Debug: `ID3D12Debug::EnableDebugLayer` is accepted (no layer is loaded).
-- Present: the internal `ov::d3d12::presentSurface` helper uploads the surface
-  and calls `Backend::present` only when a Vulkan backend is available and
-  initialized. A software backend or a missing backend returns `E_FAIL`; the
-  software front surface is never used in this path. D3D12 itself has no present
-  API, so no swap-chain interface is fabricated.
+- Present: the internal `ov::d3d12::presentSurface` helper takes an injected
+  `ov::Backend *` and reports that object's actual `kind()` through `selected`.
+  It rejects software, unavailable and absent backends with `E_FAIL`, and an
+  invalid surface with `E_INVALIDARG`. `Backend::present` is called only after
+  initializing and uploading a texture to that backend. No swapchain, DXGI
+  surface or WSI target is created, and no GPU-timeline result is claimed;
+  the Vulkan backend's present is an offscreen image copy.
 
 ## Explicitly unsupported
 
@@ -119,22 +124,28 @@ matrix).
   UAV/SRV sampling and compute dispatch have no backend equivalent yet.
 - MSAA resolve is a whole-resource copy; sampled resources and depth buffers are
   not represented in `ov::Backend`.
-- `ov::createBestBackend` is now linked from `src/backend.cpp`. In headless
-  builds it reports that Vulkan is unavailable and falls back to Software, so
-  `selectBackend` rejects the present path with `E_FAIL` instead of fabricating
-  hardware.
-- Tests exercise the real factory directly. Hardware present and state
-  round-trip use a `FakeBackend` constructed by the test: `presentSurface`
-  already accepts `Backend *`, so no test factory override or source injection
-  hook is needed.
+- `ov::createBestBackend` is linked from `src/backend.cpp`. In headless builds
+  it reports that Vulkan is unavailable and falls back to Software.
+  `selectBackend` reads the backend object's actual kind, rejects software or
+  unavailable backends with a reason, leaves `selected` at Software and returns
+  no backend, so no hardware is fabricated.
+- Tests exercise the real factory directly. Backend state round-trip, resource
+  upload/destroy and present routing use a `FakeBackend` constructed by the
+  test: `presentSurface` accepts `Backend *`, so no factory override or source
+  injection hook is needed. Real Vulkan present is exercised only when a Vulkan
+  ICD is available; otherwise the test prints a skip reason. A software ICD
+  (SwiftShader) is not a hardware GPU.
 
 ## Tests
 
 `tests/test_d3d12.cpp` checks vtable slot presence/arity, GUIDs, struct sizes and
-field offsets, resource lifecycle, command replay pixels, backend state
-round-trip through a directly constructed `FakeBackend`, real factory fallback,
-present path selection (software rejected, Vulkan accepted via direct
-injection), device private-data slots 3-5 (byte copy, size query, short buffer,
+field offsets, resource lifecycle, command replay pixels (clear, draw, indexed
+draw, whole-resource copy and byte-range copy), backend state round-trip and
+texture/buffer upload/destroy through a directly constructed `FakeBackend`, real
+factory fallback, present path selection (software, unavailable and absent
+backends rejected with the reported kind corrected, invalid surface rejected,
+Vulkan accepted via direct injection, real Vulkan path conditional with a printed
+skip reason), device private-data slots 3-5 (byte copy, size query, short buffer,
 clear, absent tag, invalid combinations, interface refcounts and release on
 device destruction) with slot 6 asserted to remain a stub, unmangled export
 lookup, SDK-derived root/wiring checks for

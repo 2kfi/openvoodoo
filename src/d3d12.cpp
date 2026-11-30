@@ -2159,40 +2159,41 @@ const Vtbl *vtblFor(ObjectKind kind) {
 }
 
 std::shared_ptr<Backend> selectBackend(BackendKind *selected, const char **reason) {
-  BackendKind kind = BackendKind::Software;
+  BackendKind reported = BackendKind::Software;
   const char *why = "backend factory unavailable";
-  std::shared_ptr<Backend> backend = createBestBackend(&kind, &why);
+  std::shared_ptr<Backend> backend = createBestBackend(&reported, &why);
   if (!backend)
     why = "no backend available";
+  // The backend object is the source of truth; the factory out-parameter is advisory.
+  const BackendKind kind = backend ? backend->kind() : reported;
   if (selected)
     *selected = kind;
   if (reason)
     *reason = why;
-  if (!backend || kind != BackendKind::Vulkan || backend->kind() != BackendKind::Vulkan ||
-      !backend->available()) {
+  if (!backend || kind == BackendKind::Software || !backend->available()) {
     if (selected)
       *selected = BackendKind::Software;
-    if (reason && !backend)
-      *reason = why;
-    else if (reason)
-      *reason = "hardware backend unavailable";
+    if (reason && backend)
+      *reason = kind == BackendKind::Software ? "software backend cannot present"
+                                              : "present backend unavailable";
     return {};
   }
   if (backend->initialize({1, 1, PixelFormat::ARGB8888}) != Status::Ok) {
     if (selected)
       *selected = BackendKind::Software;
     if (reason)
-      *reason = "hardware backend initialization failed";
+      *reason = "present backend initialization failed";
     return {};
   }
   return backend;
 }
 
 HRESULT presentSurface(const Surface &surface, Backend *backend, BackendKind *selected) {
-  if (!backend || backend->kind() != BackendKind::Vulkan || !backend->available())
-    return E_FAIL;
+  const BackendKind kind = backend ? backend->kind() : BackendKind::Software;
   if (selected)
-    *selected = BackendKind::Vulkan;
+    *selected = kind;
+  if (!backend || kind == BackendKind::Software || !backend->available())
+    return E_FAIL;
   if (!surface.valid())
     return E_INVALIDARG;
   const BackendDesc desc{surface.width(), surface.height(), surface.format()};
@@ -2202,6 +2203,7 @@ HRESULT presentSurface(const Surface &surface, Backend *backend, BackendKind *se
   if (backend->createTexture(surface.width(), surface.height(), surface.format(),
                              surface.pixels(), &texture) != Status::Ok)
     return E_FAIL;
+  // Only the injected backend presents; there is no D3D12/DXGI swapchain or WSI claim here.
   const Status status = backend->present();
   backend->destroyResource(texture);
   return status == Status::Ok ? S_OK : E_FAIL;
@@ -2234,7 +2236,7 @@ extern "C" HRESULT OV_STDCALL D3D12CreateDevice(void *adapter, u32 minimumFeatur
   object->keeper.reset(object);
   BackendKind kind = BackendKind::Software;
   object->backend = selectBackend(&kind, &object->backendReason);
-  object->backendKind = object->backend ? kind : BackendKind::Software;
+  object->backendKind = object->backend ? object->backend->kind() : BackendKind::Software;
   *device = &object->face;
   return S_OK;
 }
