@@ -906,6 +906,8 @@ ULONG OV_STDCALL textureRelease(void *face) {
       tex->device->backend->destroyResource(tex->backendHandle);
     tex->backendHandle = 0;
     tex->keeper.reset();
+    if (tex->device) deviceRelease(&tex->device->face);
+    tex->device = nullptr;
   }
   return refs;
 }
@@ -929,6 +931,8 @@ ULONG OV_STDCALL bufferRelease(void *face) {
       buf->device->backend->destroyResource(buf->backendHandle);
     buf->backendHandle = 0;
     buf->keeper.reset();
+    if (buf->device) deviceRelease(&buf->device->face);
+    buf->device = nullptr;
   }
   return refs;
 }
@@ -955,6 +959,8 @@ ULONG OV_STDCALL viewRelease(void *face) {
   if (refs == 0) {
     view->resource.reset();
     view->keeper.reset();
+    if (view->device) deviceRelease(&view->device->face);
+    view->device = nullptr;
   }
   return refs;
 }
@@ -980,7 +986,11 @@ ULONG OV_STDCALL stateAddRef(void *face) { return ++asState(face)->refs; }
 ULONG OV_STDCALL stateRelease(void *face) {
   StateObject *state = asState(face);
   const ULONG refs = --state->refs;
-  if (refs == 0) state->keeper.reset();
+  if (refs == 0) {
+    state->keeper.reset();
+    if (state->device) deviceRelease(&state->device->face);
+    state->device = nullptr;
+  }
   return refs;
 }
 
@@ -988,6 +998,7 @@ Texture2DObject *createTexture2D(DeviceObject *device, const abi10::D3D10_TEXTUR
                                  const abi10::D3D10_SUBRESOURCE_DATA *initialData, bool backBuffer) {
   auto *tex = new Texture2DObject();
   tex->device = device;
+  if (device) deviceAddRef(&device->face);
   if (desc) tex->desc = *desc;
   const int w = std::max(1, static_cast<int>(tex->desc.width ? tex->desc.width : 1));
   const int h = std::max(1, static_cast<int>(tex->desc.height ? tex->desc.height : 1));
@@ -1024,6 +1035,7 @@ BufferObject *createBuffer(DeviceObject *device, const abi10::D3D10_BUFFER_DESC 
                            const abi10::D3D10_SUBRESOURCE_DATA *initialData) {
   auto *buf = new BufferObject();
   buf->device = device;
+  if (device) deviceAddRef(&device->face);
   if (desc) buf->desc = *desc;
   buf->bytes.resize(buf->desc.byteWidth);
   if (initialData && initialData->sysMem && !buf->bytes.empty())
@@ -1041,6 +1053,7 @@ BufferObject *createBuffer(DeviceObject *device, const abi10::D3D10_BUFFER_DESC 
 ViewObject *createView(DeviceObject *device, ViewKind kind, Texture2DObject *resource, const void *desc) {
   auto *view = new ViewObject();
   view->device = device;
+  if (device) deviceAddRef(&device->face);
   view->kind = kind;
   if (resource) view->resource = std::static_pointer_cast<Texture2DObject>(resource->keeper);
   if (desc) {
@@ -1063,6 +1076,7 @@ ViewObject *createView(DeviceObject *device, ViewKind kind, Texture2DObject *res
 StateObject *createState(DeviceObject *device, StateKind kind, const void *desc) {
   auto *state = new StateObject();
   state->device = device;
+  if (device) deviceAddRef(&device->face);
   state->kind = kind;
   if (desc) {
     if (kind == StateKind::Blend) std::memcpy(&state->blend, desc, sizeof(D3D10BlendDesc));

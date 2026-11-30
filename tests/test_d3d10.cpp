@@ -1148,12 +1148,53 @@ static void test_private_data() {
   std::printf("ok private data\\n");
 }
 
+void test_device_lifetime_before_children() {
+  using namespace ov;
+  using namespace ov::abi10;
+  void *device = nullptr, *sc = nullptr;
+  DXGI_SWAP_CHAIN_DESC sd{}; sd.bufferDesc.width = 4; sd.bufferDesc.height = 4; sd.bufferDesc.format = 28; sd.bufferDesc.refreshRate = {60,1}; sd.sampleDesc = {1,0}; sd.bufferUsage = 0x20; sd.bufferCount = 1; sd.outputWindow = nullptr; sd.windowed = 1; sd.swapEffect = 0; sd.flags = 0;
+  assert(D3D10CreateDeviceAndSwapChain(nullptr, 1, nullptr, 0, D3D10_SDK_VERSION, &sd, &sc, &device) == S_OK && device && sc);
+
+  D3D10_TEXTURE2D_DESC td{}; td.width = 4; td.height = 4; td.mipLevels = 1; td.arraySize = 1; td.format = 28; td.sampleDesc = {1,0}; td.usage = 0; td.bindFlags = 0x28;
+  void *tex = nullptr;
+  using CreateTex = HRESULT(OV_STDCALL*)(void*,const D3D10_TEXTURE2D_DESC*,const D3D10_SUBRESOURCE_DATA*,void**);
+  assert(m<CreateTex>(device, 73)(device, &td, nullptr, &tex) == S_OK && tex);
+
+  D3D10_BUFFER_DESC bd{}; bd.byteWidth = 64; bd.usage = D3D10_USAGE_DEFAULT; bd.bindFlags = 1;
+  void *buf = nullptr;
+  using CreateBuf = HRESULT(OV_STDCALL*)(void*,const D3D10_BUFFER_DESC*,const D3D10_SUBRESOURCE_DATA*,void**);
+  assert(m<CreateBuf>(device, 71)(device, &bd, nullptr, &buf) == S_OK && buf);
+
+  using CreateView = HRESULT(OV_STDCALL*)(void*,void*,void*,void**);
+  void *rtv = nullptr, *srv = nullptr;
+  assert(m<CreateView>(device, 76)(device, tex, nullptr, &rtv) == S_OK && rtv);
+  assert(m<CreateView>(device, 75)(device, tex, nullptr, &srv) == S_OK && srv);
+
+  D3D10BlendDesc bdesc{}; void *bs = nullptr;
+  D3D10DepthStencilDesc dsdesc{}; void *dss = nullptr;
+  using CreateState = HRESULT(OV_STDCALL*)(void*,const void*,void**);
+  assert(m<CreateState>(device, 83)(device, &bdesc, &bs) == S_OK && bs);
+  assert(m<CreateState>(device, 84)(device, &dsdesc, &dss) == S_OK && dss);
+
+  // Release device BEFORE children - this should not crash with the fix
+  m<ULONG(OV_STDCALL*)(void*)>(device, 2)(device);
+
+  // Now release all children - should work correctly
+  auto rel2 = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o, 2)(o); };
+  rel2(bs); rel2(dss);
+  rel2(srv); rel2(rtv);
+  rel2(buf); rel2(tex);
+  rel2(sc);
+  std::printf("ok device lifetime before children\n");
+}
+
 int main() {
   test_guids_and_structs();
   test_vtable_and_exports();
   test_vtable_arity_and_stubs();
   test_resource_lifecycle_and_state();
   test_private_data();
+  test_device_lifetime_before_children();
   test_draw_present_path();
   test_injected_present_mirror_pixels();
   test_injected_vulkan_mirror_pixels();
