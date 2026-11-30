@@ -540,7 +540,7 @@ void testDxvkValidation() {
       std::ofstream file(ini);
       file << "[dxvk]\ndirectory=" << valid.string() << "\n";
     }
-    const ov::DxvkLayout fromIni = ov::resolveDxvkDirectory(ini.c_str());
+    const ov::DxvkLayout fromIni = ov::resolveDxvkDirectory(ini.string().c_str());
     CHECK(fromIni.status == ov::DxvkStatus::Ok);
     CHECK(fromIni.files.size() == 3);
     std::remove(ini.string().c_str());
