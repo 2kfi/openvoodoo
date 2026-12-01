@@ -1,4 +1,5 @@
 #include "ov/backend.h"
+#include "ov/compat/com_stubs.h"
 #include "ov/compat/d3d12_abi.h"
 #include "ov/compat/d3d_abi.h"
 #include "ov/compat/glide_abi.h"

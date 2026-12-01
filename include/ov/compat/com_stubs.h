@@ -13,6 +13,12 @@ template <typename Signature> struct StdcallFunction;
 template <typename Result, typename... Args> struct StdcallFunction<Result (*)(Args...)> {
   using type = Result (OV_STDCALL *)(Args...);
 };
+#if defined(_WIN32) && !defined(_WIN64)
+template <typename Result, typename... Args>
+struct StdcallFunction<Result (__stdcall *)(Args...)> {
+  using type = Result (__stdcall *)(Args...);
+};
+#endif
 template <typename Signature> using StdcallFunctionT = typename StdcallFunction<Signature>::type;
 template <size_t N> using Vtbl = std::array<Fn, N>;
 using DrawVtbl = Vtbl<64>;
