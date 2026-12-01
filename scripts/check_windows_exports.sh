@@ -64,7 +64,7 @@ printf 'CHECK D3D8-D3D12 exports\n'
 for symbol in Direct3DCreate8 Direct3DCreate9 D3D10CreateDevice \
   D3D10CreateDeviceAndSwapChain D3D11CreateDevice D3D11CreateDeviceAndSwapChain \
   D3D12CreateDevice D3D12GetDebugInterface; do
-  if grep -Fqx "$symbol" "$tmp/exports.txt"; then
+  if grep -Fqx "$symbol" "$tmp/exports-$arch.txt"; then
     printf '  found: %s\n' "$symbol"
   else
     printf 'MISSING required D3D export: %s\n' "$symbol" >&2
