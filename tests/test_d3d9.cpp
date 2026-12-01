@@ -4,6 +4,8 @@
 #include "ov/ov.h"
 #include "ov/surface.h"
 
+#include "test_crt.h"
+
 #include <cstddef>
 #include <cmath>
 #include <cstdio>
@@ -1119,6 +1121,7 @@ void testPrivateData() {
 } // namespace
 
 int main() {
+  ovtest::configureCrtReporting();
   std::fprintf(stderr, "START testAbiLayout\n");
   testAbiLayout();
   std::fprintf(stderr, "DONE testAbiLayout\n");

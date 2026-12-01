@@ -3,6 +3,7 @@
 #include "ov/compat/d3d11_abi.h"
 #include "ov/types.h"
 #include "test_loader.h"
+#include "test_crt.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
@@ -1375,6 +1376,7 @@ void testProductionFactorySelection() {
 } // namespace
 
 int main() {
+  ovtest::configureCrtReporting();
   std::fprintf(stderr, "START testAbiAndExports\n");
   testAbiAndExports();
   std::fprintf(stderr, "DONE testAbiAndExports\n");

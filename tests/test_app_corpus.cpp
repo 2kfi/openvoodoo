@@ -7,6 +7,8 @@
 #include "ov/compat/glide_abi.h"
 #include "ov/compat/win32_abi.h"
 
+#include "test_crt.h"
+
 #include <cassert>
 #include <cstddef>
 #include <cstdio>
@@ -717,6 +719,7 @@ void testGlideToD3D9Frame() {
 } // namespace
 
 int main() {
+  ovtest::configureCrtReporting();
   std::fprintf(stderr, "START testDirectDrawFrame\n");
   testDirectDrawFrame();
   std::fprintf(stderr, "DONE testDirectDrawFrame\n");

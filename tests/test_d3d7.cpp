@@ -3,6 +3,8 @@
 #include "ov/compat/d3d_abi.h"
 #include "ov/ov.h"
 
+#include "test_crt.h"
+
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -419,6 +421,7 @@ void testInjectedBackend() {
 } // namespace
 
 int main() {
+  ovtest::configureCrtReporting();
   std::fprintf(stderr, "START testAbi()\n");
   testAbi();
   std::fprintf(stderr, "DONE testAbi()\n");
