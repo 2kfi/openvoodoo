@@ -1,3 +1,4 @@
+#include "ov/compat/com_stubs.h"
 #include "ov/compat/d3d10_abi.h"
 #include "ov/backend.h"
 #include "ov/ov.h"

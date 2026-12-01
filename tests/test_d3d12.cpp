@@ -884,8 +884,8 @@ void testSdkRootSlots() {
   CHECK(listVtbl != nullptr);
   using RootSignatureFn = void (*)(void *, void *);
   using RootTableFn = void (*)(void *, ov::UINT, A::D3D12GpuDescriptorHandle);
-  const RootSignatureFn signature = method<RootSignatureFn>(list, listSetGraphicsRootSignatureSlot);
-  const RootTableFn table = method<RootTableFn>(list, listSetGraphicsRootDescriptorTableSlot);
+  const auto signature = method<RootSignatureFn>(list, listSetGraphicsRootSignatureSlot);
+  const auto table = method<RootTableFn>(list, listSetGraphicsRootDescriptorTableSlot);
   CHECK((*listVtbl)[listSetComputeRootSignatureSlot] == reinterpret_cast<ov::compat::Fn>(signature));
   CHECK((*listVtbl)[listSetGraphicsRootSignatureSlot] == reinterpret_cast<ov::compat::Fn>(signature));
   CHECK((*listVtbl)[listSetComputeRootDescriptorTableSlot] == reinterpret_cast<ov::compat::Fn>(table));
