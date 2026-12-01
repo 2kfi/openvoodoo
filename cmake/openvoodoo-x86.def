@@ -10,8 +10,6 @@ EXPORTS
   D3D10CreateDeviceAndSwapChain=_D3D10CreateDeviceAndSwapChain@32
   D3D11CreateDevice=_D3D11CreateDevice@40
   D3D11CreateDeviceAndSwapChain=_D3D11CreateDeviceAndSwapChain@48
-  D3D12CreateDevice=_D3D12CreateDevice@16
-  D3D12GetDebugInterface=_D3D12GetDebugInterface@8
   D3D10GetSwapChainPresentPath=_D3D10GetSwapChainPresentPath@4
   grLfbLock=_grLfbLock@24
   grLfbUnlock=_grLfbUnlock@8
@@ -73,3 +71,4 @@ EXPORTS
   guDrawTriangleWithClip=_guDrawTriangleWithClip@12
   guEndianSwapBytes=_guEndianSwapBytes@4
   guEndianSwapWords=_guEndianSwapWords@4
+

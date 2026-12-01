@@ -23,10 +23,11 @@ scripts/verify.sh --quick    # same, but skips ASan/UBSan build and test
 
 `scripts/check_windows_exports.sh` is a separate Windows evidence gate: it
 cross-compiles `libopenvoodoo.dll` with MinGW and inspects the PE export table
-against `scripts/expected_exports.txt`. Pass `x64` or `x86` to select the
-matching MinGW toolchain. This is cross-compilation and export inspection only;
+against `scripts/expected_exports.txt` (x64) or `scripts/expected_exports-x86.txt`
+(Win32). Pass `x64` or `x86` to select the matching MinGW toolchain. D3D12 symbols
+are excluded from the Win32 manifest. This is cross-compilation and export inspection only;
 it does not run the DLL on Windows or exercise a runtime/GPU path. MSVC x64 and Win32 are gated as separate jobs in `.github/workflows/msvc-x64.yml` on
-`windows-latest`: compiler/linker configure and build, all 14 CTest targets, proxy alias
+`windows-latest`: compiler/linker configure and build, all applicable CTest targets (14 on x64; D3D12 is excluded on Win32), proxy alias
 verification in both build and install prefixes, and artifact upload. Rust MSVC is currently
 built in the x64 job. MinGW PE export checks run separately for x64 and x86. These are
 compile/link/test/export and packaging checks, not runtime game compatibility tests.
@@ -70,8 +71,9 @@ and does not need a different verification command.
   and an optimized build in `rust/`.
 - **c header compile** — compiles a small C11 translation unit including `include/ov/ov.h`
   with `-Wall -Wextra -Werror`.
-- **unmangled exports** — requires every expected DirectDraw, Direct3D 7/8/9/10/11/12,
-  Glide, and `ov_version` symbol to appear as an exact, unmangled dynamic export. It does not
+- **unmangled exports** — requires every architecture's expected DirectDraw, Direct3D,
+  Glide, and C ABI symbols to appear as exact, unmangled dynamic exports. D3D12 exports
+  are expected on x64 and intentionally absent from the Win32 build. It does not
   require zero mangled symbols; the shared library legitimately exports C++ symbols too.
 - **windows cross-compile exports** — `scripts/check_windows_exports.sh` builds
   `libopenvoodoo.dll` with the MinGW toolchain and checks its PE export table against

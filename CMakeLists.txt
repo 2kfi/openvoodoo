@@ -22,6 +22,15 @@ set(OV_ASSERT_FLAGS
   $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-UNDEBUG>
   $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/UNDEBUG>)
 
+# D3D12 is currently x64-only. The Win32 build keeps DirectDraw, D3D7/8/9,
+# D3D10/11, Glide, the software rasterizer, and both input translation paths.
+set(OV_D3D12_SOURCES src/d3d12.cpp)
+set(OV_ENABLE_D3D12 ON)
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  set(OV_D3D12_SOURCES)
+  set(OV_ENABLE_D3D12 OFF)
+endif()
+
 add_library(ov_core STATIC
   src/types.cpp
   src/surface.cpp
@@ -36,7 +45,7 @@ add_library(ov_core STATIC
   src/d3d.cpp
   src/d3d10.cpp
   src/d3d11.cpp
-  src/d3d12.cpp
+  ${OV_D3D12_SOURCES}
   src/glide.cpp
   panel/src/panel_core.cpp
 )
@@ -44,7 +53,7 @@ target_include_directories(ov_core PUBLIC include panel/include)
 target_link_libraries(ov_core PUBLIC ${CMAKE_DL_LIBS})
 target_compile_options(ov_core PRIVATE ${OV_WARNING_FLAGS})
 
-add_library(openvoodoo SHARED src/ddraw.cpp src/api.cpp src/d3d.cpp src/d3d10.cpp src/d3d11.cpp src/d3d12.cpp src/glide.cpp)
+add_library(openvoodoo SHARED src/ddraw.cpp src/api.cpp src/d3d.cpp src/d3d10.cpp src/d3d11.cpp ${OV_D3D12_SOURCES} src/glide.cpp)
 target_link_libraries(openvoodoo PRIVATE ov_core)
 target_include_directories(openvoodoo PUBLIC include)
 target_compile_definitions(openvoodoo PRIVATE OV_BUILDING_SHARED=1)
@@ -85,11 +94,13 @@ target_link_libraries(ov_opengl_input_tests PRIVATE ov_core)
 target_compile_options(ov_opengl_input_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
 add_test(NAME opengl_input COMMAND ov_opengl_input_tests)
 
-add_executable(ov_d3d12_tests tests/test_d3d12.cpp)
-target_link_libraries(ov_d3d12_tests PRIVATE ov_core)
-add_dependencies(ov_d3d12_tests openvoodoo)
-target_compile_options(ov_d3d12_tests PRIVATE ${OV_WARNING_FLAGS})
-add_test(NAME d3d12 COMMAND ov_d3d12_tests)
+if(OV_ENABLE_D3D12)
+  add_executable(ov_d3d12_tests tests/test_d3d12.cpp)
+  target_link_libraries(ov_d3d12_tests PRIVATE ov_core)
+  add_dependencies(ov_d3d12_tests openvoodoo)
+  target_compile_options(ov_d3d12_tests PRIVATE ${OV_WARNING_FLAGS})
+  add_test(NAME d3d12 COMMAND ov_d3d12_tests)
+endif()
 
 # Shim tests perform required setup inside assert(), so Release must keep asserts.
 add_executable(ov_d3d10_tests tests/test_d3d10.cpp)
@@ -160,10 +171,12 @@ if(WIN32)
     d3d9
     d3d10
     d3d11
-    d3d12
     glide2x
     glide3x
   )
+  if(OV_ENABLE_D3D12)
+    list(APPEND OV_PROXY_DLL_NAMES d3d12)
+  endif()
   set(OV_PROXY_DLL_FILES)
   foreach(OV_PROXY_DLL_NAME IN LISTS OV_PROXY_DLL_NAMES)
     add_custom_command(TARGET openvoodoo POST_BUILD

@@ -107,7 +107,6 @@ jobs:
             build-msvc-x86/d3d9.dll
             build-msvc-x86/d3d10.dll
             build-msvc-x86/d3d11.dll
-            build-msvc-x86/d3d12.dll
             build-msvc-x86/glide2x.dll
             build-msvc-x86/glide3x.dll
           if-no-files-found: error
@@ -142,7 +141,7 @@ jobs:
       - name: Package Windows Win32 ZIP
         run: |
           cd artifacts/windows-x86
-          zip ../openvoodoo-windows-x86.zip openvoodoo.dll ov_control_panel.exe ddraw.dll d3d8.dll d3d9.dll d3d10.dll d3d11.dll d3d12.dll glide2x.dll glide3x.dll
+          zip ../openvoodoo-windows-x86.zip openvoodoo.dll ov_control_panel.exe ddraw.dll d3d8.dll d3d9.dll d3d10.dll d3d11.dll glide2x.dll glide3x.dll
           cd ../..
 
       - name: Package Windows ZIP

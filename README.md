@@ -28,7 +28,7 @@
 
 ## 🚀 Key Features
 
-- **Multi-API Shim Layer**: Full COM vtable parity and arity-correct routing for DirectDraw 1 through 7, D3D7, D3D8, D3D9, D3D10, D3D11, D3D12, and Glide 2/3.
+- **Multi-API Shim Layer**: COM vtable coverage and arity-correct routing for DirectDraw 1 through 7, D3D7/8/9/10/11/12, and Glide 2/3. D3D12 is currently x64-only; the Win32 build intentionally omits it.
 - **Robust Software Reference Backend**: High-fidelity software rasterizer supporting PAL8, L8, RGB555, RGB565, RGB888, and ARGB8888 surfaces with texture mapping, depth testing, fog, blending, and lighting.
 - **External DXVK Integration**: Zero in-tree Vulkan dependencies. DXVK DLLs are user-supplied and dynamically checked via `OV_DXVK_DIR` or INI settings without bundling or direct redistribution.
 - **Safe C ABI & Idiomatic Rust Wrapper**: Clean C interface (`include/ov/ov.h`) and fully tested Rust crate (`rust/`) wrapping core functionality.
@@ -53,7 +53,9 @@ cd rust && cargo test
 
 ### MSVC (Windows x64 and Win32)
 Build the architecture that matches the **game executable**. A 32-bit game needs
-the Win32 DLLs even when Windows itself is 64-bit.
+the Win32 DLLs even when Windows itself is 64-bit. D3D12 remains x64-only for now;
+the Win32 package supports DirectDraw, D3D7/8/9/10/11, Glide, software rendering,
+and the shared D3D/OpenGL input translation paths.
 
 ```powershell
 # 64-bit game

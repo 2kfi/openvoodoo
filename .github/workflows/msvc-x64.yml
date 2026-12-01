@@ -113,7 +113,6 @@ jobs:
             build-msvc-x86/d3d9.dll
             build-msvc-x86/d3d10.dll
             build-msvc-x86/d3d11.dll
-            build-msvc-x86/d3d12.dll
             build-msvc-x86/glide2x.dll
             build-msvc-x86/glide3x.dll
           if-no-files-found: error

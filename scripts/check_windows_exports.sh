@@ -3,8 +3,11 @@ set -eu
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 tmp=${OV_WIN_EXPORTS_TMP:-${TMPDIR:-/tmp}/ov-win-exports}
-expected=$repo/scripts/expected_exports.txt
 arch=${1:-x64}
+case "$arch" in
+  x64) expected=$repo/scripts/expected_exports.txt ;;
+  x86) expected=$repo/scripts/expected_exports-x86.txt ;;
+esac
 case "$arch" in
   x64)
     toolchain=$repo/cmake/mingw-w64-x86_64.cmake
@@ -60,10 +63,9 @@ while IFS= read -r symbol; do
   fi
 done <"$expected"
 
-printf 'CHECK D3D8-D3D12 exports\n'
+printf 'CHECK D3D8-D3D11 exports\n'
 for symbol in Direct3DCreate8 Direct3DCreate9 D3D10CreateDevice \
-  D3D10CreateDeviceAndSwapChain D3D11CreateDevice D3D11CreateDeviceAndSwapChain \
-  D3D12CreateDevice D3D12GetDebugInterface; do
+  D3D10CreateDeviceAndSwapChain D3D11CreateDevice D3D11CreateDeviceAndSwapChain; do
   if grep -Fqx "$symbol" "$tmp/exports-$arch.txt"; then
     printf '  found: %s\n' "$symbol"
   else

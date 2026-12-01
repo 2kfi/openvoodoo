@@ -32,12 +32,14 @@ The build directory and install prefix contain:
 | d3d9.dll | Direct3D 9 factory |
 | d3d10.dll | D3D10 device creation exports |
 | d3d11.dll | D3D11 device creation exports |
-| d3d12.dll | D3D12 device/debug creation exports |
+| d3d12.dll | D3D12 device/debug creation exports (x64 only; absent from Win32) |
 | glide2x.dll | Glide 2.x exports |
 | glide3x.dll | Glide 3.x exports |
 
-The aliases contain the same exported symbol set as openvoodoo.dll.
-They are not per-API builds. No dxgi.dll alias is produced: this project
+The aliases contain the same exported symbol set as openvoodoo.dll for the
+selected architecture. The Win32 build intentionally omits `d3d12.dll`; D3D12
+remains x64-only until its Win32 ABI and runtime behavior are validated. These
+are not per-API builds. No dxgi.dll alias is produced: this project
 does not currently provide a DXGI factory/object implementation.
 
 ## Deploy beside a game
@@ -60,7 +62,7 @@ the game directory.
 - DLL naming solves loader discovery only. It does not make every exported
   method implemented or guarantee that a particular game will run. Check
   FEATURE_MATRIX.md for the status of individual APIs.
-- D3D10/11/12 exports are currently limited shims. In particular, the bundle
+- D3D10/11 exports are currently limited shims; D3D12 is x64-only. In particular, the bundle
   does not supply a DXGI proxy.
 - Glide and DirectDraw coverage is partial. Real-game, window-presentation,
   GPU/driver, and dgVoodoo2-equivalence claims require separate validation.
