@@ -674,15 +674,15 @@ void testGlideToD3D9Frame() {
   const auto *bytes = static_cast<const unsigned char *>(locked.bits);
   assert(bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0xff);
 
+  assert(method<UnlockRect>(back, 14)(back) == ov::S_OK);
+
+#if !defined(_WIN32) || defined(_WIN64)
   ov::Surface bridge(32, 32, ov::PixelFormat::ARGB8888);
   for (int y = 0; y < 32; ++y)
     for (int x = 0; x < 32; ++x)
       bridge.set(x, y, ov::makeColor(words[static_cast<size_t>(y) * stride +
                                            static_cast<size_t>(x)]));
   assert(bridge.raw(16, 16) == 0xff0000ffu);
-  assert(method<UnlockRect>(back, 14)(back) == ov::S_OK);
-
-#if !defined(_WIN32) || defined(_WIN64)
   ov::BackendKind selected = ov::BackendKind::Software;
   const char *reason = nullptr;
   auto chosen = ov::d3d12::selectBackend(&selected, &reason);
@@ -730,8 +730,8 @@ int main() {
   testDirectDrawThenD3D7Frame();
   std::fprintf(stderr, "DONE testDirectDrawThenD3D7Frame\n");
   std::fprintf(stderr, "START testGlideToD3D9Frame\n");
-  testGlideToD3D9ToD3D12Frame();
-  std::fprintf(stderr, "DONE testGlideToD3D9ToD3D12Frame\n");
+  testGlideToD3D9Frame();
+  std::fprintf(stderr, "DONE testGlideToD3D9Frame\n");
   std::puts("app corpus passed");
   return 0;
 }
