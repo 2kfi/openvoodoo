@@ -219,8 +219,10 @@ void testVtableLayout() {
     }
   }
   std::fprintf(stderr, "  d3d9: device slots checked\n");
-  using DrawTriPatch = ov::HRESULT (*)(void *, void *, void *);
-  CHECK(method<DrawTriPatch>(device9, 116)(device9, nullptr, nullptr) == ov::E_NOTIMPL);
+  // IDirect3DDevice9::DrawTriPatch takes handle, segment counts and patch info, so the
+  // shared stub pops three arguments; passing two leaves ESP unbalanced on Win32.
+  using DrawTriPatch = ov::HRESULT (*)(void *, void *, void *, void *);
+  CHECK(method<DrawTriPatch>(device9, 116)(device9, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
 
   using CreateTexture9 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::DWORD,
                                          ov::DWORD, ov::DWORD, void **, void *);

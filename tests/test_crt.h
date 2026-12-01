@@ -13,6 +13,10 @@ inline void configureCrtReporting() {
   _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
   _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
   _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+  // abort() otherwise asks Windows Error Reporting to show a dialog, which
+  // blocks an unattended CTest run instead of failing it.
+  _set_abort_behavior(0, _WRITE_ABORT_MSG);
+  _set_error_mode(_OUT_TO_STDERR);
 }
 
 } // namespace ovtest
