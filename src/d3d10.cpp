@@ -1383,7 +1383,14 @@ void OV_STDCALL deviceDrawIndexed(void *face, UINT indexCount, UINT startIndexLo
                         0, indices.data(), indices.size());
 }
 
-HRESULT OV_STDCALL swapChainPresent(void *face, UINT, UINT) {
+HRESULT OV_STDCALL swapChainPresent(void *face, UINT syncInterval, UINT flags) {
+  if (syncInterval > 4)
+    return abi10::DXGI_ERROR_INVALID_CALL;
+  if (flags == abi10::DXGI_PRESENT_TEST)
+    return S_OK;
+  if (flags != 0 || syncInterval != 0)
+    return abi10::DXGI_ERROR_UNSUPPORTED;
+
   SwapChainObject *sc = asSwapChain(face);
   DeviceObject *device = sc->device;
   if (!device || !device->backend) {
@@ -1663,6 +1670,19 @@ DeviceObject *createDevice() {
   return device;
 }
 
+HRESULT validateSwapChainDesc(const abi10::DXGI_SWAP_CHAIN_DESC *desc) {
+  if (!desc || desc->bufferDesc.width == 0 || desc->bufferDesc.height == 0 ||
+      desc->bufferDesc.width > 8192 || desc->bufferDesc.height > 8192)
+    return E_INVALIDARG;
+  if (desc->bufferDesc.format != abi10::DXGI_FORMAT_R8G8B8A8_UNORM ||
+      desc->sampleDesc.count != 1 || desc->sampleDesc.quality != 0 ||
+      desc->bufferCount != 1 || desc->swapEffect != 0 || desc->flags != 0)
+    return abi10::DXGI_ERROR_UNSUPPORTED;
+  if ((desc->bufferUsage & abi10::DXGI_USAGE_RENDER_TARGET_OUTPUT) == 0)
+    return E_INVALIDARG;
+  return S_OK;
+}
+
 SwapChainObject *createSwapChain(DeviceObject *device, const abi10::DXGI_SWAP_CHAIN_DESC *desc) {
   initVtables();
   auto *sc = new SwapChainObject();
@@ -1706,8 +1726,14 @@ OV_EXPORT const char *OV_STDCALL D3D10GetSwapChainPresentPath(void *swapChain) {
 
 OV_EXPORT HRESULT OV_STDCALL D3D10CreateDevice(void *adapter, u32 driverType, void *swrast, u32 flags,
                                                u32 sdkVersion, void **device) {
-  (void)adapter; (void)driverType; (void)swrast; (void)flags; (void)sdkVersion;
   if (!device) return E_INVALIDARG;
+  *device = nullptr;
+  if (sdkVersion != abi10::D3D10_SDK_VERSION) return E_INVALIDARG;
+  if (adapter ||
+      (driverType != abi10::D3D10_DRIVER_TYPE_UNKNOWN &&
+       driverType != abi10::D3D10_DRIVER_TYPE_HARDWARE) ||
+      swrast || flags != 0)
+    return abi10::DXGI_ERROR_UNSUPPORTED;
   DeviceObject *dev = d3d10::createDevice();
   ensureBackend(dev, 1, 1);
   *device = &dev->face;
@@ -1718,20 +1744,23 @@ OV_EXPORT HRESULT OV_STDCALL D3D10CreateDeviceAndSwapChain(void *adapter, u32 dr
                                                            u32 flags, u32 sdkVersion,
                                                            abi10::DXGI_SWAP_CHAIN_DESC *swapChainDesc,
                                                            void **swapChain, void **device) {
-  (void)adapter; (void)driverType; (void)swrast; (void)flags; (void)sdkVersion;
   if (swapChain) *swapChain = nullptr;
   if (device) *device = nullptr;
+  if (!swapChain || !device || sdkVersion != abi10::D3D10_SDK_VERSION)
+    return E_INVALIDARG;
+  if (adapter ||
+      (driverType != abi10::D3D10_DRIVER_TYPE_UNKNOWN &&
+       driverType != abi10::D3D10_DRIVER_TYPE_HARDWARE) ||
+      swrast || flags != 0)
+    return abi10::DXGI_ERROR_UNSUPPORTED;
+  const HRESULT validation = d3d10::validateSwapChainDesc(swapChainDesc);
+  if (validation != S_OK)
+    return validation;
+
   DeviceObject *dev = d3d10::createDevice();
-  SwapChainObject *sc = nullptr;
-  if (swapChainDesc) {
-    sc = d3d10::createSwapChain(dev, swapChainDesc);
-  } else {
-    ensureBackend(dev, 1, 1);
-  }
-  if (device) *device = &dev->face;
-  else d3d10::deviceRelease(&dev->face);
-  if (swapChain) *swapChain = sc ? &sc->face : nullptr;
-  else if (sc) d3d10::swapChainRelease(&sc->face);
+  SwapChainObject *sc = d3d10::createSwapChain(dev, swapChainDesc);
+  *device = &dev->face;
+  *swapChain = &sc->face;
   return S_OK;
 }
 

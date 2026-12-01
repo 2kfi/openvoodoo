@@ -32,6 +32,8 @@ constexpr Guid IID_IDXGIFactory = {0x7b7166ec, 0x21c7, 0x44ae, {0xb2, 0x1a, 0xc9
 constexpr Guid IID_IDXGIDevice = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 
 constexpr u32 D3D10_SDK_VERSION = 29;
+constexpr u32 D3D10_DRIVER_TYPE_UNKNOWN = 0;
+constexpr u32 D3D10_DRIVER_TYPE_HARDWARE = 1;
 
 constexpr u32 D3D10_USAGE_DEFAULT = 0;
 constexpr u32 D3D10_USAGE_IMMUTABLE = 1;
@@ -49,6 +51,10 @@ constexpr u32 D3D10_CLEAR_STENCIL = 0x2;
 
 constexpr u32 DXGI_FORMAT_UNKNOWN = 0;
 constexpr u32 DXGI_FORMAT_R8G8B8A8_UNORM = 28;
+constexpr u32 DXGI_USAGE_RENDER_TARGET_OUTPUT = 0x20;
+constexpr u32 DXGI_PRESENT_TEST = 0x1;
+constexpr HRESULT DXGI_ERROR_INVALID_CALL = static_cast<HRESULT>(0x887a0001u);
+constexpr HRESULT DXGI_ERROR_UNSUPPORTED = static_cast<HRESULT>(0x887a0004u);
 
 struct DXGI_RATIONAL {
   u32 numerator;

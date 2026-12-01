@@ -224,6 +224,56 @@ static void test_guids_and_structs() {
   std::printf("ok guids/structs\n");
 }
 
+static void test_creation_validation() {
+  using namespace ov;
+  using namespace ov::abi10;
+  DXGI_SWAP_CHAIN_DESC desc{};
+  desc.bufferDesc.width = 16;
+  desc.bufferDesc.height = 16;
+  desc.bufferDesc.format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.sampleDesc.count = 1;
+  desc.bufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  desc.bufferCount = 1;
+
+  void *device = reinterpret_cast<void *>(1);
+  assert(D3D10CreateDevice(nullptr, 1, nullptr, 0, D3D10_SDK_VERSION + 1, &device) == E_INVALIDARG);
+  assert(device == nullptr);
+  assert(D3D10CreateDevice(nullptr, D3D10_DRIVER_TYPE_UNKNOWN, nullptr, 0,
+                            D3D10_SDK_VERSION, &device) == S_OK);
+  assert(device != nullptr);
+  m<ULONG(OV_STDCALL*)(void *)>(device, 2)(device);
+  device = nullptr;
+  assert(D3D10CreateDevice(nullptr, 4, nullptr, 0, D3D10_SDK_VERSION, &device) ==
+         DXGI_ERROR_UNSUPPORTED);
+  assert(device == nullptr);
+  assert(D3D10CreateDevice(nullptr, 1, nullptr, 1, D3D10_SDK_VERSION, &device) ==
+         DXGI_ERROR_UNSUPPORTED);
+  assert(device == nullptr);
+  assert(D3D10CreateDevice(reinterpret_cast<void *>(1), 1, nullptr, 0, D3D10_SDK_VERSION, &device) ==
+         DXGI_ERROR_UNSUPPORTED);
+  assert(device == nullptr);
+
+  void *swap = reinterpret_cast<void *>(1);
+  device = reinterpret_cast<void *>(1);
+  DXGI_SWAP_CHAIN_DESC invalid = desc;
+  invalid.bufferCount = 2;
+  assert(D3D10CreateDeviceAndSwapChain(nullptr, 1, nullptr, 0, D3D10_SDK_VERSION,
+                                       &invalid, &swap, &device) == DXGI_ERROR_UNSUPPORTED);
+  assert(swap == nullptr && device == nullptr);
+
+  invalid = desc;
+  invalid.bufferDesc.width = 0;
+  assert(D3D10CreateDeviceAndSwapChain(nullptr, 1, nullptr, 0, D3D10_SDK_VERSION,
+                                       &invalid, &swap, &device) == E_INVALIDARG);
+  assert(swap == nullptr && device == nullptr);
+
+  invalid = desc;
+  invalid.bufferUsage = 0;
+  assert(D3D10CreateDeviceAndSwapChain(nullptr, 1, nullptr, 0, D3D10_SDK_VERSION,
+                                       &invalid, &swap, &device) == E_INVALIDARG);
+  assert(swap == nullptr && device == nullptr);
+}
+
 static void test_vtable_and_exports() {
   using namespace ov;
   using namespace ov::abi10;
@@ -716,6 +766,13 @@ static void test_injected_present_mirror_pixels() {
   m<UnmapTex>(bb,11)(bb,0);
 
   using Present = HRESULT(OV_STDCALL*)(void*,UINT,UINT);
+  assert(m<Present>(sc,8)(sc,0,DXGI_PRESENT_TEST) == S_OK);
+  assert(m<Present>(sc,8)(sc,4,DXGI_PRESENT_TEST) == S_OK);
+  assert(g_injected->presentCalls == 0); // TEST must not advance or present the image
+  assert(m<Present>(sc,8)(sc,1,0) == DXGI_ERROR_UNSUPPORTED);
+  assert(m<Present>(sc,8)(sc,5,0) == DXGI_ERROR_INVALID_CALL);
+  assert(m<Present>(sc,8)(sc,0,0x8) == DXGI_ERROR_UNSUPPORTED);
+  assert(g_injected->presentCalls == 0);
   assert(m<Present>(sc,8)(sc,0,0) == S_OK);
   assert(g_injected->presentCalls == 1);
   assert(m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data);
@@ -1190,6 +1247,7 @@ void test_device_lifetime_before_children() {
 
 int main() {
   test_guids_and_structs();
+  test_creation_validation();
   test_vtable_and_exports();
   test_vtable_arity_and_stubs();
   test_resource_lifecycle_and_state();

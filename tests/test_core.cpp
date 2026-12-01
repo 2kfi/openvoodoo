@@ -1716,6 +1716,7 @@ void testD3d10Abi() {
   scDesc.bufferDesc.format = ov::abi10::DXGI_FORMAT_R8G8B8A8_UNORM;
   scDesc.sampleDesc.count = 1;
   scDesc.bufferCount = 1;
+  scDesc.bufferUsage = ov::abi10::DXGI_USAGE_RENDER_TARGET_OUTPUT;
   scDesc.windowed = 1;
 
   void *swapchain = nullptr;
