@@ -140,7 +140,8 @@ struct InputElementDesc {
   u32 inputSlotClass;
   u32 instanceDataStepRate;
 };
-static_assert(sizeof(InputElementDesc) == 32, "D3D11_INPUT_ELEMENT_DESC layout");
+static_assert(sizeof(InputElementDesc) == (sizeof(void *) == 8 ? 32u : 28u),
+              "D3D11_INPUT_ELEMENT_DESC layout");
 static_assert(sizeof(BackendVertex) == sizeof(Vertex), "backend and rasterizer vertex layouts");
 
 HRESULT asHresult(Status status) {

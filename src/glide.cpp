@@ -762,7 +762,7 @@ FxU32 textureBytes(FxU8 smallLod, FxU8 largeLod, FxU8 aspect, FxU8 format) {
 
 extern "C" {
 
-void grGlideInit(void) {
+void FX_CALL grGlideInit(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   s.backend.reset();
@@ -796,7 +796,7 @@ void grGlideInit(void) {
   resetEffectsLocked(s);
 }
 
-void grGlideShutdown(void) {
+void FX_CALL grGlideShutdown(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   s.initialized = false;
@@ -806,7 +806,7 @@ void grGlideShutdown(void) {
   s.lastError.clear();
 }
 
-FxBool grSstWinOpen(FxU32 hWnd, FxU32 res, FxU32 refresh, FxU32 color_format, FxU32 origin,
+FxBool FX_CALL grSstWinOpen(FxU32 hWnd, FxU32 res, FxU32 refresh, FxU32 color_format, FxU32 origin,
                     int nColBuffers, int nAuxBuffers) {
   (void)hWnd;
   (void)refresh;
@@ -839,13 +839,13 @@ FxBool grSstWinOpen(FxU32 hWnd, FxU32 res, FxU32 refresh, FxU32 color_format, Fx
   return FXTRUE;
 }
 
-void grSstWinClose(void) {}
+void FX_CALL grSstWinClose(void) {}
 
-FxU32 grColorPackRGBA(FxU32 r, FxU32 g, FxU32 b, FxU32 a) {
+FxU32 FX_CALL grColorPackRGBA(FxU32 r, FxU32 g, FxU32 b, FxU32 a) {
   return ((a & 0xffu) << 24) | ((r & 0xffu) << 16) | ((g & 0xffu) << 8) | (b & 0xffu);
 }
 
-void grVertexLayout(FxU32 param, FxI32 offset, FxU32 mode) {
+void FX_CALL grVertexLayout(FxU32 param, FxI32 offset, FxU32 mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   if (param > GR_VERTEX_OOW_TMU1_OFFSET || offset < 0 || offset > kMaxLayoutOffset ||
       (mode != GR_PARAM_DISABLE && mode != GR_PARAM_ENABLE))
@@ -855,7 +855,7 @@ void grVertexLayout(FxU32 param, FxI32 offset, FxU32 mode) {
   state().layout[param].offset = offset;
 }
 
-void grDrawPoint(const void *a) {
+void FX_CALL grDrawPoint(const void *a) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !a)
@@ -863,7 +863,7 @@ void grDrawPoint(const void *a) {
   submitLocked(s, ov::BackendPrimitive::PointList, {readVertex(a, s)});
 }
 
-void grDrawLine(const void *a, const void *b) {
+void FX_CALL grDrawLine(const void *a, const void *b) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !a || !b)
@@ -871,7 +871,7 @@ void grDrawLine(const void *a, const void *b) {
   submitLocked(s, ov::BackendPrimitive::LineList, {readVertex(a, s), readVertex(b, s)});
 }
 
-void grDrawTriangle(const void *a, const void *b, const void *c) {
+void FX_CALL grDrawTriangle(const void *a, const void *b, const void *c) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !a || !b || !c)
@@ -880,7 +880,7 @@ void grDrawTriangle(const void *a, const void *b, const void *c) {
                {readVertex(a, s), readVertex(b, s), readVertex(c, s)});
 }
 
-void grDrawVertexArray(FxU32 mode, FxU32 count, void *pointers) {
+void FX_CALL grDrawVertexArray(FxU32 mode, FxU32 count, void *pointers) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !pointers || !validPrimitive(mode) || count == 0 ||
@@ -900,7 +900,7 @@ void grDrawVertexArray(FxU32 mode, FxU32 count, void *pointers) {
   drawVertexListLocked(s, mode, vertices);
 }
 
-void grDrawVertexArrayLinear(FxU32 mode, FxU32 count, void *data, FxU32 stride) {
+void FX_CALL grDrawVertexArrayLinear(FxU32 mode, FxU32 count, void *data, FxU32 stride) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !data || !validPrimitive(mode) || count == 0 || stride == 0 ||
@@ -914,11 +914,11 @@ void grDrawVertexArrayLinear(FxU32 mode, FxU32 count, void *data, FxU32 stride) 
   drawVertexListLocked(s, mode, vertices);
 }
 
-void guDrawTriangleWithClip(const void *a, const void *b, const void *c) {
+void FX_CALL guDrawTriangleWithClip(const void *a, const void *b, const void *c) {
   grDrawTriangle(a, b, c);
 }
 
-void grBufferClear(GrColor_t color, GrAlpha_t alpha, FxU16 depth) {
+void FX_CALL grBufferClear(GrColor_t color, GrAlpha_t alpha, FxU16 depth) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !s.backend)
@@ -929,9 +929,9 @@ void grBufferClear(GrColor_t color, GrAlpha_t alpha, FxU16 depth) {
   s.backend->clear(grColor(color, alpha), normalized);
 }
 
-int grBufferNumPending(void) { return 0; }
+int FX_CALL grBufferNumPending(void) { return 0; }
 
-void grBufferSwap(int swap_interval) {
+void FX_CALL grBufferSwap(int swap_interval) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || !s.backend)
@@ -945,31 +945,31 @@ void grBufferSwap(int swap_interval) {
 }
 
 // shortcut: rasterizer draws synchronously, so completion calls have nothing to flush
-void grFinish(void) {}
+void FX_CALL grFinish(void) {}
 
-void grSstIdle(void) {}
+void FX_CALL grSstIdle(void) {}
 
-FxBool grSstIsBusy(void) { return FXFALSE; }
+FxBool FX_CALL grSstIsBusy(void) { return FXFALSE; }
 
-FxU32 grSstVideoLine(void) { return 0; }
+FxU32 FX_CALL grSstVideoLine(void) { return 0; }
 
-FxBool grSstVRetraceOn(void) { return FXFALSE; }
+FxBool FX_CALL grSstVRetraceOn(void) { return FXFALSE; }
 
-FxU32 grSstScreenHeight(void) {
+FxU32 FX_CALL grSstScreenHeight(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
   const GlideState &s = state();
   return s.initialized ? static_cast<FxU32>(s.target.height()) : 0;
 }
 
-FxU32 grSstScreenWidth(void) {
+FxU32 FX_CALL grSstScreenWidth(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
   const GlideState &s = state();
   return s.initialized ? static_cast<FxU32>(s.target.width()) : 0;
 }
 
-FxU32 grSstStatus(void) { return 0; }
+FxU32 FX_CALL grSstStatus(void) { return 0; }
 
-void grAlphaBlendFunction(GrAlphaBlendFnc_t rgb_sf, GrAlphaBlendFnc_t rgb_df,
+void FX_CALL grAlphaBlendFunction(GrAlphaBlendFnc_t rgb_sf, GrAlphaBlendFnc_t rgb_df,
                           GrAlphaBlendFnc_t alpha_sf, GrAlphaBlendFnc_t alpha_df) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
@@ -982,7 +982,7 @@ void grAlphaBlendFunction(GrAlphaBlendFnc_t rgb_sf, GrAlphaBlendFnc_t rgb_df,
   syncBackendState(s);
 }
 
-void grAlphaTestFunction(GrCmpFnc_t function) {
+void FX_CALL grAlphaTestFunction(GrCmpFnc_t function) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (function < GR_CMP_NEVER || function > GR_CMP_ALWAYS)
@@ -992,14 +992,14 @@ void grAlphaTestFunction(GrCmpFnc_t function) {
   syncBackendState(s);
 }
 
-void grAlphaTestReferenceValue(GrAlpha_t value) {
+void FX_CALL grAlphaTestReferenceValue(GrAlpha_t value) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   s.alphaReference = value;
   syncBackendState(s);
 }
 
-void grClipWindow(FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy) {
+void FX_CALL grClipWindow(FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized)
@@ -1013,13 +1013,13 @@ void grClipWindow(FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy) {
   syncBackendState(s);
 }
 
-void grColorMask(FxBool rgb, FxBool a) {
+void FX_CALL grColorMask(FxBool rgb, FxBool a) {
   std::lock_guard<std::mutex> lock(stateMutex());
   state().colorRGB = rgb != FXFALSE;
   state().colorAlpha = a != FXFALSE;
 }
 
-void grCullMode(GrCullMode_t mode) {
+void FX_CALL grCullMode(GrCullMode_t mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (mode < GR_CULL_DISABLE || mode > GR_CULL_POSITIVE)
@@ -1028,7 +1028,7 @@ void grCullMode(GrCullMode_t mode) {
   syncBackendState(s);
 }
 
-void grDepthBufferFunction(GrCmpFnc_t function) {
+void FX_CALL grDepthBufferFunction(GrCmpFnc_t function) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (function < GR_CMP_NEVER || function > GR_CMP_ALWAYS)
@@ -1038,7 +1038,7 @@ void grDepthBufferFunction(GrCmpFnc_t function) {
   syncBackendState(s);
 }
 
-void grDepthBufferMode(GrDepthBufferMode_t mode) {
+void FX_CALL grDepthBufferMode(GrDepthBufferMode_t mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (mode < GR_DEPTHBUFFER_DISABLE || mode > GR_DEPTHBUFFER_WBUFFER)
@@ -1047,24 +1047,24 @@ void grDepthBufferMode(GrDepthBufferMode_t mode) {
   syncBackendState(s);
 }
 
-void grDepthMask(FxBool mask) {
+void FX_CALL grDepthMask(FxBool mask) {
   std::lock_guard<std::mutex> lock(stateMutex());
   state().depthMask = mask != FXFALSE;
   syncBackendState(state());
 }
 
-void grDisableAllEffects(void) {
+void FX_CALL grDisableAllEffects(void) {
   std::lock_guard<std::mutex> lock(stateMutex());
   resetEffectsLocked(state());
 }
 
-void grFogColorValue(GrColor_t fogcolor) {
+void FX_CALL grFogColorValue(GrColor_t fogcolor) {
   std::lock_guard<std::mutex> lock(stateMutex());
   state().fogColorValue = fogcolor;
   syncBackendState(state());
 }
 
-void grFogMode(GrFogMode_t mode) {
+void FX_CALL grFogMode(GrFogMode_t mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (mode < GR_FOG_DISABLE || mode > GR_FOG_WITH_ITERATED_Z)
@@ -1073,7 +1073,7 @@ void grFogMode(GrFogMode_t mode) {
   syncBackendState(s);
 }
 
-void grTexClampMode(GrChipID_t tmu, GrTextureClampMode_t s_clampmode,
+void FX_CALL grTexClampMode(GrChipID_t tmu, GrTextureClampMode_t s_clampmode,
                     GrTextureClampMode_t t_clampmode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
@@ -1088,7 +1088,7 @@ void grTexClampMode(GrChipID_t tmu, GrTextureClampMode_t s_clampmode,
   syncBackendState(s);
 }
 
-void grTexFilterMode(GrChipID_t tmu, GrTextureFilterMode_t minfilter_mode,
+void FX_CALL grTexFilterMode(GrChipID_t tmu, GrTextureFilterMode_t minfilter_mode,
                      GrTextureFilterMode_t magfilter_mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
@@ -1102,7 +1102,7 @@ void grTexFilterMode(GrChipID_t tmu, GrTextureFilterMode_t minfilter_mode,
   syncBackendState(s);
 }
 
-FxBool grGet(FxU32 pname, FxU32 plength, FxI32 *params) {
+FxBool FX_CALL grGet(FxU32 pname, FxU32 plength, FxI32 *params) {
   std::lock_guard<std::mutex> lock(stateMutex());
   const GlideState &s = state();
   if (!s.initialized || !params || plength == 0)
@@ -1158,7 +1158,7 @@ const char *grGetString(FxU32 pname) {
   }
 }
 
-void grViewport(FxI32 x, FxI32 y, FxI32 width, FxI32 height) {
+void FX_CALL grViewport(FxI32 x, FxI32 y, FxI32 width, FxI32 height) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!s.initialized || x < 0 || y < 0 || width <= 0 || height <= 0 ||
@@ -1168,7 +1168,7 @@ void grViewport(FxI32 x, FxI32 y, FxI32 width, FxI32 height) {
   syncBackendState(s);
 }
 
-FxBool grLfbReadRegion(GrBuffer_t src_buffer, FxU32 src_x, FxU32 src_y, FxU32 src_width,
+FxBool FX_CALL grLfbReadRegion(GrBuffer_t src_buffer, FxU32 src_x, FxU32 src_y, FxU32 src_width,
                        FxU32 src_height, FxU32 dst_stride, void *dst_data) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
@@ -1197,11 +1197,11 @@ FxBool grLfbReadRegion(GrBuffer_t src_buffer, FxU32 src_x, FxU32 src_y, FxU32 sr
   return FXTRUE;
 }
 
-FxU16 guEndianSwapBytes(FxU16 value) {
+FxU16 FX_CALL guEndianSwapBytes(FxU16 value) {
   return static_cast<FxU16>((value >> 8) | (value << 8));
 }
 
-FxU32 guEndianSwapWords(FxU32 value) {
+FxU32 FX_CALL guEndianSwapWords(FxU32 value) {
   return ((value & 0xffu) << 24) | ((value & 0xff00u) << 8) | ((value >> 8) & 0xff00u) |
          ((value >> 24) & 0xffu);
 }
@@ -1209,7 +1209,7 @@ FxU32 guEndianSwapWords(FxU32 value) {
 // Glide 2.x LFB ABI. GrLfbInfo_t layout matches 2.x SDK: {int size, void* lfbPtr,
 // FxU32 strideInBytes, GrLfbWriteMode_t writeMode, GrOriginLocation_t origin}.
 
-FxBool grLfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode,
+FxBool FX_CALL grLfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode,
                  GrOriginLocation_t origin, FxBool pixelPipeline, GrLfbInfo_t *info) {
   (void)type;
   (void)pixelPipeline;
@@ -1246,7 +1246,7 @@ FxBool grLfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode,
   return FXTRUE;
 }
 
-FxBool grLfbUnlock(GrLock_t type, GrBuffer_t buffer) {
+FxBool FX_CALL grLfbUnlock(GrLock_t type, GrBuffer_t buffer) {
   (void)type;
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
@@ -1276,7 +1276,7 @@ FxBool grLfbUnlock(GrLock_t type, GrBuffer_t buffer) {
   return FXTRUE;
 }
 
-FxBool grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y, GrLfbSrcFmt_t src_format,
+FxBool FX_CALL grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y, GrLfbSrcFmt_t src_format,
                         FxU32 src_width, FxU32 src_height, FxI32 src_stride, void *src_data) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
@@ -1304,17 +1304,17 @@ FxBool grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y, GrLfbSr
   return FXTRUE;
 }
 
-void grLfbConstantAlpha(GrAlpha_t alpha) {
+void FX_CALL grLfbConstantAlpha(GrAlpha_t alpha) {
   std::lock_guard<std::mutex> lock(stateMutex());
   state().lfbAlpha = alpha;
 }
 
-void grLfbConstantDepth(FxU16 depth) {
+void FX_CALL grLfbConstantDepth(FxU16 depth) {
   std::lock_guard<std::mutex> lock(stateMutex());
   state().lfbDepth = depth;
 }
 
-void grFogTable(const FxU8 *table) {
+void FX_CALL grFogTable(const FxU8 *table) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (!table)
@@ -1325,23 +1325,23 @@ void grFogTable(const FxU8 *table) {
   syncBackendState(s);
 }
 
-FxU32 grTexCalcMemRequired(GrLOD_t lodmin, GrLOD_t lodmax, GrAspectRatio_t aspect, GrTextureFormat_t fmt) {
+FxU32 FX_CALL grTexCalcMemRequired(GrLOD_t lodmin, GrLOD_t lodmax, GrAspectRatio_t aspect, GrTextureFormat_t fmt) {
   return textureBytes(static_cast<FxU8>(lodmin), static_cast<FxU8>(lodmax),
                       static_cast<FxU8>(aspect), static_cast<FxU8>(fmt));
 }
 
-FxU32 grTexMinAddress(GrChipID_t tmu) {
+FxU32 FX_CALL grTexMinAddress(GrChipID_t tmu) {
   std::lock_guard<std::mutex> lock(stateMutex());
   return tmu == GR_TMU0 || tmu == GR_TMU1 ? 0 : GR_NULL_HANDLE;
 }
 
-FxU32 grTexMaxAddress(GrChipID_t tmu) {
+FxU32 FX_CALL grTexMaxAddress(GrChipID_t tmu) {
   std::lock_guard<std::mutex> lock(stateMutex());
   (void)tmu;
   return 256u * 256u * 4u;
 }
 
-void grTexDownloadTable(GrChipID_t tmu, GrTexTable_t type, void *data) {
+void FX_CALL grTexDownloadTable(GrChipID_t tmu, GrTexTable_t type, void *data) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if ((tmu != GR_TMU0 && tmu != GR_TMU1) || type != 0 || !data) {
@@ -1352,7 +1352,7 @@ void grTexDownloadTable(GrChipID_t tmu, GrTexTable_t type, void *data) {
   std::copy(entries, entries + 256, s.palette.begin());
 }
 
-void grTexDownloadMipMap(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTexInfo *info) {
+void FX_CALL grTexDownloadMipMap(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTexInfo *info) {
   (void)evenOdd;
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
@@ -1396,7 +1396,7 @@ void grTexDownloadMipMap(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTe
   s.textureHandle[tmu] = handle;
 }
 
-void grTexSource(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTexInfo *info) {
+void FX_CALL grTexSource(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTexInfo *info) {
   (void)evenOdd;
   (void)info;
   std::lock_guard<std::mutex> lock(stateMutex());
@@ -1416,7 +1416,7 @@ void grTexSource(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTexInfo *i
   syncBackendState(s);
 }
 
-void grTexMultibase(GrChipID_t tmu, FxBool enable) {
+void FX_CALL grTexMultibase(GrChipID_t tmu, FxBool enable) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (tmu != GR_TMU0 && tmu != GR_TMU1)
@@ -1425,7 +1425,7 @@ void grTexMultibase(GrChipID_t tmu, FxBool enable) {
   setErrorLocked("grTexMultibase is tracked but multibase addressing is not implemented");
 }
 
-void grTexLodBiasValue(GrChipID_t tmu, float bias) {
+void FX_CALL grTexLodBiasValue(GrChipID_t tmu, float bias) {
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
   if (tmu != GR_TMU0 && tmu != GR_TMU1)
@@ -1434,7 +1434,7 @@ void grTexLodBiasValue(GrChipID_t tmu, float bias) {
   setErrorLocked("grTexLodBiasValue is tracked but LOD selection is not implemented");
 }
 
-void grLoadGammaTable(FxU32 nentries, FxU32 *red, FxU32 *green, FxU32 *blue) {
+void FX_CALL grLoadGammaTable(FxU32 nentries, FxU32 *red, FxU32 *green, FxU32 *blue) {
   std::lock_guard<std::mutex> lock(stateMutex());
   (void)nentries;
   (void)red;
@@ -1443,13 +1443,13 @@ void grLoadGammaTable(FxU32 nentries, FxU32 *red, FxU32 *green, FxU32 *blue) {
   setErrorLocked("grLoadGammaTable is unsupported by the backend");
 }
 
-void grChromakeyMode(GrChromakeyMode_t mode) {
+void FX_CALL grChromakeyMode(GrChromakeyMode_t mode) {
   std::lock_guard<std::mutex> lock(stateMutex());
   (void)mode;
   setErrorLocked("grChromakeyMode is unsupported by the backend");
 }
 
-void grChromakeyValue(GrColor_t value) {
+void FX_CALL grChromakeyValue(GrColor_t value) {
   std::lock_guard<std::mutex> lock(stateMutex());
   (void)value;
   setErrorLocked("grChromakeyValue is unsupported by the backend");

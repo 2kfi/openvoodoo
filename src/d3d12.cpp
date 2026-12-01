@@ -281,7 +281,8 @@ struct PipelineDescPrefix {
   RasterizerDescLite rasterizer;
   DepthStencilDescLite depthStencil;
 };
-static_assert(sizeof(PipelineDescPrefix) == 552, "D3D12_GRAPHICS_PIPELINE_STATE_DESC prefix");
+static_assert(sizeof(PipelineDescPrefix) == (sizeof(void *) == 8 ? 552u : 500u),
+              "D3D12_GRAPHICS_PIPELINE_STATE_DESC prefix");
 
 struct IndexBufferViewLite {
   u64 location;

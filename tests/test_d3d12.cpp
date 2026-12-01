@@ -282,7 +282,8 @@ struct PipelinePrefix {
   DepthStencilDesc depthStencil{};
 };
 
-static_assert(sizeof(PipelinePrefix) == 552, "pipeline prefix layout");
+static_assert(sizeof(PipelinePrefix) == (sizeof(void *) == 8 ? 552u : 500u),
+              "pipeline prefix layout");
 
 void testLayoutAndArity() {
   static_assert(sizeof(A::D3D12SampleDesc) == 8, "D3D12_SAMPLE_DESC");
