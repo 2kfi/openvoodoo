@@ -544,6 +544,7 @@ void testDirectDrawThenD3D7Frame() {
                  static_cast<size_t>(x)];
   };
   assert(flippedWord(4, 4) == 0xff0000ffu);
+  std::fprintf(stderr, "  app_corpus: ddraw flip probed\n");
 
   void *d3d7 = ov::Direct3DCreate7(0);
   assert(d3d7 != nullptr);
@@ -553,6 +554,7 @@ void testDirectDrawThenD3D7Frame() {
   void *bound = nullptr;
   assert(method<GetRenderTarget>(device, 9)(device, &bound) == ov::S_OK && bound == back);
   assert(method<Release>(bound, 2)(bound) == 3);
+  std::fprintf(stderr, "  app_corpus: d3d7 device bound\n");
 
   const A::D3DViewport viewport{0, 0, 640, 480, 0, 1};
   assert(method<SetViewport>(device, 13)(device, &viewport) == ov::S_OK);
@@ -570,6 +572,7 @@ void testDirectDrawThenD3D7Frame() {
   assert(method<DrawStrided>(device, 29)(device, A::D3DPT_TRIANGLELIST, fvf, &data, 3, 0) ==
          ov::S_OK);
   assert(method<EndScene>(device, 6)(device) == ov::S_OK);
+  std::fprintf(stderr, "  app_corpus: d3d7 draw complete\n");
   assert(method<Flip>(primary, 11)(primary, nullptr, 0) == ov::S_OK);
 
   A::SurfaceDesc2 presented{};

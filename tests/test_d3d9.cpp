@@ -197,6 +197,7 @@ void testVtableLayout() {
   CHECK(method<Create89>(d3d9, 16)(d3d9, 0, ov::abi::D3DDEVTYPE_HAL, nullptr,
                                    ov::abi::D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp,
                                    &device9) == ov::S_OK);
+  std::fprintf(stderr, "  d3d9: device created\n");
   CHECK(slot(device9, 118) != nullptr);
   CHECK(slot(device9, 119) == nullptr);
   {
@@ -215,6 +216,7 @@ void testVtableLayout() {
         checkStub(device9, i, device9Arity[i]);
     }
   }
+  std::fprintf(stderr, "  d3d9: device slots checked\n");
   using DrawTriPatch = ov::HRESULT (*)(void *, void *, void *);
   CHECK(method<DrawTriPatch>(device9, 116)(device9, nullptr, nullptr) == ov::E_NOTIMPL);
 
@@ -275,6 +277,7 @@ void testVtableLayout() {
   for (size_t i = 0; i < 6; ++i)
     CHECK(slot(block9, i) != ov::compat::stubFor(stateBlock9Arity[i]));
 
+  std::fprintf(stderr, "  d3d9: texture/surface/buffer/stateblock checked\n");
   using CreateQuery9 = ov::HRESULT (*)(void *, ov::DWORD, void **);
   void *query9 = nullptr;
   CHECK(method<CreateQuery9>(device9, 118)(device9, 8, &query9) == ov::S_OK);
@@ -285,6 +288,7 @@ void testVtableLayout() {
 
   using Release = ov::ULONG (*)(void *);
   CHECK(method<Release>(block9, 2)(block9) == 0);
+  std::fprintf(stderr, "  d3d9: query checked\n");
   CHECK(method<Release>(query9, 2)(query9) == 0);
   CHECK(method<Release>(surface9, 2)(surface9) == 1);
   CHECK(method<Release>(buffer9, 2)(buffer9) == 0);

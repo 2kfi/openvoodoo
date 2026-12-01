@@ -397,8 +397,10 @@ void testInjectedVulkanResourcesAndState() {
   assert(std::strcmp(ov::backendKindName(g_fake->kind()), "Vulkan") == 0);
   assert(g_fake->saveCalls >= 1);
   assert(level == A::D3D_FEATURE_LEVEL_11_0);
+  std::fprintf(stderr, "  d3d11: device created\n");
   assertVtable(device, 43);
   assertVtable(context, 115);
+  std::fprintf(stderr, "  d3d11: vtables checked\n");
 
   void *other = nullptr;
   assert(method<Query>(device, 0)(device, ov::IID_IUnknown, &other) == ov::S_OK);
@@ -426,6 +428,7 @@ void testInjectedVulkanResourcesAndState() {
   A::BufferDesc readBack{};
   assert(method<BufferDescFn>(vertexBuffer, 10)(vertexBuffer, &readBack) == ov::S_OK);
   assert(readBack.byteWidth == bufferDesc.byteWidth);
+  std::fprintf(stderr, "  d3d11: buffer created\n");
   assertVtable(vertexBuffer, 11);
 
   A::Texture2DDesc textureDesc{};

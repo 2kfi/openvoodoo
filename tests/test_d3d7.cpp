@@ -244,6 +244,7 @@ void testStateBlocks(void *device7) {
   void *bound = nullptr;
   CHECK(method<GetTexture>(device7, 34)(device7, 0, &bound) == ov::S_OK && bound == target);
   CHECK(releaseFace(bound) == 3);
+  std::fprintf(stderr, "  d3d7: query and render target\n");
 
   CHECK(method<SetRenderState>(device7, 20)(device7, ov::abi::D3DRS_ZENABLE, 7) == ov::S_OK);
   ov::abi::D3DViewport viewport{10, 20, 100, 120, 0, 1};
@@ -253,6 +254,7 @@ void testStateBlocks(void *device7) {
   CHECK(method<SetRenderState>(device7, 20)(device7, ov::abi::D3DRS_ZENABLE, 8) == ov::S_OK);
   ov::DWORD block = 0;
   CHECK(method<EndBlock>(device7, 23)(device7, &block) == ov::S_OK && block != 0);
+  std::fprintf(stderr, "  d3d7: begin/end block\n");
 
   CHECK(method<SetRenderState>(device7, 20)(device7, ov::abi::D3DRS_ZENABLE, 3) == ov::S_OK);
   ov::abi::D3DViewport other{0, 0, 50, 50, 0, 1};
@@ -270,6 +272,7 @@ void testStateBlocks(void *device7) {
   bound = nullptr;
   CHECK(method<GetTexture>(device7, 34)(device7, 0, &bound) == ov::S_OK && bound == target);
   CHECK(releaseFace(bound) == 3);
+  std::fprintf(stderr, "  d3d7: apply block\n");
 
   CHECK(method<SetRenderState>(device7, 20)(device7, ov::abi::D3DRS_ZENABLE, 5) == ov::S_OK);
   CHECK(method<CaptureBlock>(device7, 40)(device7, block) == ov::S_OK);
@@ -279,6 +282,7 @@ void testStateBlocks(void *device7) {
   CHECK(value == 5);
   CHECK(method<DeleteBlock>(device7, 41)(device7, block) == ov::S_OK);
 
+  std::fprintf(stderr, "  d3d7: capture/delete block\n");
   // Leave the device with identity transforms and a full viewport for the pixel test.
   ov::abi::D3DMatrix identity{};
   for (int i = 0; i < 4; ++i)
