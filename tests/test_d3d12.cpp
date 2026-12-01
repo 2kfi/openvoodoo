@@ -396,6 +396,10 @@ void testLayoutAndArity() {
     default: return ov::E_INVALIDARG;
     }
   };
+  size_t deviceArityCount = 0;
+  const int *deviceArity =
+      ov::d3d12::arityTable(ov::d3d12::ObjectKind::Device, &deviceArityCount);
+  CHECK(deviceArity != nullptr && deviceArityCount == 44);
   const size_t deviceImplemented[] = {0,  1,  2,  3,  4,  5,  7,  8,  9, 10, 12, 14, 15,
                                       16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 28, 36, 39};
   for (size_t slot = 0; slot < 44; ++slot) {
@@ -404,7 +408,7 @@ void testLayoutAndArity() {
       if (index == slot)
         implemented = true;
     if (!implemented)
-      CHECK(callStub(device, slot, arity[slot]) == ov::E_NOTIMPL);
+      CHECK(deviceArity != nullptr && slot < deviceArityCount);\n      if (deviceArity != nullptr && slot < deviceArityCount)\n        CHECK(callStub(device, slot, deviceArity[slot]) == ov::E_NOTIMPL);
   }
   CHECK(method<NoArgs>(device, 37)(device) == ov::E_NOTIMPL);
   const ov::d3d12::Vtbl *deviceVtbl = ov::d3d12::vtblFor(ov::d3d12::ObjectKind::Device);
