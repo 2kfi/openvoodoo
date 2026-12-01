@@ -1,0 +1,122 @@
+name: CD
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+
+      - name: Configure and build release
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+          cd build && tar czvf ../openvoodoo-linux-x64.tar.gz libopenvoodoo.so libov_core.a
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openvoodoo-linux-x64
+          path: openvoodoo-linux-x64.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure and build Windows release
+        shell: cmd
+        run: |
+          cmake -S . -B build-msvc -G Ninja -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-msvc --parallel
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openvoodoo-windows-x64
+          path: |
+            build-msvc/openvoodoo.dll
+            build-msvc/ov_control_panel.exe
+
+  release:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Linux Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: openvoodoo-linux-x64
+          path: artifacts/linux
+
+      - name: Download Windows Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: openvoodoo-windows-x64
+          path: artifacts/windows
+
+      - name: Package Windows ZIP
+        run: |
+          cd artifacts/windows
+          zip ../openvoodoo-windows-x64.zip openvoodoo.dll ov_control_panel.exe
+          cd ../..
+
+      - name: Generate Provenance and Checksums
+        run: |
+          TAG_NAME="${{ github.ref_name }}"
+          FULL_SHA="${{ github.sha }}"
+          cat <<EOF > artifacts/PROVENANCE.txt
+          source_commit=$FULL_SHA
+          source_ref=$TAG_NAME
+          workflow=.github/workflows/cd.yml
+          workflow_run_id=${{ github.run_id }}
+          workflow_run_attempt=${{ github.run_attempt }}
+          workflow_url=https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          triggering_event=${{ github.event_name }}
+          build_commands=cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+          EOF
+          cd artifacts
+          sha256sum linux/openvoodoo-linux-x64.tar.gz windows/openvoodoo-windows-x64.zip PROVENANCE.txt > CHECKSUMS.sha256
+          cd ..
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/linux/openvoodoo-linux-x64.tar.gz
+            artifacts/windows/openvoodoo-windows-x64.zip
+            artifacts/PROVENANCE.txt
+            artifacts/CHECKSUMS.sha256
+          name: OpenVoodoo ${{ github.ref_name }}
+          body: |
+            ## OpenVoodoo ${{ github.ref_name }} — Initial Clean-Room Legacy Graphics Compatibility Release
+
+            OpenVoodoo is an open compatibility layer for legacy graphics APIs (DirectDraw 1-7, Direct3D 7/8/9, D3D10/11/12 output shims, Glide 2/3, C ABI, Rust wrapper, and Win32 panel).
+
+            ### Included Release Payloads
+            - **`openvoodoo-linux-x64.tar.gz`**: Linux shared library (`libopenvoodoo.so`) and static core library (`libov_core.a`).
+            - **`openvoodoo-windows-x64.zip`**: Windows MSVC x64 binaries (`openvoodoo.dll` and `ov_control_panel.exe`).
+            - **`PROVENANCE.txt`**: Full source commit hash, workflow run ID, and build metadata.
+            - **`CHECKSUMS.sha256`**: SHA-256 integrity checksums for all release assets.
+
+            *Disclaimer: Not affiliated with or endorsed by dgVoodoo2. Provided under the MIT License.*
+          draft: false
+          prerelease: false
