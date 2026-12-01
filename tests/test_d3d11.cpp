@@ -1,3 +1,4 @@
+#include "ov/compat/com_stubs.h"
 #include "ov/backend.h"
 #include "ov/compat/d3d11_abi.h"
 #include "ov/types.h"
@@ -207,7 +208,7 @@ ov::ULONG OV_STDCALL fakeRelease(void *object);
 
 // Minimal IUnknown-shaped interface: SetPrivateDataInterface calls slots 1/2.
 struct FakeUnknown {
-  using Fn = void (*)();
+  using Fn = ov::compat::Fn;
   Fn *vtbl;
   ov::ULONG refs = 1;
   Fn table[3];
@@ -227,9 +228,9 @@ ov::ULONG OV_STDCALL fakeRelease(void *object) {
   return --static_cast<FakeUnknown *>(object)->refs;
 }
 
-template <typename Signature> Signature method(void *face, size_t index) {
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
   auto **table = *reinterpret_cast<void ***>(face);
-  return reinterpret_cast<Signature>(table[index]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>(table[index]);
 }
 
 void assertVtable(void *face, size_t slots) {
@@ -303,17 +304,17 @@ struct InputElementDesc {
   u32 instanceDataStepRate;
 };
 
-static_assert(sizeof(A::SwapChainDesc) == 72, "DXGI_SWAP_CHAIN_DESC layout");
+static_assert(sizeof(A::SwapChainDesc) == (sizeof(void *) == 8 ? 72u : 60u), "DXGI_SWAP_CHAIN_DESC layout");
 static_assert(sizeof(A::BufferDesc) == 24, "D3D11_BUFFER_DESC layout");
 static_assert(sizeof(A::Texture2DDesc) == 44, "D3D11_TEXTURE2D_DESC layout");
-static_assert(sizeof(A::SubresourceData) == 16, "D3D11_SUBRESOURCE_DATA layout");
+static_assert(sizeof(A::SubresourceData) == (sizeof(void *) == 8 ? 16u : 12u), "D3D11_SUBRESOURCE_DATA layout");
 static_assert(sizeof(A::Viewport) == 24, "D3D11_VIEWPORT layout");
-static_assert(sizeof(A::MappedSubresource) == 16, "D3D11_MAPPED_SUBRESOURCE layout");
+static_assert(sizeof(A::MappedSubresource) == (sizeof(void *) == 8 ? 16u : 12u), "D3D11_MAPPED_SUBRESOURCE layout");
 static_assert(sizeof(BlendDesc) == 264, "D3D11_BLEND_DESC layout");
 static_assert(sizeof(DepthStencilDesc) == 52, "D3D11_DEPTH_STENCIL_DESC layout");
 static_assert(sizeof(RasterizerDesc) == 40, "D3D11_RASTERIZER_DESC layout");
 static_assert(sizeof(SamplerDesc) == 52, "D3D11_SAMPLER_DESC layout");
-static_assert(sizeof(InputElementDesc) == 32, "D3D11_INPUT_ELEMENT_DESC layout");
+static_assert(sizeof(InputElementDesc) == (sizeof(void *) == 8 ? 32u : 28u), "D3D11_INPUT_ELEMENT_DESC layout");
 
 using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
 using Ref = ov::ULONG (*)(void *);
@@ -1371,17 +1372,41 @@ void testProductionFactorySelection() {
 } // namespace
 
 int main() {
+  std::fprintf(stderr, "START testAbiAndExports\n");
   testAbiAndExports();
+  std::fprintf(stderr, "DONE testAbiAndExports\n");
+  std::fprintf(stderr, "START testSwapChainCreationValidation\n");
   testSwapChainCreationValidation();
+  std::fprintf(stderr, "DONE testSwapChainCreationValidation\n");
+  std::fprintf(stderr, "START testInjectedVulkanResourcesAndState\n");
   testInjectedVulkanResourcesAndState();
+  std::fprintf(stderr, "DONE testInjectedVulkanResourcesAndState\n");
+  std::fprintf(stderr, "START testDeviceExceptionMode\n");
   testDeviceExceptionMode();
-  testPrivateData(); // CPU-side shim store, not backend/driver private data
+  std::fprintf(stderr, "DONE testDeviceExceptionMode\n");
+  std::fprintf(stderr, "START testPrivateData\n");
+  testPrivateData();
+  std::fprintf(stderr, "DONE testPrivateData\n"); // CPU-side shim store, not backend/driver private data
+  std::fprintf(stderr, "START testInjectedVulkanPresentPath\n");
   testInjectedVulkanPresentPath();
+  std::fprintf(stderr, "DONE testInjectedVulkanPresentPath\n");
+  std::fprintf(stderr, "START testSoftwareFallbackPixels\n");
   testSoftwareFallbackPixels();
+  std::fprintf(stderr, "DONE testSoftwareFallbackPixels\n");
+  std::fprintf(stderr, "START testSoftwarePresentPathWithFake\n");
   testSoftwarePresentPathWithFake();
+  std::fprintf(stderr, "DONE testSoftwarePresentPathWithFake\n");
+  std::fprintf(stderr, "START testRealBackendFallback\n");
   testRealBackendFallback();
+  std::fprintf(stderr, "DONE testRealBackendFallback\n");
+  std::fprintf(stderr, "START testInitializeFailureFallback\n");
   testInitializeFailureFallback();
+  std::fprintf(stderr, "DONE testInitializeFailureFallback\n");
+  std::fprintf(stderr, "START testSoftwareDriverTypeSelection\n");
   testSoftwareDriverTypeSelection();
+  std::fprintf(stderr, "DONE testSoftwareDriverTypeSelection\n");
+  std::fprintf(stderr, "START testProductionFactorySelection\n");
   testProductionFactorySelection();
+  std::fprintf(stderr, "DONE testProductionFactorySelection\n");
   return 0;
 }

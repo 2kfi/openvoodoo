@@ -23,12 +23,14 @@ scripts/verify.sh --quick    # same, but skips ASan/UBSan build and test
 
 `scripts/check_windows_exports.sh` is a separate Windows evidence gate: it
 cross-compiles `libopenvoodoo.dll` with MinGW and inspects the PE export table
-against `scripts/expected_exports.txt`. This is cross-compilation and export
-inspection only; it does not run the DLL on Windows or exercise a runtime/GPU
-path. Real MSVC x64 is gated separately by `.github/workflows/msvc-x64.yml` on
-`windows-latest`: `cl.exe`/`link.exe`, CMake/Ninja configure and build, all 14
-CTest targets (including `opengl_input`), Rust MSVC release build, and DLL/EXE artifact upload.
-MSVC x86/Win32 is unsupported: CMake rejects it at configure time. The MSVC workflow also runs `scripts/check_windows_proxy_dlls.ps1`, which checks that each game-local alias exists and is byte-for-byte identical to `openvoodoo.dll`; this is a packaging check, not a runtime compatibility test.
+against `scripts/expected_exports.txt` (x64) or `scripts/expected_exports-x86.txt`
+(Win32). Pass `x64` or `x86` to select the matching MinGW toolchain; both manifests
+include the D3D12 exports. This is cross-compilation and export inspection only;
+it does not run the DLL on Windows or exercise a runtime/GPU path. MSVC x64 and Win32 are gated as separate jobs in `.github/workflows/msvc-x64.yml` on
+`windows-latest`: compiler/linker configure and build, all 14 CTest targets on both architectures, proxy alias
+verification in both build and install prefixes, and artifact upload. Rust MSVC is currently
+built in the x64 job. MinGW PE export checks run separately for x64 and x86. These are
+compile/link/test/export and packaging checks, not runtime game compatibility tests.
 
 Each check prints `PASS` or `FAIL` as it completes. A failing check prints its captured log.
 The script continues through all checks, prints a summary, and exits nonzero if any check
@@ -69,9 +71,10 @@ and does not need a different verification command.
   and an optimized build in `rust/`.
 - **c header compile** — compiles a small C11 translation unit including `include/ov/ov.h`
   with `-Wall -Wextra -Werror`.
-- **unmangled exports** — requires every expected DirectDraw, Direct3D 7/8/9/10/11/12,
-  Glide, and `ov_version` symbol to appear as an exact, unmangled dynamic export. It does not
-  require zero mangled symbols; the shared library legitimately exports C++ symbols too.
+- **unmangled exports** — requires every architecture's expected DirectDraw, Direct3D,
+  Glide, and C ABI symbols to appear as exact, unmangled dynamic exports. D3D12
+  exports are expected on both architectures. It does not require zero mangled
+  symbols; the shared library legitimately exports C++ symbols too.
 - **windows cross-compile exports** — `scripts/check_windows_exports.sh` builds
   `libopenvoodoo.dll` with the MinGW toolchain and checks its PE export table against
   `scripts/expected_exports.txt`. This is export inspection only, not Windows runtime execution.

@@ -28,7 +28,7 @@
 
 ## 🚀 Key Features
 
-- **Multi-API Shim Layer**: Full COM vtable parity and arity-correct routing for DirectDraw 1 through 7, D3D7, D3D8, D3D9, D3D10, D3D11, D3D12, and Glide 2/3.
+- **Multi-API Shim Layer**: COM vtable coverage and arity-correct routing for DirectDraw 1 through 7, D3D7/8/9/10/11/12, and Glide 2/3. D3D12 builds on both x64 and Win32; no Windows runtime, GPU or WSI validation is claimed for either.
 - **Robust Software Reference Backend**: High-fidelity software rasterizer supporting PAL8, L8, RGB555, RGB565, RGB888, and ARGB8888 surfaces with texture mapping, depth testing, fog, blending, and lighting.
 - **External DXVK Game-Local Installer**: A PowerShell helper downloads official upstream releases, detects x32/x64 from the game executable, installs only the selected D3D API DLLs beside it, backs up conflicts, and supports rollback. DXVK is not bundled or loaded by OpenVoodoo's backend.
 - **Safe C ABI & Idiomatic Rust Wrapper**: Clean C interface (`include/ov/ov.h`) and fully tested Rust crate (`rust/`) wrapping core functionality.
@@ -39,7 +39,7 @@
 
 ## Build & Test
 
-Requirements: A C++17 compiler (GCC, Clang, or MSVC x64), CMake 3.16+, and Rust (2021 edition).
+Requirements: A C++17 compiler (GCC, Clang, MSVC x64, or MSVC Win32), CMake 3.16+, and Rust (2021 edition).
 
 ```sh
 # Clone & build (Release)
@@ -51,15 +51,28 @@ ctest --test-dir build --output-on-failure
 cd rust && cargo test
 ```
 
-### MSVC (Windows x64-only)
-```sh
-cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
-cmake --build build-msvc --config Release
-ctest --test-dir build-msvc -C Release --output-on-failure
-cmake --install build-msvc --config Release --prefix C:/OpenVoodoo
+### MSVC (Windows x64 and Win32)
+Build the architecture that matches the **game executable**. A 32-bit game needs
+the Win32 DLLs even when Windows itself is 64-bit. Both architectures build
+DirectDraw, D3D7/8/9/10/11/12, Glide, software rendering, and the shared
+D3D/OpenGL input translation paths; the D3D12 shim is CPU-side on both, and no
+Windows runtime or GPU execution is claimed.
+
+```powershell
+# 64-bit game
+cmake -S . -B build-msvc-x64 -G "Visual Studio 17 2022" -A x64
+cmake --build build-msvc-x64 --config Release
+ctest --test-dir build-msvc-x64 -C Release --output-on-failure
+cmake --install build-msvc-x64 --config Release --prefix C:/OpenVoodoo/x64
+
+# 32-bit game
+cmake -S . -B build-msvc-x86 -G "Visual Studio 17 2022" -A Win32
+cmake --build build-msvc-x86 --config Release
+ctest --test-dir build-msvc-x86 -C Release --output-on-failure
+cmake --install build-msvc-x86 --config Release --prefix C:/OpenVoodoo/x86
 ```
 
-The build directory contains the game-local proxy DLL names. The install command places those aliases, `openvoodoo.dll`, and the control panel together under the chosen prefix. See [docs/WINDOWS_INSTALL.md](docs/WINDOWS_INSTALL.md) before copying a proxy into a game directory.
+Each architecture build contains game-local proxy DLL names. Install x64 and Win32 to separate prefixes; copy only the matching architecture into a game folder. See [docs/WINDOWS_INSTALL.md](docs/WINDOWS_INSTALL.md) before deployment.
 
 ---
 

@@ -6,7 +6,8 @@
 extern "C" {
 void *__stdcall GetModuleHandleA(const char *);
 void *__stdcall LoadLibraryA(const char *);
-void (__stdcall *GetProcAddress(void *, const char *))();
+using ProcAddress = void (__stdcall *)();
+ProcAddress __stdcall GetProcAddress(void *, const char *);
 int __stdcall FreeLibrary(void *);
 }
 #else

@@ -1,5 +1,8 @@
 #include "ov/backend.h"
+#include "ov/compat/com_stubs.h"
+#if !defined(_WIN32) || defined(_WIN64)
 #include "ov/compat/d3d12_abi.h"
+#endif
 #include "ov/compat/d3d_abi.h"
 #include "ov/compat/glide_abi.h"
 #include "ov/compat/win32_abi.h"
@@ -16,6 +19,7 @@ const char *ov_glideLastError(void);
 const char *ov_glideDiagnostics(void);
 }
 
+#if !defined(_WIN32) || defined(_WIN64)
 namespace ov {
 namespace d3d12 {
 
@@ -25,13 +29,14 @@ bool listState(void *face, BackendState *out);
 
 } // namespace d3d12
 } // namespace ov
+#endif
 
 namespace A = ov::abi;
 
 namespace {
 
-template <typename Fn> Fn method(void *face, size_t slot) {
-  return reinterpret_cast<Fn>((*reinterpret_cast<void ***>(face))[slot]);
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t slot) {
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*reinterpret_cast<void ***>(face))[slot]);
 }
 
 bool contains(const char *haystack, const char *needle) {
@@ -294,6 +299,7 @@ private:
   ov::BackendKind kind_;
 };
 
+#if !defined(_WIN32) || defined(_WIN64)
 void testD3D12Frame() {
   using CreateQueue = ov::HRESULT (*)(void *, const A::D3D12CommandQueueDesc *, const ov::Guid &,
                                       void **);
@@ -473,6 +479,8 @@ void testD3D12Frame() {
   assert(method<Release>(device, 2)(device) == 0);
 }
 
+#endif
+
 void testDirectDrawThenD3D7Frame() {
   using CreateSurface = ov::HRESULT (*)(void *, A::SurfaceDesc2 *, void **, void *);
   using SetDisplayMode = ov::HRESULT (*)(void *, ov::u32, ov::u32, ov::u32, ov::u32, ov::u32);
@@ -588,7 +596,7 @@ void testDirectDrawThenD3D7Frame() {
   assert(method<Release>(draw, 2)(draw) == 0);
 }
 
-void testGlideToD3D9ToD3D12Frame() {
+void testGlideToD3D9Frame() {
   using Create89 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, void *, ov::DWORD,
                                    A::D3DPresentParameters *, void **);
   using Clear = ov::HRESULT (*)(void *, ov::DWORD, ov::Rect *, ov::DWORD, ov::DWORD, float,
@@ -665,14 +673,15 @@ void testGlideToD3D9ToD3D12Frame() {
   const auto *bytes = static_cast<const unsigned char *>(locked.bits);
   assert(bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0xff);
 
+  assert(method<UnlockRect>(back, 14)(back) == ov::S_OK);
+
+#if !defined(_WIN32) || defined(_WIN64)
   ov::Surface bridge(32, 32, ov::PixelFormat::ARGB8888);
   for (int y = 0; y < 32; ++y)
     for (int x = 0; x < 32; ++x)
       bridge.set(x, y, ov::makeColor(words[static_cast<size_t>(y) * stride +
                                            static_cast<size_t>(x)]));
   assert(bridge.raw(16, 16) == 0xff0000ffu);
-  assert(method<UnlockRect>(back, 14)(back) == ov::S_OK);
-
   ov::BackendKind selected = ov::BackendKind::Software;
   const char *reason = nullptr;
   auto chosen = ov::d3d12::selectBackend(&selected, &reason);
@@ -695,6 +704,8 @@ void testGlideToD3D9ToD3D12Frame() {
               sizeof(presentedPixel));
   assert(presentedPixel == 0xff0000ffu);
 
+#endif
+
   assert(method<Release>(back, 2)(back) == 0);
   assert(method<Release>(device, 2)(device) == 0);
   assert(method<Release>(d3d9, 2)(d3d9) == 0);
@@ -703,11 +714,23 @@ void testGlideToD3D9ToD3D12Frame() {
 } // namespace
 
 int main() {
+  std::fprintf(stderr, "START testDirectDrawFrame\n");
   testDirectDrawFrame();
+  std::fprintf(stderr, "DONE testDirectDrawFrame\n");
+  std::fprintf(stderr, "START testGlideFrame\n");
   testGlideFrame();
+  std::fprintf(stderr, "DONE testGlideFrame\n");
+#if !defined(_WIN32) || defined(_WIN64)
+  std::fprintf(stderr, "START testD3D12Frame\n");
   testD3D12Frame();
+  std::fprintf(stderr, "DONE testD3D12Frame\n");
+#endif
+  std::fprintf(stderr, "START testDirectDrawThenD3D7Frame\n");
   testDirectDrawThenD3D7Frame();
-  testGlideToD3D9ToD3D12Frame();
+  std::fprintf(stderr, "DONE testDirectDrawThenD3D7Frame\n");
+  std::fprintf(stderr, "START testGlideToD3D9Frame\n");
+  testGlideToD3D9Frame();
+  std::fprintf(stderr, "DONE testGlideToD3D9Frame\n");
   std::puts("app corpus passed");
   return 0;
 }

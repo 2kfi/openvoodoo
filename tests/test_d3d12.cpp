@@ -51,8 +51,8 @@ namespace {
 
 int failures = 0;
 
-template <typename Fn> Fn method(void *face, size_t slot) {
-  return reinterpret_cast<Fn>((*reinterpret_cast<void ***>(face))[slot]);
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t slot) {
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*reinterpret_cast<void ***>(face))[slot]);
 }
 
 using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
@@ -67,7 +67,7 @@ ov::ULONG OV_STDCALL fakeRelease(void *object);
 
 // Minimal IUnknown-shaped interface: the shim calls vtable slots 1 and 2.
 struct FakeUnknown {
-  using Fn = void (*)();
+  using Fn = ov::compat::Fn;
   Fn *vtbl;
   ov::ULONG refs = 1;
   Fn table[3];
@@ -282,7 +282,8 @@ struct PipelinePrefix {
   DepthStencilDesc depthStencil{};
 };
 
-static_assert(sizeof(PipelinePrefix) == 552, "pipeline prefix layout");
+static_assert(sizeof(PipelinePrefix) == (sizeof(void *) == 8 ? 552u : 500u),
+              "pipeline prefix layout");
 
 void testLayoutAndArity() {
   static_assert(sizeof(A::D3D12SampleDesc) == 8, "D3D12_SAMPLE_DESC");
@@ -290,8 +291,8 @@ void testLayoutAndArity() {
   static_assert(sizeof(A::D3D12HeapProperties) == 20, "D3D12_HEAP_PROPERTIES");
   static_assert(sizeof(A::D3D12ResourceDesc) == 56, "D3D12_RESOURCE_DESC");
   static_assert(sizeof(A::D3D12DescriptorHeapDesc) == 16, "D3D12_DESCRIPTOR_HEAP_DESC");
-  static_assert(sizeof(A::D3D12Range) == 16, "D3D12_RANGE");
-  static_assert(sizeof(A::D3D12CpuDescriptorHandle) == 8, "D3D12_CPU_DESCRIPTOR_HANDLE");
+  static_assert(sizeof(A::D3D12Range) == (sizeof(void *) == 8 ? 16u : 8u), "D3D12_RANGE");
+  static_assert(sizeof(A::D3D12CpuDescriptorHandle) == sizeof(void *), "D3D12_CPU_DESCRIPTOR_HANDLE");
   static_assert(sizeof(A::D3D12GpuDescriptorHandle) == 8, "D3D12_GPU_DESCRIPTOR_HANDLE");
   static_assert(sizeof(A::D3D12VertexBufferView) == 16, "D3D12_VERTEX_BUFFER_VIEW");
   static_assert(sizeof(A::D3D12Viewport) == 24, "D3D12_VIEWPORT");
@@ -379,13 +380,26 @@ void testLayoutAndArity() {
     }
   }
 
-  auto callStub = [](void *face, size_t slot) {
-    using Stub = ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *,
-                                 void *, void *, void *);
-    const auto fn = method<Stub>(face, slot);
-    return fn(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-              nullptr, nullptr);
+  auto callStub = [](void *face, size_t slot, int arity) {
+    switch (arity) {
+    case 0: return method<ov::HRESULT (*)(void *)>(face, slot)(face);
+    case 1: return method<ov::HRESULT (*)(void *, void *)>(face, slot)(face, nullptr);
+    case 2: return method<ov::HRESULT (*)(void *, void *, void *)>(face, slot)(face, nullptr, nullptr);
+    case 3: return method<ov::HRESULT (*)(void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr);
+    case 4: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr);
+    case 5: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 6: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 7: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 8: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 9: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 10: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    default: return ov::E_INVALIDARG;
+    }
   };
+  size_t deviceArityCount = 0;
+  const int *deviceArity =
+      ov::d3d12::arityTable(ov::d3d12::ObjectKind::Device, &deviceArityCount);
+  CHECK(deviceArity != nullptr && deviceArityCount == 44);
   const size_t deviceImplemented[] = {0,  1,  2,  3,  4,  5,  7,  8,  9, 10, 12, 14, 15,
                                       16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 28, 36, 39};
   for (size_t slot = 0; slot < 44; ++slot) {
@@ -393,8 +407,11 @@ void testLayoutAndArity() {
     for (size_t index : deviceImplemented)
       if (index == slot)
         implemented = true;
-    if (!implemented)
-      CHECK(callStub(device, slot) == ov::E_NOTIMPL);
+    if (!implemented) {
+      CHECK(deviceArity != nullptr && slot < deviceArityCount);
+      if (deviceArity != nullptr && slot < deviceArityCount)
+        CHECK(callStub(device, slot, deviceArity[slot]) == ov::E_NOTIMPL);
+    }
   }
   CHECK(method<NoArgs>(device, 37)(device) == ov::E_NOTIMPL);
   const ov::d3d12::Vtbl *deviceVtbl = ov::d3d12::vtblFor(ov::d3d12::ObjectKind::Device);
@@ -883,8 +900,8 @@ void testSdkRootSlots() {
   CHECK(listVtbl != nullptr);
   using RootSignatureFn = void (*)(void *, void *);
   using RootTableFn = void (*)(void *, ov::UINT, A::D3D12GpuDescriptorHandle);
-  const RootSignatureFn signature = method<RootSignatureFn>(list, listSetGraphicsRootSignatureSlot);
-  const RootTableFn table = method<RootTableFn>(list, listSetGraphicsRootDescriptorTableSlot);
+  const auto signature = method<RootSignatureFn>(list, listSetGraphicsRootSignatureSlot);
+  const auto table = method<RootTableFn>(list, listSetGraphicsRootDescriptorTableSlot);
   CHECK((*listVtbl)[listSetComputeRootSignatureSlot] == reinterpret_cast<ov::compat::Fn>(signature));
   CHECK((*listVtbl)[listSetGraphicsRootSignatureSlot] == reinterpret_cast<ov::compat::Fn>(signature));
   CHECK((*listVtbl)[listSetComputeRootDescriptorTableSlot] == reinterpret_cast<ov::compat::Fn>(table));
@@ -1217,16 +1234,36 @@ void testUnmangledExports() {
 } // namespace
 
 int main() {
+  std::fprintf(stderr, "START testLayoutAndArity\n");
   testLayoutAndArity();
+  std::fprintf(stderr, "DONE testLayoutAndArity\n");
+  std::fprintf(stderr, "START testDevicePrivateData\n");
   testDevicePrivateData();
+  std::fprintf(stderr, "DONE testDevicePrivateData\n");
+  std::fprintf(stderr, "START testResourceLifecycle\n");
   testResourceLifecycle();
+  std::fprintf(stderr, "DONE testResourceLifecycle\n");
+  std::fprintf(stderr, "START testCommandReplay\n");
   testCommandReplay();
+  std::fprintf(stderr, "DONE testCommandReplay\n");
+  std::fprintf(stderr, "START testStateRoundTrip\n");
   testStateRoundTrip();
+  std::fprintf(stderr, "DONE testStateRoundTrip\n");
+  std::fprintf(stderr, "START testSdkRootSlots\n");
   testSdkRootSlots();
+  std::fprintf(stderr, "DONE testSdkRootSlots\n");
+  std::fprintf(stderr, "START testDescriptorHeapTypes\n");
   testDescriptorHeapTypes();
+  std::fprintf(stderr, "DONE testDescriptorHeapTypes\n");
+  std::fprintf(stderr, "START testBackendResourceUpload\n");
   testBackendResourceUpload();
+  std::fprintf(stderr, "DONE testBackendResourceUpload\n");
+  std::fprintf(stderr, "START testPresentSelection\n");
   testPresentSelection();
+  std::fprintf(stderr, "DONE testPresentSelection\n");
+  std::fprintf(stderr, "START testUnmangledExports\n");
   testUnmangledExports();
+  std::fprintf(stderr, "DONE testUnmangledExports\n");
   if (failures) {
     std::fprintf(stderr, "%d checks failed\n", failures);
     return 1;

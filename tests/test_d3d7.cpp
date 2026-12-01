@@ -37,11 +37,11 @@ void check(bool condition, const char *expression, int line) {
 
 #define CHECK(expr) check(static_cast<bool>(expr), #expr, __LINE__)
 
-using Fn = void (*)();
+using Fn = ov::compat::Fn;
 
-template <typename Signature> Signature method(void *face, size_t index) {
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
   auto **vtable = reinterpret_cast<Fn **>(face);
-  return reinterpret_cast<Signature>((*vtable)[index]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*vtable)[index]);
 }
 
 ov::compat::Fn slot(void *face, size_t index) {
@@ -415,7 +415,9 @@ void testInjectedBackend() {
 } // namespace
 
 int main() {
+  std::fprintf(stderr, "START testAbi()\n");
   testAbi();
+  std::fprintf(stderr, "DONE testAbi()\n");
   void *d3d7 = ov::Direct3DCreate7(0);
   CHECK(d3d7 != nullptr);
   using Create7 = ov::HRESULT (*)(void *, void *, void *, void **);
@@ -424,12 +426,24 @@ int main() {
   CHECK(method<Create7>(d3d7, 4)(d3d7, nullptr, nullptr, &device7) == ov::S_OK);
   CHECK(device7 != nullptr);
 
+  std::fprintf(stderr, "START testVtables(d\n");
   testVtables(d3d7, device7);
+  std::fprintf(stderr, "DONE testVtables(d\n");
+  std::fprintf(stderr, "START testEnumeration(d\n");
   testEnumeration(d3d7, device7);
+  std::fprintf(stderr, "DONE testEnumeration(d\n");
+  std::fprintf(stderr, "START testStateBlocks(d\n");
   testStateBlocks(device7);
+  std::fprintf(stderr, "DONE testStateBlocks(d\n");
+  std::fprintf(stderr, "START testDrawPixels(d\n");
   testDrawPixels(device7);
+  std::fprintf(stderr, "DONE testDrawPixels(d\n");
+  std::fprintf(stderr, "START testBackendSelection(d\n");
   testBackendSelection(device7);
+  std::fprintf(stderr, "DONE testBackendSelection(d\n");
+  std::fprintf(stderr, "START testInjectedBackend()\n");
   testInjectedBackend();
+  std::fprintf(stderr, "DONE testInjectedBackend()\n");
 
   CHECK(method<Ref>(device7, 2)(device7) == 0);
   CHECK(method<Ref>(d3d7, 2)(d3d7) == 0);

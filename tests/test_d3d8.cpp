@@ -26,9 +26,9 @@ namespace {
 
 using Fn = ov::compat::Fn;
 
-template <typename Signature> Signature method(void *face, size_t index) {
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
   auto **vtable = reinterpret_cast<Fn **>(face);
-  return reinterpret_cast<Signature>((*vtable)[index]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*vtable)[index]);
 }
 
 using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
@@ -154,7 +154,7 @@ void testLayout() {
   assert(ov::abi::IID_IDirect3DVertexBuffer8 == kIidVertexBuffer8);
   assert(ov::abi::D3D_SDK_VERSION_8 == 220);
   assert(ov::abi::D3DENUM_NO_WHQL_LEVEL == 2 && ov::abi::D3DMULTISAMPLE_NONE == 0);
-  static_assert(sizeof(ov::abi::D3DAdapterIdentifier8) == 1072, "D3DADAPTER_IDENTIFIER8 x64 size");
+  static_assert(sizeof(ov::abi::D3DAdapterIdentifier8) == 1072, "D3DADAPTER_IDENTIFIER8 layout");
   static_assert(offsetof(ov::abi::D3DAdapterIdentifier8, driver) == 0, "driver offset");
   static_assert(offsetof(ov::abi::D3DAdapterIdentifier8, description) == 512, "description offset");
   static_assert(offsetof(ov::abi::D3DAdapterIdentifier8, driverVersion) == 1024, "version offset");
@@ -171,7 +171,7 @@ void testLayout() {
   assert(sizeof(ov::abi::D3DLight7) == 104);
   assert(sizeof(ov::abi::D3DSurfaceDesc8) == 32);
   assert(sizeof(ov::Rect) == 16);
-  assert(sizeof(ov::abi::D3DLockedRect) == 16);
+  assert(sizeof(ov::abi::D3DLockedRect) == (sizeof(void *) == 8 ? 16u : 8u));
   assert(ov::abi::D3DFVF_XYZ == 0x002 && ov::abi::D3DFVF_XYZRHW == 0x004 &&
          ov::abi::D3DFVF_DIFFUSE == 0x040);
   assert(ov::abi::D3DPT_TRIANGLELIST == 4 && ov::abi::D3DPT_TRIANGLESTRIP == 5 &&

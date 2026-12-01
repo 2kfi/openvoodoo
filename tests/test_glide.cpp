@@ -36,101 +36,101 @@ static_assert(GR_PARAM_DISABLE == 0x00 && GR_PARAM_ENABLE == 0x01, "Glide 2.x GR
 
 
 // Glide 2.x ABI signatures (sezero/glide glide2x/cvg/glide/src/glide.h, glideutl.h).
-static_assert(std::is_same<decltype(&grGlideInit), void (*)(void)>::value, "grGlideInit void (2.x/3.x)");
-static_assert(std::is_same<decltype(&grGlideShutdown), void (*)(void)>::value, "grGlideShutdown void");
+static_assert(std::is_same<decltype(&grGlideInit), void (FX_CALL *)(void)>::value, "grGlideInit void (2.x/3.x)");
+static_assert(std::is_same<decltype(&grGlideShutdown), void (FX_CALL *)(void)>::value, "grGlideShutdown void");
 static_assert(std::is_same<decltype(&grSstWinOpen),
-                           FxBool (*)(FxU32, FxU32, FxU32, FxU32, FxU32, int, int)>::value,
+                           FxBool (FX_CALL *)(FxU32, FxU32, FxU32, FxU32, FxU32, int, int)>::value,
               "grSstWinOpen FxBool (2.x)");
-static_assert(std::is_same<decltype(&grSstWinClose), void (*)(void)>::value, "grSstWinClose void (2.x)");
-static_assert(std::is_same<decltype(&grColorPackRGBA), FxU32 (*)(FxU32, FxU32, FxU32, FxU32)>::value,
+static_assert(std::is_same<decltype(&grSstWinClose), void (FX_CALL *)(void)>::value, "grSstWinClose void (2.x)");
+static_assert(std::is_same<decltype(&grColorPackRGBA), FxU32 (FX_CALL *)(FxU32, FxU32, FxU32, FxU32)>::value,
               "grColorPackRGBA");
-static_assert(std::is_same<decltype(&grVertexLayout), void (*)(FxU32, FxI32, FxU32)>::value,
+static_assert(std::is_same<decltype(&grVertexLayout), void (FX_CALL *)(FxU32, FxI32, FxU32)>::value,
               "grVertexLayout void(FxU32,FxI32,FxU32) (2.x GLIDE3)");
-static_assert(std::is_same<decltype(&grDrawPoint), void (*)(const void *)>::value, "grDrawPoint");
-static_assert(std::is_same<decltype(&grDrawLine), void (*)(const void *, const void *)>::value, "grDrawLine");
+static_assert(std::is_same<decltype(&grDrawPoint), void (FX_CALL *)(const void *)>::value, "grDrawPoint");
+static_assert(std::is_same<decltype(&grDrawLine), void (FX_CALL *)(const void *, const void *)>::value, "grDrawLine");
 static_assert(std::is_same<decltype(&grDrawTriangle),
-                           void (*)(const void *, const void *, const void *)>::value,
+                           void (FX_CALL *)(const void *, const void *, const void *)>::value,
               "grDrawTriangle");
-static_assert(std::is_same<decltype(&grDrawVertexArray), void (*)(FxU32, FxU32, void *)>::value,
+static_assert(std::is_same<decltype(&grDrawVertexArray), void (FX_CALL *)(FxU32, FxU32, void *)>::value,
               "grDrawVertexArray");
 static_assert(std::is_same<decltype(&grDrawVertexArrayLinear),
-                           void (*)(FxU32, FxU32, void *, FxU32)>::value,
+                           void (FX_CALL *)(FxU32, FxU32, void *, FxU32)>::value,
               "grDrawVertexArrayLinear (2.x name)");
 static_assert(std::is_same<decltype(&guDrawTriangleWithClip),
-                           void (*)(const void *, const void *, const void *)>::value,
+                           void (FX_CALL *)(const void *, const void *, const void *)>::value,
               "guDrawTriangleWithClip void (2.x glideutl)");
-static_assert(std::is_same<decltype(&grBufferClear), void (*)(GrColor_t, GrAlpha_t, FxU16)>::value,
+static_assert(std::is_same<decltype(&grBufferClear), void (FX_CALL *)(GrColor_t, GrAlpha_t, FxU16)>::value,
               "grBufferClear FxU16 depth (2.x)");
-static_assert(std::is_same<decltype(&grBufferNumPending), int (*)(void)>::value, "grBufferNumPending");
-static_assert(std::is_same<decltype(&grBufferSwap), void (*)(int)>::value, "grBufferSwap int (2.x)");
-static_assert(std::is_same<decltype(&grFinish), void (*)(void)>::value, "grFinish");
-static_assert(std::is_same<decltype(&grSstIdle), void (*)(void)>::value, "grSstIdle");
-static_assert(std::is_same<decltype(&grSstIsBusy), FxBool (*)(void)>::value, "grSstIsBusy");
-static_assert(std::is_same<decltype(&grSstVideoLine), FxU32 (*)(void)>::value, "grSstVideoLine");
-static_assert(std::is_same<decltype(&grSstVRetraceOn), FxBool (*)(void)>::value, "grSstVRetraceOn");
-static_assert(std::is_same<decltype(&grSstScreenHeight), FxU32 (*)(void)>::value, "grSstScreenHeight");
-static_assert(std::is_same<decltype(&grSstScreenWidth), FxU32 (*)(void)>::value, "grSstScreenWidth");
-static_assert(std::is_same<decltype(&grSstStatus), FxU32 (*)(void)>::value, "grSstStatus");
+static_assert(std::is_same<decltype(&grBufferNumPending), int (FX_CALL *)(void)>::value, "grBufferNumPending");
+static_assert(std::is_same<decltype(&grBufferSwap), void (FX_CALL *)(int)>::value, "grBufferSwap int (2.x)");
+static_assert(std::is_same<decltype(&grFinish), void (FX_CALL *)(void)>::value, "grFinish");
+static_assert(std::is_same<decltype(&grSstIdle), void (FX_CALL *)(void)>::value, "grSstIdle");
+static_assert(std::is_same<decltype(&grSstIsBusy), FxBool (FX_CALL *)(void)>::value, "grSstIsBusy");
+static_assert(std::is_same<decltype(&grSstVideoLine), FxU32 (FX_CALL *)(void)>::value, "grSstVideoLine");
+static_assert(std::is_same<decltype(&grSstVRetraceOn), FxBool (FX_CALL *)(void)>::value, "grSstVRetraceOn");
+static_assert(std::is_same<decltype(&grSstScreenHeight), FxU32 (FX_CALL *)(void)>::value, "grSstScreenHeight");
+static_assert(std::is_same<decltype(&grSstScreenWidth), FxU32 (FX_CALL *)(void)>::value, "grSstScreenWidth");
+static_assert(std::is_same<decltype(&grSstStatus), FxU32 (FX_CALL *)(void)>::value, "grSstStatus");
 static_assert(std::is_same<decltype(&grAlphaBlendFunction),
-                           void (*)(GrAlphaBlendFnc_t, GrAlphaBlendFnc_t, GrAlphaBlendFnc_t,
+                           void (FX_CALL *)(GrAlphaBlendFnc_t, GrAlphaBlendFnc_t, GrAlphaBlendFnc_t,
                                     GrAlphaBlendFnc_t)>::value,
               "grAlphaBlendFunction");
-static_assert(std::is_same<decltype(&grAlphaTestFunction), void (*)(GrCmpFnc_t)>::value, "grAlphaTestFunction");
-static_assert(std::is_same<decltype(&grAlphaTestReferenceValue), void (*)(GrAlpha_t)>::value, "grAlphaTestReferenceValue");
-static_assert(std::is_same<decltype(&grClipWindow), void (*)(FxU32, FxU32, FxU32, FxU32)>::value, "grClipWindow");
-static_assert(std::is_same<decltype(&grColorMask), void (*)(FxBool, FxBool)>::value, "grColorMask");
-static_assert(std::is_same<decltype(&grCullMode), void (*)(GrCullMode_t)>::value, "grCullMode");
-static_assert(std::is_same<decltype(&grDepthBufferFunction), void (*)(GrCmpFnc_t)>::value, "grDepthBufferFunction");
-static_assert(std::is_same<decltype(&grDepthBufferMode), void (*)(GrDepthBufferMode_t)>::value, "grDepthBufferMode");
-static_assert(std::is_same<decltype(&grDepthMask), void (*)(FxBool)>::value, "grDepthMask");
-static_assert(std::is_same<decltype(&grDisableAllEffects), void (*)(void)>::value, "grDisableAllEffects");
-static_assert(std::is_same<decltype(&grFogColorValue), void (*)(GrColor_t)>::value, "grFogColorValue");
-static_assert(std::is_same<decltype(&grFogMode), void (*)(GrFogMode_t)>::value, "grFogMode");
+static_assert(std::is_same<decltype(&grAlphaTestFunction), void (FX_CALL *)(GrCmpFnc_t)>::value, "grAlphaTestFunction");
+static_assert(std::is_same<decltype(&grAlphaTestReferenceValue), void (FX_CALL *)(GrAlpha_t)>::value, "grAlphaTestReferenceValue");
+static_assert(std::is_same<decltype(&grClipWindow), void (FX_CALL *)(FxU32, FxU32, FxU32, FxU32)>::value, "grClipWindow");
+static_assert(std::is_same<decltype(&grColorMask), void (FX_CALL *)(FxBool, FxBool)>::value, "grColorMask");
+static_assert(std::is_same<decltype(&grCullMode), void (FX_CALL *)(GrCullMode_t)>::value, "grCullMode");
+static_assert(std::is_same<decltype(&grDepthBufferFunction), void (FX_CALL *)(GrCmpFnc_t)>::value, "grDepthBufferFunction");
+static_assert(std::is_same<decltype(&grDepthBufferMode), void (FX_CALL *)(GrDepthBufferMode_t)>::value, "grDepthBufferMode");
+static_assert(std::is_same<decltype(&grDepthMask), void (FX_CALL *)(FxBool)>::value, "grDepthMask");
+static_assert(std::is_same<decltype(&grDisableAllEffects), void (FX_CALL *)(void)>::value, "grDisableAllEffects");
+static_assert(std::is_same<decltype(&grFogColorValue), void (FX_CALL *)(GrColor_t)>::value, "grFogColorValue");
+static_assert(std::is_same<decltype(&grFogMode), void (FX_CALL *)(GrFogMode_t)>::value, "grFogMode");
 static_assert(std::is_same<decltype(&grTexClampMode),
-                           void (*)(GrChipID_t, GrTextureClampMode_t, GrTextureClampMode_t)>::value,
+                           void (FX_CALL *)(GrChipID_t, GrTextureClampMode_t, GrTextureClampMode_t)>::value,
               "grTexClampMode");
 static_assert(std::is_same<decltype(&grTexFilterMode),
-                           void (*)(GrChipID_t, GrTextureFilterMode_t, GrTextureFilterMode_t)>::value,
+                           void (FX_CALL *)(GrChipID_t, GrTextureFilterMode_t, GrTextureFilterMode_t)>::value,
               "grTexFilterMode");
-static_assert(std::is_same<decltype(&grGet), FxBool (*)(FxU32, FxU32, FxI32 *)>::value, "grGet FxBool (2.x)");
-static_assert(std::is_same<decltype(&grGetString), const char *(*)(FxU32)>::value, "grGetString");
-static_assert(std::is_same<decltype(&grViewport), void (*)(FxI32, FxI32, FxI32, FxI32)>::value, "grViewport");
+static_assert(std::is_same<decltype(&grGet), FxBool (FX_CALL *)(FxU32, FxU32, FxI32 *)>::value, "grGet FxBool (2.x)");
+static_assert(std::is_same<decltype(&grGetString), const char *(FX_CALL *)(FxU32)>::value, "grGetString");
+static_assert(std::is_same<decltype(&grViewport), void (FX_CALL *)(FxI32, FxI32, FxI32, FxI32)>::value, "grViewport");
 static_assert(std::is_same<decltype(&grLfbReadRegion),
-                           FxBool (*)(GrBuffer_t, FxU32, FxU32, FxU32, FxU32, FxU32, void *)>::value,
+                           FxBool (FX_CALL *)(GrBuffer_t, FxU32, FxU32, FxU32, FxU32, FxU32, void *)>::value,
               "grLfbReadRegion");
-static_assert(std::is_same<decltype(&guEndianSwapBytes), FxU16 (*)(FxU16)>::value, "guEndianSwapBytes");
-static_assert(std::is_same<decltype(&guEndianSwapWords), FxU32 (*)(FxU32)>::value, "guEndianSwapWords");
+static_assert(std::is_same<decltype(&guEndianSwapBytes), FxU16 (FX_CALL *)(FxU16)>::value, "guEndianSwapBytes");
+static_assert(std::is_same<decltype(&guEndianSwapWords), FxU32 (FX_CALL *)(FxU32)>::value, "guEndianSwapWords");
 static_assert(std::is_same<decltype(&grLfbLock),
-                           FxBool (*)(GrLock_t, GrBuffer_t, GrLfbWriteMode_t, GrOriginLocation_t, FxBool, GrLfbInfo_t *)>::value,
+                           FxBool (FX_CALL *)(GrLock_t, GrBuffer_t, GrLfbWriteMode_t, GrOriginLocation_t, FxBool, GrLfbInfo_t *)>::value,
               "grLfbLock (2.x)");
-static_assert(std::is_same<decltype(&grLfbUnlock), FxBool (*)(GrLock_t, GrBuffer_t)>::value,
+static_assert(std::is_same<decltype(&grLfbUnlock), FxBool (FX_CALL *)(GrLock_t, GrBuffer_t)>::value,
               "grLfbUnlock (2.x)");
 static_assert(std::is_same<decltype(&grLfbWriteRegion),
-                           FxBool (*)(GrBuffer_t, FxU32, FxU32, GrLfbSrcFmt_t, FxU32, FxU32, FxI32, void *)>::value,
+                           FxBool (FX_CALL *)(GrBuffer_t, FxU32, FxU32, GrLfbSrcFmt_t, FxU32, FxU32, FxI32, void *)>::value,
               "grLfbWriteRegion (2.x)");
-static_assert(std::is_same<decltype(&grLfbConstantAlpha), void (*)(GrAlpha_t)>::value, "grLfbConstantAlpha");
-static_assert(std::is_same<decltype(&grLfbConstantDepth), void (*)(FxU16)>::value, "grLfbConstantDepth");
-static_assert(std::is_same<decltype(&grFogTable), void (*)(const GrFog_t *)>::value, "grFogTable");
+static_assert(std::is_same<decltype(&grLfbConstantAlpha), void (FX_CALL *)(GrAlpha_t)>::value, "grLfbConstantAlpha");
+static_assert(std::is_same<decltype(&grLfbConstantDepth), void (FX_CALL *)(FxU16)>::value, "grLfbConstantDepth");
+static_assert(std::is_same<decltype(&grFogTable), void (FX_CALL *)(const GrFog_t *)>::value, "grFogTable");
 static_assert(std::is_same<decltype(&grTexCalcMemRequired),
-                           FxU32 (*)(GrLOD_t, GrLOD_t, GrAspectRatio_t, GrTextureFormat_t)>::value,
+                           FxU32 (FX_CALL *)(GrLOD_t, GrLOD_t, GrAspectRatio_t, GrTextureFormat_t)>::value,
               "grTexCalcMemRequired (2.x)");
-static_assert(std::is_same<decltype(&grTexMinAddress), FxU32 (*)(GrChipID_t)>::value, "grTexMinAddress");
-static_assert(std::is_same<decltype(&grTexMaxAddress), FxU32 (*)(GrChipID_t)>::value, "grTexMaxAddress");
-static_assert(std::is_same<decltype(&grTexDownloadTable), void (*)(GrChipID_t, GrTexTable_t, void *)>::value,
+static_assert(std::is_same<decltype(&grTexMinAddress), FxU32 (FX_CALL *)(GrChipID_t)>::value, "grTexMinAddress");
+static_assert(std::is_same<decltype(&grTexMaxAddress), FxU32 (FX_CALL *)(GrChipID_t)>::value, "grTexMaxAddress");
+static_assert(std::is_same<decltype(&grTexDownloadTable), void (FX_CALL *)(GrChipID_t, GrTexTable_t, void *)>::value,
               "grTexDownloadTable (2.x)");
 static_assert(std::is_same<decltype(&grTexDownloadMipMap),
-                           void (*)(GrChipID_t, FxU32, FxU32, GrTexInfo *)>::value,
+                           void (FX_CALL *)(GrChipID_t, FxU32, FxU32, GrTexInfo *)>::value,
               "grTexDownloadMipMap (2.x)");
 static_assert(std::is_same<decltype(&grTexSource),
-                           void (*)(GrChipID_t, FxU32, FxU32, GrTexInfo *)>::value,
+                           void (FX_CALL *)(GrChipID_t, FxU32, FxU32, GrTexInfo *)>::value,
               "grTexSource (2.x)");
-static_assert(std::is_same<decltype(&grTexMultibase), void (*)(GrChipID_t, FxBool)>::value, "grTexMultibase");
-static_assert(std::is_same<decltype(&grTexLodBiasValue), void (*)(GrChipID_t, float)>::value, "grTexLodBiasValue");
+static_assert(std::is_same<decltype(&grTexMultibase), void (FX_CALL *)(GrChipID_t, FxBool)>::value, "grTexMultibase");
+static_assert(std::is_same<decltype(&grTexLodBiasValue), void (FX_CALL *)(GrChipID_t, float)>::value, "grTexLodBiasValue");
 static_assert(std::is_same<decltype(&grLoadGammaTable),
-                           void (*)(FxU32, FxU32 *, FxU32 *, FxU32 *)>::value,
+                           void (FX_CALL *)(FxU32, FxU32 *, FxU32 *, FxU32 *)>::value,
               "grLoadGammaTable");
-static_assert(std::is_same<decltype(&grChromakeyMode), void (*)(GrChromakeyMode_t)>::value, "grChromakeyMode");
-static_assert(std::is_same<decltype(&grChromakeyValue), void (*)(GrColor_t)>::value, "grChromakeyValue");
+static_assert(std::is_same<decltype(&grChromakeyMode), void (FX_CALL *)(GrChromakeyMode_t)>::value, "grChromakeyMode");
+static_assert(std::is_same<decltype(&grChromakeyValue), void (FX_CALL *)(GrColor_t)>::value, "grChromakeyValue");
 static_assert(std::is_same<decltype(&ov_glideLastError), const char *(*)()>::value, "ov_glideLastError");
 static_assert(std::is_same<decltype(&ov_glideDiagnostics), const char *(*)()>::value, "ov_glideDiagnostics");
 
@@ -152,16 +152,16 @@ static_assert(offsetof(GrTexInfo, largeLod) == 4, "2.x GrTexInfo.largeLod");
 static_assert(offsetof(GrTexInfo, aspectRatio) == 8, "2.x GrTexInfo.aspectRatio");
 static_assert(offsetof(GrTexInfo, format) == 12, "2.x GrTexInfo.format");
 static_assert(offsetof(GrTexInfo, data) == 16, "2.x GrTexInfo.data offset");
-static_assert(sizeof(GrTexInfo) == 24, "2.x GrTexInfo sizeof");
+static_assert(sizeof(GrTexInfo) == (sizeof(void *) == 8 ? 24u : 20u), "2.x GrTexInfo sizeof");
 
 // Glide 2.x GrLfbInfo_t: {int size; void *lfbPtr; FxU32 strideInBytes;
 // GrLfbWriteMode_t writeMode; GrOriginLocation_t origin;} => ptr@8, sizeof 32 on x64.
 static_assert(offsetof(GrLfbInfo_t, size) == 0, "2.x GrLfbInfo_t.size");
-static_assert(offsetof(GrLfbInfo_t, lfbPtr) == 8, "2.x GrLfbInfo_t.lfbPtr");
-static_assert(offsetof(GrLfbInfo_t, strideInBytes) == 16, "2.x GrLfbInfo_t.strideInBytes");
-static_assert(offsetof(GrLfbInfo_t, writeMode) == 20, "2.x GrLfbInfo_t.writeMode");
-static_assert(offsetof(GrLfbInfo_t, origin) == 24, "2.x GrLfbInfo_t.origin");
-static_assert(sizeof(GrLfbInfo_t) == 32, "2.x GrLfbInfo_t sizeof");
+static_assert(offsetof(GrLfbInfo_t, lfbPtr) == (sizeof(void *) == 8 ? 8u : 4u), "2.x GrLfbInfo_t.lfbPtr");
+static_assert(offsetof(GrLfbInfo_t, strideInBytes) == (sizeof(void *) == 8 ? 16u : 8u), "2.x GrLfbInfo_t.strideInBytes");
+static_assert(offsetof(GrLfbInfo_t, writeMode) == (sizeof(void *) == 8 ? 20u : 12u), "2.x GrLfbInfo_t.writeMode");
+static_assert(offsetof(GrLfbInfo_t, origin) == (sizeof(void *) == 8 ? 24u : 16u), "2.x GrLfbInfo_t.origin");
+static_assert(sizeof(GrLfbInfo_t) == (sizeof(void *) == 8 ? 32u : 20u), "2.x GrLfbInfo_t sizeof");
 
 void testExports() {
   static const char *names[] = {
@@ -179,8 +179,12 @@ void testExports() {
       "grTexMaxAddress", "grTexDownloadTable", "grTexDownloadMipMap", "grTexSource",
       "grTexMultibase", "grTexLodBiasValue", "grLoadGammaTable", "grChromakeyMode",
       "grChromakeyValue", "ov_glideLastError", "ov_glideDiagnostics"};
-  for (const char *name : names)
-    assert(ovtest::hasExport(name));
+  for (const char *name : names) {
+    if (!ovtest::hasExport(name)) {
+      std::fprintf(stderr, "Missing expected OpenVoodoo export: %s\n", name);
+      assert(false);
+    }
+  }
   // docs/FEATURE_MATRIX_GLIDE.md lists these as deliberately absent, not stubbed.
   static const char *absent[] = {"grTexDownloadMipMapLevel", "grAlphaCombine", "grLfbGetReadPtr",
                                  "grSstSelect"};

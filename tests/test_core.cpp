@@ -39,11 +39,11 @@ void check(bool condition, const char *expression, int line) {
 
 #define CHECK(expr) check(static_cast<bool>(expr), #expr, __LINE__)
 
-using Fn = void (*)();
+using Fn = ov::compat::Fn;
 
-template <typename Signature> Signature method(void *face, size_t index) {
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
   auto **vtable = reinterpret_cast<Fn **>(face);
-  return reinterpret_cast<Signature>((*vtable)[index]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*vtable)[index]);
 }
 
 ov::compat::Fn vtableSlot(void *face, size_t index) {
@@ -983,6 +983,7 @@ void testD3d8StateBlocks() {
   CHECK(method<Release>(d3d8, 2)(d3d8) == 0);
 }
 
+#if !defined(_WIN32) || defined(_WIN64)
 void testD3d12Abi() {
   using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
   using AddRef = ov::ULONG (*)(void *);
@@ -1215,6 +1216,7 @@ void testD3d12Abi() {
   CHECK(method<Release>(vertexBuffer, 2)(vertexBuffer) == 0);
   CHECK(method<Release>(device, 2)(device) == 0);
 }
+#endif
 
 void testD3d11Abi() {
   namespace A = ov::abi11;
@@ -2369,14 +2371,19 @@ void testAbiLayoutAndVtables() {
   };
 
   static_assert(sizeof(ov::abi::Caps) == 148, "DDCAPS_DX5+ common prefix");
-  static_assert(sizeof(ov::abi::D3DPresentParameters) == 64, "D3DPRESENT_PARAMETERS layout");
-  static_assert(offsetof(ov::abi::D3DPresentParameters, deviceWindow) == 32);
+  static_assert(sizeof(ov::abi::D3DPresentParameters) == (sizeof(void *) == 8 ? 64u : 56u),
+                "D3DPRESENT_PARAMETERS layout");
+  static_assert(offsetof(ov::abi::D3DPresentParameters, deviceWindow) ==
+                (sizeof(void *) == 8 ? 32u : 28u));
   static_assert(sizeof(ov::abi::D3DViewport) == 24, "D3DVIEWPORT8 layout");
   static_assert(sizeof(ov::abi::D3DSurfaceDesc9) == 32, "D3DSURFACE_DESC9 layout");
   static_assert(sizeof(ov::abi10::DXGI_MODE_DESC) == 28, "DXGI_MODE_DESC layout");
-  static_assert(sizeof(ov::abi10::DXGI_SWAP_CHAIN_DESC) == 72, "DXGI_SWAP_CHAIN_DESC layout");
-  static_assert(offsetof(ov::abi10::DXGI_SWAP_CHAIN_DESC, outputWindow) == 48);
-  static_assert(sizeof(ov::abi11::SwapChainDesc) == 72, "D3D11 swap chain desc layout");
+  static_assert(sizeof(ov::abi10::DXGI_SWAP_CHAIN_DESC) == (sizeof(void *) == 8 ? 72u : 60u),
+                "DXGI_SWAP_CHAIN_DESC layout");
+  static_assert(offsetof(ov::abi10::DXGI_SWAP_CHAIN_DESC, outputWindow) ==
+                (sizeof(void *) == 8 ? 48u : 44u));
+  static_assert(sizeof(ov::abi11::SwapChainDesc) == (sizeof(void *) == 8 ? 72u : 60u),
+                "D3D11 swap chain desc layout");
   static_assert(sizeof(ov::abi::D3D12ResourceDesc) == 56, "D3D12_RESOURCE_DESC layout");
   static_assert(offsetof(ov::abi::D3D12ResourceDesc, width) == 16);
   static_assert(offsetof(ov::abi::D3D12ResourceDesc, format) == 32);
@@ -2731,7 +2738,9 @@ int main() {
   testD3d7DeviceMethods();
   testD3d9StateBlocksAndQueries();
   testD3d8StateBlocks();
+#if !defined(_WIN32) || defined(_WIN64)
   testD3d12Abi();
+#endif
   testD3d10Abi();
   testD3d11Abi();
   testGlideAbi();

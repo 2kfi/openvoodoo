@@ -83,7 +83,7 @@ struct D3DDisplayMode {
   u32 format;
 };
 
-// D3DADAPTER_IDENTIFIER8 (MAX_DEVICE_IDENTIFIER_STRING == 512); x86_64 LARGE_INTEGER alignment.
+// D3DADAPTER_IDENTIFIER8 (MAX_DEVICE_IDENTIFIER_STRING == 512); LARGE_INTEGER is 8-byte aligned on Win32 and Win64.
 struct D3DAdapterIdentifier8 {
   char driver[512];
   char description[512];
@@ -95,7 +95,7 @@ struct D3DAdapterIdentifier8 {
   Guid deviceIdentifier;
   u32 whqlLevel;
 };
-static_assert(sizeof(D3DAdapterIdentifier8) == 1072, "D3DADAPTER_IDENTIFIER8 x64 size");
+static_assert(sizeof(D3DAdapterIdentifier8) == 1072, "D3DADAPTER_IDENTIFIER8 layout");
 static_assert(offsetof(D3DAdapterIdentifier8, driver) == 0, "D3DADAPTER_IDENTIFIER8 driver");
 static_assert(offsetof(D3DAdapterIdentifier8, description) == 512, "D3DADAPTER_IDENTIFIER8 description");
 static_assert(offsetof(D3DAdapterIdentifier8, driverVersion) == 1024, "D3DADAPTER_IDENTIFIER8 version");

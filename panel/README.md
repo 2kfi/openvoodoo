@@ -14,7 +14,7 @@ ctest --test-dir build --output-on-failure
 
 The core and CTest logic build anywhere C++17 does. The GUI target `ov_control_panel` is guarded by `if(WIN32)`, so Linux and the Rust crate are unaffected. No Qt and no third-party libraries are used: the GUI links only Win32, comctl32, and this repository's `ov_core`.
 
-MSVC support is x64-only: configure with a Visual Studio generator and `-A x64` (for example `-G "Visual Studio 17 2022" -A x64`) and build with `--config Release`. MSVC Win32/x86 is unsupported and rejected at configure time because the 32-bit ABI layout assertions and undecorated stdcall export aliases are not implemented. MinGW-w64 cross builds use `cmake/mingw-w64-x86_64.cmake`; MSVC produces `openvoodoo.dll` while those cross builds produce `libopenvoodoo.dll`. Native Windows/MSVC compilation and execution were not performed in this Linux environment; the local Windows gate is MinGW x64 PE export inspection only, and no runtime or GPU validation is claimed.
+MSVC builds x64 and Win32: configure with a Visual Studio generator and `-A x64` or `-A Win32` (for example `-G "Visual Studio 17 2022" -A x64`) and build with `--config Release`. Both architectures include D3D12, and the Win32 build maps `__stdcall` exports to undecorated names through `cmake/openvoodoo-x86.def`. MinGW-w64 cross builds use `cmake/mingw-w64-x86_64.cmake` and `cmake/mingw-w64-i686.cmake`; MSVC produces `openvoodoo.dll` while those cross builds produce `libopenvoodoo.dll`. Native Windows/MSVC compilation and execution were not performed in this Linux environment; the local Windows gate is MinGW x64/x86 PE export inspection only, and no runtime or GPU validation is claimed.
 
 ## Config format
 

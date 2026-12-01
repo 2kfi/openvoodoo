@@ -1,12 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(openvoodoo LANGUAGES CXX VERSION 0.1.0)
 
-if(MSVC AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-  message(FATAL_ERROR
-    "MSVC Win32/x86 is unsupported: 32-bit ABI layout assertions and "
-    "undecorated stdcall export aliases are not implemented. Configure with -A x64.")
-endif()
-
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -54,6 +48,17 @@ add_library(openvoodoo SHARED src/ddraw.cpp src/api.cpp src/d3d.cpp src/d3d10.cp
 target_link_libraries(openvoodoo PRIVATE ov_core)
 target_include_directories(openvoodoo PUBLIC include)
 target_compile_definitions(openvoodoo PRIVATE OV_BUILDING_SHARED=1)
+
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+  if(MSVC)
+    # Export Win32 stdcall functions under the undecorated names imported by
+    # legacy games. The .def file maps those names to decorated linker symbols.
+    target_sources(openvoodoo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/openvoodoo-x86.def")
+  elseif(MINGW)
+    # MinGW otherwise exports stdcall names with @N suffixes.
+    target_link_options(openvoodoo PRIVATE -Wl,--kill-at)
+  endif()
+endif()
 
 enable_testing()
 add_executable(ov_tests tests/test_core.cpp)

@@ -83,6 +83,56 @@ jobs:
         shell: cmd
         run: echo Compile/link/test/export evidence only; no Windows runtime or GPU/WSI validation.
 
+  msvc-x86:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC Win32 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Configure
+        shell: cmd
+        run: cmake -S . -B build-msvc-x86 -G Ninja -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        shell: cmd
+        run: cmake --build build-msvc-x86 --parallel
+
+      - name: Verify staged and installed game-local proxy DLL bundles
+        shell: pwsh
+        run: |
+          ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc-x86
+          cmake --install build-msvc-x86 --prefix build-msvc-x86-install
+          ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc-x86-install
+
+      - name: Test (all discovered CTest targets)
+        shell: cmd
+        run: ctest --test-dir build-msvc-x86 --exclude-regex "^d3d12$" --no-tests=error --output-on-failure
+
+      - name: Upload Win32 binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: openvoodoo-msvc-x86
+          path: |
+            build-msvc-x86/openvoodoo.dll
+            build-msvc-x86/ov_control_panel.exe
+            build-msvc-x86/ddraw.dll
+            build-msvc-x86/d3d8.dll
+            build-msvc-x86/d3d9.dll
+            build-msvc-x86/d3d10.dll
+            build-msvc-x86/d3d11.dll
+            build-msvc-x86/glide2x.dll
+            build-msvc-x86/glide3x.dll
+          if-no-files-found: error
+
+      - name: Evidence scope
+        shell: cmd
+        run: echo Compile/link/test/export evidence only; no Windows game runtime validation.
+
   portable-verify:
     runs-on: ubuntu-latest
     steps:
@@ -95,8 +145,11 @@ jobs:
       - name: GCC, Clang, ASan/UBSan, Rust, headers, exports (full CTest suite)
         run: sh scripts/verify.sh
 
-      - name: MinGW PE export gate
-        run: sh scripts/check_windows_exports.sh
+      - name: MinGW x64 PE export gate
+        run: sh scripts/check_windows_exports.sh x64
+
+      - name: MinGW x86 PE export gate
+        run: sh scripts/check_windows_exports.sh x86
 
       - name: Evidence scope
         run: echo "Compile/link/test/export evidence only; no Windows runtime or GPU/WSI validation."
