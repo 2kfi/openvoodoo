@@ -291,9 +291,9 @@ void testLayoutAndArity() {
   static_assert(sizeof(A::D3D12HeapProperties) == 20, "D3D12_HEAP_PROPERTIES");
   static_assert(sizeof(A::D3D12ResourceDesc) == 56, "D3D12_RESOURCE_DESC");
   static_assert(sizeof(A::D3D12DescriptorHeapDesc) == 16, "D3D12_DESCRIPTOR_HEAP_DESC");
-  static_assert(sizeof(A::D3D12Range) == 16, "D3D12_RANGE");
-  static_assert(sizeof(A::D3D12CpuDescriptorHandle) == 8, "D3D12_CPU_DESCRIPTOR_HANDLE");
-  static_assert(sizeof(A::D3D12GpuDescriptorHandle) == 8, "D3D12_GPU_DESCRIPTOR_HANDLE");
+  static_assert(sizeof(A::D3D12Range) == (sizeof(void *) == 8 ? 16u : 8u), "D3D12_RANGE");
+  static_assert(sizeof(A::D3D12CpuDescriptorHandle) == sizeof(void *), "D3D12_CPU_DESCRIPTOR_HANDLE");
+  static_assert(sizeof(A::D3D12GpuDescriptorHandle) == sizeof(void *), "D3D12_GPU_DESCRIPTOR_HANDLE");
   static_assert(sizeof(A::D3D12VertexBufferView) == 16, "D3D12_VERTEX_BUFFER_VIEW");
   static_assert(sizeof(A::D3D12Viewport) == 24, "D3D12_VIEWPORT");
   static_assert(A::D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV == 0, "CBV_SRV_UAV heap type");
