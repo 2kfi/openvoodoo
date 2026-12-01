@@ -560,11 +560,14 @@ void testDirectDrawThenD3D7Frame() {
 
   const A::D3DViewport viewport{0, 0, 640, 480, 0, 1};
   assert(method<SetViewport>(device, 13)(device, &viewport) == ov::S_OK);
+  std::fprintf(stderr, "  app_corpus: setviewport\n");
   A::D3DViewport observed{};
   assert(method<GetViewport>(device, 15)(device, &observed) == ov::S_OK);
+  std::fprintf(stderr, "  app_corpus: getviewport\n");
   assert(observed.width == 640 && observed.height == 480);
 
   assert(method<Clear>(device, 10)(device, 0, nullptr, 3, 0xff0000ffu, 1.0f, 0) == ov::S_OK);
+  std::fprintf(stderr, "  app_corpus: clear\n");
   float positions[12] = {-1, -1, 0, 1, 1, -1, 0, 1, 0, 1, 0, 1};
   ov::u32 colors[3] = {0xff00ff00u, 0xff00ff00u, 0xff00ff00u};
   A::D3DDrawPrimitiveStridedData data{};
@@ -573,7 +576,9 @@ void testDirectDrawThenD3D7Frame() {
   const ov::DWORD fvf = A::D3DFVF_XYZRHW | A::D3DFVF_DIFFUSE;
   assert(method<DrawStrided>(device, 29)(device, A::D3DPT_TRIANGLELIST, fvf, &data, 3, 0) ==
          ov::S_OK);
+  std::fprintf(stderr, "  app_corpus: drawstrided\n");
   assert(method<EndScene>(device, 6)(device) == ov::S_OK);
+  std::fprintf(stderr, "  app_corpus: endscene\n");
   std::fprintf(stderr, "  app_corpus: d3d7 draw complete\n");
   assert(method<Flip>(primary, 11)(primary, nullptr, 0) == ov::S_OK);
 
