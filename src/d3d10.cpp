@@ -902,12 +902,13 @@ ULONG OV_STDCALL textureRelease(void *face) {
   Texture2DObject *tex = asTexture(face);
   const ULONG refs = --tex->refs;
   if (refs == 0) {
+    auto keeper = std::move(tex->keeper);
     if (tex->device && tex->device->backend && tex->backendHandle != 0)
       tex->device->backend->destroyResource(tex->backendHandle);
     tex->backendHandle = 0;
-    tex->keeper.reset();
     if (tex->device) deviceRelease(&tex->device->face);
     tex->device = nullptr;
+    keeper.reset();
   }
   return refs;
 }
@@ -927,12 +928,13 @@ ULONG OV_STDCALL bufferRelease(void *face) {
   BufferObject *buf = asBuffer(face);
   const ULONG refs = --buf->refs;
   if (refs == 0) {
+    auto keeper = std::move(buf->keeper);
     if (buf->device && buf->device->backend && buf->backendHandle != 0)
       buf->device->backend->destroyResource(buf->backendHandle);
     buf->backendHandle = 0;
-    buf->keeper.reset();
     if (buf->device) deviceRelease(&buf->device->face);
     buf->device = nullptr;
+    keeper.reset();
   }
   return refs;
 }
@@ -957,10 +959,11 @@ ULONG OV_STDCALL viewRelease(void *face) {
   ViewObject *view = asView(face);
   const ULONG refs = --view->refs;
   if (refs == 0) {
+    auto keeper = std::move(view->keeper);
     view->resource.reset();
-    view->keeper.reset();
     if (view->device) deviceRelease(&view->device->face);
     view->device = nullptr;
+    keeper.reset();
   }
   return refs;
 }
@@ -987,9 +990,10 @@ ULONG OV_STDCALL stateRelease(void *face) {
   StateObject *state = asState(face);
   const ULONG refs = --state->refs;
   if (refs == 0) {
-    state->keeper.reset();
+    auto keeper = std::move(state->keeper);
     if (state->device) deviceRelease(&state->device->face);
     state->device = nullptr;
+    keeper.reset();
   }
   return refs;
 }
