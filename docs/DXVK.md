@@ -1,58 +1,113 @@
-# DXVK prebuilt binaries
+# DXVK game-local setup
 
-This file is the current truth for DXVK in OpenVoodoo. It replaces the earlier
-plan that selected an in-tree Vulkan backend.
+## What OpenVoodoo does—and does not do
 
-OpenVoodoo has **no** in-tree Vulkan runtime and **no** DXVK implementation.
-`createBestBackend` always returns the Software reference backend. `createBackend`
-returns `nullptr` for the legacy `BackendKind::Vulkan` value; that value is kept
-only so parallel branches and existing source keep compiling. There is no silent
-Vulkan path.
+OpenVoodoo has **no in-tree Vulkan runtime** and does not route its own backend
+calls through DXVK. `createBestBackend` continues to select the Software
+reference backend. The C++ DXVK API described below inspects user-supplied
+DLL files; it does not load, inject, hook, launch, or execute DXVK.
 
-This tree does not bundle, download, copy, load, execute or certify DXVK DLLs.
-A directory of prebuilt DXVK DLLs is supplied by you, and this library only
-inspects it. Other parts of the tree may load system libraries, and the OpenGL
-input backend has its own loader; these statements and the APIs below concern
-DXVK DLLs only. Nothing here claims DXVK equivalence, correctness against a
-particular DXVK release, GPU behavior, or WSI/window presentation.
+The separate Windows helper `scripts/install_dxvk.ps1` downloads an official
+DXVK release and installs the API-specific DLLs beside a selected game
+executable. Windows then loads those game-local DLLs through its normal DLL
+search order. This is a deployment helper, not a new OpenVoodoo rendering
+backend, and it does not make OpenVoodoo's D3D shims use DXVK internally.
 
-## What is implemented
+DXVK translates Direct3D 8, 9, 10, and 11 to Vulkan. It does **not** implement
+Direct3D 12. See the [official DXVK project](https://github.com/doitsujin/dxvk).
 
-| Capability | Status | Notes |
-| --- | --- | --- |
-| Resolve a directory from `OV_DXVK_DIR` or `[dxvk] directory` | Implemented | Env var wins over the INI value |
-| Check required/optional files and PE DLL headers | Implemented | Presence plus MZ/PE signatures and `IMAGE_FILE_DLL`; non-regular files are never opened, required ones are missing and optional ones are skipped; not a signature or version check |
-| Explicit errors for missing, incomplete or wrong files | Implemented | See the status table below |
-| Load DXVK, translate D3D calls, present through DXVK | Unsupported | No loader, injection, hooking or rendering code exists here |
-| GPU/driver/WSI behavior of a user's DXVK setup | Hardware-only | Gap requiring real hardware/driver/WSI evidence; not implemented |
-| dgVoodoo2 equivalence | Unsupported | No equivalence claim is made |
+## Install DXVK for a Windows game
 
-## Configure a directory
+Run PowerShell from the OpenVoodoo repository. Pass the actual game executable,
+not a launcher executable:
 
-Set the environment variable:
-
-```sh
-OV_DXVK_DIR=/path/to/your/dxvk/prebuilt/bin
+```powershell
+# Download the latest official release, identify game bitness, install D3D9 DLL,
+# and add the optional FPS/GPU HUD configuration.
+.\scripts\install_dxvk.ps1 -GameExe "C:\Games\Legacy\game.exe" -Api D3D9 -Hud
 ```
 
-or add the key to the INI file (the panel writes this same key):
+To pin a release, pass a version or tag:
 
-```ini
-[dxvk]
-directory=C:\Tools\dxvk\prebuilt\bin
+```powershell
+.\scripts\install_dxvk.ps1 -GameExe "C:\Games\Legacy\game.exe" -Api D3D11 -Version "3.2"
 ```
 
-`OV_DXVK_DIR` overrides the INI value. If neither is set, the API returns
-`NotConfigured` with an explicit message. A null or empty `configPath` skips the
-INI lookup, so env-only configuration needs no file.
+Without `-Version`, the helper queries the official
+`doitsujin/dxvk` GitHub Releases API for the latest release. It downloads the
+release's binary `.tar.gz` asset, not GitHub's source-code archive. When the
+release API publishes a SHA-256 asset digest, the installer verifies it; if
+there is no upstream digest, it prints the locally computed SHA-256 and does
+not claim upstream verification.
 
-The directory must contain `d3d11.dll` and `dxgi.dll`. `d3d9.dll` is optional;
-if it is present it is checked too. Each inspected file must have an MZ DOS
-header, a PE signature and the DLL flag in its COFF characteristics. This is
-file-format inspection only: it does not prove the DLL is genuine, complete,
-compatible or safe.
+The helper reads the game's PE machine field and automatically chooses the
+`x32` or `x64` folder. The DLL architecture must match the **game executable**,
+not the Windows OS. A 32-bit game on 64-bit Windows still needs x32 DLLs.
 
-## C++ API
+### DLLs installed for each API
+
+The file mapping follows the
+[official DXVK project's dependency list](https://github.com/doitsujin/dxvk#dll-dependencies):
+
+| Game API | DLLs copied beside the executable |
+| --- | --- |
+| Direct3D 8 | `d3d8.dll`, `d3d9.dll` |
+| Direct3D 9 | `d3d9.dll` |
+| Direct3D 10 | `d3d10core.dll`, `d3d11.dll`, `dxgi.dll` |
+| Direct3D 11 | `d3d11.dll`, `dxgi.dll` |
+| Direct3D 12 | Not supported by DXVK |
+
+Only the selected API's files are copied. Existing files with the same names
+are backed up before replacement. This matters if another wrapper, mod, or
+OpenVoodoo game-local proxy is already present.
+
+### Configuration
+
+DXVK uses `dxvk.conf` for per-game configuration. The installer does not
+change configuration by default. Passing `-Hud` adds
+`dxvk.hud = fps,devinfo` only when the file does not already define
+`dxvk.hud`; an existing setting is left untouched. You can edit
+`dxvk.conf` manually afterward.
+
+DXVK normally reads `dxvk.conf` from the application's current working
+directory, which is usually the game folder. Some launchers change the working
+directory; in that case verify where the game writes its DXVK log files.
+See the [official configuration guide](https://github.com/doitsujin/dxvk/wiki/Configuration).
+Avoid changing obscure options unless a game requires a specific workaround.
+
+### Rollback and updating
+
+The helper stores original files and a manifest under
+`.openvoodoo-dxvk-backup` in the game folder. To undo the latest managed
+installation:
+
+```powershell
+.\scripts\install_dxvk.ps1 -GameExe "C:\Games\Legacy\game.exe" -Uninstall
+```
+
+Rollback checks that installed files have not changed since installation.
+If you intentionally modified them and still want to restore the saved
+originals, pass `-Force`:
+
+```powershell
+.\scripts\install_dxvk.ps1 -GameExe "C:\Games\Legacy\game.exe" -Uninstall -Force
+```
+
+Backups are retained after rollback. To update DXVK, roll back the managed
+installation first, then run the installer again. Use `-WhatIf` to preview
+the operation; it checks release metadata but does not download the binary
+archive or change game files.
+
+**Never copy DXVK DLLs into `C:\Windows\System32` or `SysWOW64`.** Keep
+the setup local to the game directory. Replacing Direct3D DLLs in online
+multiplayer games may violate game rules or trigger anti-cheat enforcement;
+check the publisher's policy and do not use it where prohibited. The upstream
+DXVK project explicitly warns about this risk in its
+[README](https://github.com/doitsujin/dxvk#online-multi-player-games).
+
+## Existing C++ directory validator
+
+The OpenVoodoo C++ API remains an inspection-only helper:
 
 ```cpp
 #include "ov/dxvk.h"
@@ -63,48 +118,34 @@ if (layout.status != ov::DxvkStatus::Ok) {
 }
 ```
 
-`validateDxvkDirectory(path)` inspects an explicit path without consulting env
-or INI. `dxvkStatusName`, `dxvkDirectoryEnvVar` and `dxvkDirectoryConfigKey`
-expose stable names for diagnostics. No API in `ov/dxvk.h` creates a process,
-modifies files, or performs network I/O.
+It resolves a directory from `OV_DXVK_DIR` or `[dxvk] directory` in the
+INI file. The environment variable wins over the INI value. The current
+validator specifically requires `d3d11.dll` and `dxgi.dll`; `d3d9.dll`
+is optional. It validates file presence, MZ/PE headers, and the PE DLL flag.
+It does not validate DXVK authenticity, version, architecture, dependencies,
+runtime compatibility, or GPU behavior. It is therefore not a complete
+validator for every D3D8/9-only install layout.
 
-| Status | Meaning | Error text starts with |
-| --- | --- | --- |
-| `Ok` | Required DLLs found and PE-checked | No error |
-| `NotConfigured` | Neither env var nor INI key provided | `DXVK prebuilt binaries are not configured` |
-| `MissingDirectory` | Path absent or not a directory | `DXVK directory '...' does not exist or is not a directory` |
-| `MissingFile` | Required `d3d11.dll` or `dxgi.dll` absent | `DXVK directory '...' is missing required prebuilt DLL(s)` |
-| `InvalidFile` | A present file lacks MZ/PE/DLL markers | `DXVK file '...' is not a PE DLL` |
+| Status | Meaning |
+| --- | --- |
+| `Ok` | Required D3D11/DXGI files found and PE-checked |
+| `NotConfigured` | Neither environment variable nor INI key provided |
+| `MissingDirectory` | Configured path does not exist or is not a directory |
+| `MissingFile` | Required `d3d11.dll` or `dxgi.dll` absent |
+| `InvalidFile` | A present file lacks MZ/PE/DLL markers |
 
-## Running a legacy app with your own DLLs
-
-DXVK's usual Windows layout expects `d3d11.dll` and `dxgi.dll` beside the target
-executable. Copying and launching are **your** actions, performed outside this
-library; OpenVoodoo does neither for DXVK DLLs. For example, in a Windows command
-prompt:
-
-```cmd
-copy "%OV_DXVK_DIR%\d3d11.dll" "C:\Games\Legacy\"
-copy "%OV_DXVK_DIR%\dxgi.dll"  "C:\Games\Legacy\"
-"C:\Games\Legacy\legacy.exe"
-```
-
-With Wine on another host:
-
-```sh
-cp "$OV_DXVK_DIR"/d3d11.dll "$OV_DXVK_DIR"/dxgi.dll /path/to/game/
-wine /path/to/game/legacy.exe
-```
-
-Add `d3d9.dll` the same way only if the application needs D3D9 and you have a
-matching prebuilt copy. Which DXVK release, Vulkan loader, driver and DLL bitness
-to use is your decision. This project supplies no binaries and has not run this
-combination on a Windows host, so the outcome is unverified here.
+The directory validator does not download, copy, load, or execute any DLL.
+The game-local PowerShell installer is the only part of this repository that
+downloads the upstream release and stages files into a game folder.
 
 ## Verification boundary
 
-The `backend` CTest target covers a valid directory, a missing directory, missing
-files, a non-PE file, optional `d3d9.dll`, a non-regular optional `d3d9.dll` that
-must not be opened, INI resolution and the absence of an implicit launch. It uses
-synthetic files with hand-written PE headers; no real DXVK DLL is used. See
-[VERIFICATION.md](VERIFICATION.md) for the full gate list.
+The C++ `backend` CTest target uses synthetic PE-header files to cover valid,
+missing, incomplete, non-PE, optional-file, INI-resolution, and no-implicit-
+launch behavior. No real DXVK DLL is used by that test.
+
+The Windows CI parses the installer script for PowerShell syntax. It does not
+download the release, modify a real game folder, run a game, or establish
+GPU/driver compatibility. Test the installer on a backed-up, non-critical
+game before relying on it. The installer leaves a rollback manifest and
+preserves original files, but it cannot guarantee a game will work with DXVK.

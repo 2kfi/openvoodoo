@@ -15,6 +15,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Validate DXVK installer PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          $scriptPath = (Resolve-Path "scripts/install_dxvk.ps1").Path
+          [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | Format-List *
+            throw "PowerShell parser found errors in scripts/install_dxvk.ps1"
+          }
+
       - name: Set up MSVC x64 developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
