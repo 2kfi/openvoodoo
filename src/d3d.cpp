@@ -2031,7 +2031,9 @@ struct SurfaceView7 {
 bool describeSurface7(void *face, SurfaceView7 &out) {
   if (!face)
     return false;
-  using GetDesc = HRESULT (*)(void *, abi::SurfaceDesc2 *);
+  // Slots 22/1/2/25/26 are stdcall shims; calling them through a cdecl pointer
+  // leaves the Win32 stack unbalanced and corrupts the caller.
+  using GetDesc = HRESULT (OV_STDCALL *)(void *, abi::SurfaceDesc2 *);
   auto **table = reinterpret_cast<Fn **>(face);
   const auto getDesc = reinterpret_cast<GetDesc>((*table)[22]);
   abi::SurfaceDesc2 desc{};
@@ -2055,7 +2057,7 @@ bool describeSurface7(void *face, SurfaceView7 &out) {
 void releaseSurfaceFace7(void *face) {
   if (!face)
     return;
-  using Release = ULONG (*)(void *);
+  using Release = ULONG (OV_STDCALL *)(void *);
   auto **table = reinterpret_cast<Fn **>(face);
   const auto release = reinterpret_cast<Release>((*table)[2]);
   if (release)
@@ -2065,7 +2067,7 @@ void releaseSurfaceFace7(void *face) {
 void addRefSurfaceFace7(void *face) {
   if (!face)
     return;
-  using AddRef = ULONG (*)(void *);
+  using AddRef = ULONG (OV_STDCALL *)(void *);
   auto **table = reinterpret_cast<Fn **>(face);
   const auto addRef = reinterpret_cast<AddRef>((*table)[1]);
   if (addRef)
@@ -5796,8 +5798,8 @@ HRESULT OV_STDCALL devicePresent7(DeviceObject *device) {
   if (!describeSurface7(surface, view) || view.width != device->target.width() ||
       view.height != device->target.height())
     return S_OK;
-  using Lock = HRESULT (*)(void *, Rect *, abi::SurfaceDesc2 *, u32, void *);
-  using Unlock = HRESULT (*)(void *);
+  using Lock = HRESULT (OV_STDCALL *)(void *, Rect *, abi::SurfaceDesc2 *, u32, void *);
+  using Unlock = HRESULT (OV_STDCALL *)(void *);
   auto **table = reinterpret_cast<Fn **>(surface);
   const auto lock = reinterpret_cast<Lock>((*table)[25]);
   const auto unlock = reinterpret_cast<Unlock>((*table)[26]);
