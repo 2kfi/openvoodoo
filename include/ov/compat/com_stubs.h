@@ -7,7 +7,13 @@
 namespace ov {
 namespace compat {
 
-using Fn = void (*)();
+using Fn = void (OV_STDCALL *)();
+
+template <typename Signature> struct StdcallFunction;
+template <typename Result, typename... Args> struct StdcallFunction<Result (*)(Args...)> {
+  using type = Result (OV_STDCALL *)(Args...);
+};
+template <typename Signature> using StdcallFunctionT = typename StdcallFunction<Signature>::type;
 template <size_t N> using Vtbl = std::array<Fn, N>;
 using DrawVtbl = Vtbl<64>;
 

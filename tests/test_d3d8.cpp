@@ -26,9 +26,9 @@ namespace {
 
 using Fn = ov::compat::Fn;
 
-template <typename Signature> Signature method(void *face, size_t index) {
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
   auto **vtable = reinterpret_cast<Fn **>(face);
-  return reinterpret_cast<Signature>((*vtable)[index]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*vtable)[index]);
 }
 
 using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);

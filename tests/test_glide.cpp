@@ -179,8 +179,12 @@ void testExports() {
       "grTexMaxAddress", "grTexDownloadTable", "grTexDownloadMipMap", "grTexSource",
       "grTexMultibase", "grTexLodBiasValue", "grLoadGammaTable", "grChromakeyMode",
       "grChromakeyValue", "ov_glideLastError", "ov_glideDiagnostics"};
-  for (const char *name : names)
-    assert(ovtest::hasExport(name));
+  for (const char *name : names) {
+    if (!ovtest::hasExport(name)) {
+      std::fprintf(stderr, "Missing expected OpenVoodoo export: %s\n", name);
+      assert(false);
+    }
+  }
   // docs/FEATURE_MATRIX_GLIDE.md lists these as deliberately absent, not stubbed.
   static const char *absent[] = {"grTexDownloadMipMapLevel", "grAlphaCombine", "grLfbGetReadPtr",
                                  "grSstSelect"};

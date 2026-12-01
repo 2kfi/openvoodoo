@@ -150,10 +150,10 @@ struct D3D10ShaderResourceViewDesc {
   uint32_t format=0, viewDimension=0, mostDetailedMip=0, mipLevels=0, unused[2]={};
 };
 
-using Fn = void (*)();
-template <typename S> static S m(void *f, size_t i) {
+using Fn = ov::compat::Fn;
+template <typename S> static ov::compat::StdcallFunctionT<S> m(void *f, size_t i) {
   auto **vt = reinterpret_cast<Fn **>(f);
-  return reinterpret_cast<S>((*vt)[i]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<S>>((*vt)[i]);
 }
 
 static void test_guids_and_structs() {
@@ -197,16 +197,16 @@ static void test_guids_and_structs() {
   assert(sizeof(DXGI_RATIONAL) == 8);
   assert(sizeof(DXGI_SAMPLE_DESC) == 8);
   assert(sizeof(DXGI_MODE_DESC) == 28);
-  assert(sizeof(DXGI_SWAP_CHAIN_DESC) == 72);
+  assert(sizeof(DXGI_SWAP_CHAIN_DESC) == (sizeof(void *) == 8 ? 72u : 60u));
   assert(sizeof(D3D10_BUFFER_DESC) == 20);
   assert(sizeof(D3D10_TEXTURE2D_DESC) == 44);
   assert(sizeof(D3D10_VIEWPORT) == 24);
-  assert(sizeof(D3D10_MAPPED_TEXTURE2D) == 16);
+  assert(sizeof(D3D10_MAPPED_TEXTURE2D) == (sizeof(void *) == 8 ? 16u : 8u));
   assert(offsetof(D3D10_TEXTURE2D_DESC, width) == 0);
   assert(offsetof(D3D10_TEXTURE2D_DESC, height) == 4);
   assert(offsetof(D3D10_TEXTURE2D_DESC, format) == 16);
   assert(offsetof(DXGI_SWAP_CHAIN_DESC, bufferDesc) == 0);
-  assert(offsetof(DXGI_SWAP_CHAIN_DESC, outputWindow) == 48);
+  assert(offsetof(DXGI_SWAP_CHAIN_DESC, outputWindow) == (sizeof(void *) == 8 ? 48u : 44u));
   assert(sizeof(D3D10RenderTargetViewDesc) == 20);
   assert(sizeof(D3D10DepthStencilViewDesc) == 20);
   assert(sizeof(D3D10ShaderResourceViewDesc) == 24);

@@ -207,7 +207,7 @@ ov::ULONG OV_STDCALL fakeRelease(void *object);
 
 // Minimal IUnknown-shaped interface: SetPrivateDataInterface calls slots 1/2.
 struct FakeUnknown {
-  using Fn = void (*)();
+  using Fn = ov::compat::Fn;
   Fn *vtbl;
   ov::ULONG refs = 1;
   Fn table[3];
@@ -227,9 +227,9 @@ ov::ULONG OV_STDCALL fakeRelease(void *object) {
   return --static_cast<FakeUnknown *>(object)->refs;
 }
 
-template <typename Signature> Signature method(void *face, size_t index) {
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
   auto **table = *reinterpret_cast<void ***>(face);
-  return reinterpret_cast<Signature>(table[index]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>(table[index]);
 }
 
 void assertVtable(void *face, size_t slots) {

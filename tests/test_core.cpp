@@ -39,11 +39,11 @@ void check(bool condition, const char *expression, int line) {
 
 #define CHECK(expr) check(static_cast<bool>(expr), #expr, __LINE__)
 
-using Fn = void (*)();
+using Fn = ov::compat::Fn;
 
-template <typename Signature> Signature method(void *face, size_t index) {
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
   auto **vtable = reinterpret_cast<Fn **>(face);
-  return reinterpret_cast<Signature>((*vtable)[index]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*vtable)[index]);
 }
 
 ov::compat::Fn vtableSlot(void *face, size_t index) {

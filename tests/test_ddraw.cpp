@@ -287,8 +287,8 @@ using EnumModes1 = ov::HRESULT (*)(void *, ov::u32, ov::abi::SurfaceDesc *, void
                                    ov::HRESULT(OV_STDCALL *)(ov::abi::SurfaceDesc *, void *));
 using WaitForVerticalBlank = ov::HRESULT (*)(void *, ov::u32, void *);
 
-template <typename Signature> Signature method(void *face, size_t index) {
-  return reinterpret_cast<Signature>((*reinterpret_cast<Fn **>(face))[index]);
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*reinterpret_cast<Fn **>(face))[index]);
 }
 
 Fn *tableOf(void *face) { return *reinterpret_cast<Fn **>(face); }

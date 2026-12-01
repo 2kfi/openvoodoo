@@ -51,8 +51,8 @@ namespace {
 
 int failures = 0;
 
-template <typename Fn> Fn method(void *face, size_t slot) {
-  return reinterpret_cast<Fn>((*reinterpret_cast<void ***>(face))[slot]);
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t slot) {
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*reinterpret_cast<void ***>(face))[slot]);
 }
 
 using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
@@ -67,7 +67,7 @@ ov::ULONG OV_STDCALL fakeRelease(void *object);
 
 // Minimal IUnknown-shaped interface: the shim calls vtable slots 1 and 2.
 struct FakeUnknown {
-  using Fn = void (*)();
+  using Fn = ov::compat::Fn;
   Fn *vtbl;
   ov::ULONG refs = 1;
   Fn table[3];

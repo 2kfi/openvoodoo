@@ -35,7 +35,7 @@ void check(bool condition, const char *expression, int line) {
 
 #define CHECK(expr) check(static_cast<bool>(expr), #expr, __LINE__)
 
-using Fn = void (*)();
+using Fn = ov::compat::Fn;
 using AddRef = ov::ULONG (*)(void *);
 using Release = ov::ULONG (*)(void *);
 using SetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, const void *, ov::DWORD, ov::DWORD);
@@ -50,9 +50,9 @@ const ov::Guid kIidVertexBuffer9 = {0xb64bb1b5, 0xfd70, 0x4df6,
                                     {0xbf, 0x91, 0x19, 0xd0, 0xa1, 0x24, 0x55, 0xe3}};
 constexpr ov::DWORD kD3DSPD_IUNKNOWN = 0x1; // d3d9.h
 
-template <typename Signature> Signature method(void *face, size_t index) {
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t index) {
   auto **vtable = reinterpret_cast<Fn **>(face);
-  return reinterpret_cast<Signature>((*vtable)[index]);
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*vtable)[index]);
 }
 
 ov::compat::Fn slot(void *face, size_t index) {

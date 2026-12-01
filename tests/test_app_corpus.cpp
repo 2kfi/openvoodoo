@@ -30,8 +30,8 @@ namespace A = ov::abi;
 
 namespace {
 
-template <typename Fn> Fn method(void *face, size_t slot) {
-  return reinterpret_cast<Fn>((*reinterpret_cast<void ***>(face))[slot]);
+template <typename Signature> ov::compat::StdcallFunctionT<Signature> method(void *face, size_t slot) {
+  return reinterpret_cast<ov::compat::StdcallFunctionT<Signature>>((*reinterpret_cast<void ***>(face))[slot]);
 }
 
 bool contains(const char *haystack, const char *needle) {
