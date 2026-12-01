@@ -1094,16 +1094,36 @@ void testPrivateData() {
 } // namespace
 
 int main() {
+  std::fprintf(stderr, "START testAbiLayout\n");
   testAbiLayout();
+  std::fprintf(stderr, "DONE testAbiLayout\n");
+  std::fprintf(stderr, "START testVtableLayout\n");
   testVtableLayout();
+  std::fprintf(stderr, "DONE testVtableLayout\n");
+  std::fprintf(stderr, "START testBackendSelection\n");
   testBackendSelection();
+  std::fprintf(stderr, "DONE testBackendSelection\n");
+  std::fprintf(stderr, "START testInjectedBackendRouting\n");
   testInjectedBackendRouting();
+  std::fprintf(stderr, "DONE testInjectedBackendRouting\n");
+  std::fprintf(stderr, "START testInjectedBackendInputMapping\n");
   testInjectedBackendInputMapping();
+  std::fprintf(stderr, "DONE testInjectedBackendInputMapping\n");
+  std::fprintf(stderr, "START testStateBlockRoundTrip\n");
   testStateBlockRoundTrip();
+  std::fprintf(stderr, "DONE testStateBlockRoundTrip\n");
+  std::fprintf(stderr, "START testQueries\n");
   testQueries();
+  std::fprintf(stderr, "DONE testQueries\n");
+  std::fprintf(stderr, "START testDrawPresentAndUnsupported\n");
   testDrawPresentAndUnsupported();
+  std::fprintf(stderr, "DONE testDrawPresentAndUnsupported\n");
+  std::fprintf(stderr, "START testBackBufferOutlivesDevice\n");
   testBackBufferOutlivesDevice();
+  std::fprintf(stderr, "DONE testBackBufferOutlivesDevice\n");
+  std::fprintf(stderr, "START testPrivateData\n");
   testPrivateData();
+  std::fprintf(stderr, "DONE testPrivateData\n");
   if (failures != 0)
     std::fprintf(stderr, "D3D9 tests failed: %d\n", failures);
   return failures == 0 ? 0 : 1;

@@ -1308,16 +1308,38 @@ void testProductionFactorySelection() {
 } // namespace
 
 int main() {
+  std::fprintf(stderr, "START testAbiAndExports\n");
   testAbiAndExports();
+  std::fprintf(stderr, "DONE testAbiAndExports\n");
+  std::fprintf(stderr, "START testInjectedVulkanResourcesAndState\n");
   testInjectedVulkanResourcesAndState();
+  std::fprintf(stderr, "DONE testInjectedVulkanResourcesAndState\n");
+  std::fprintf(stderr, "START testDeviceExceptionMode\n");
   testDeviceExceptionMode();
-  testPrivateData(); // CPU-side shim store, not backend/driver private data
+  std::fprintf(stderr, "DONE testDeviceExceptionMode\n");
+  std::fprintf(stderr, "START testPrivateData\n");
+  testPrivateData();
+  std::fprintf(stderr, "DONE testPrivateData\n"); // CPU-side shim store, not backend/driver private data
+  std::fprintf(stderr, "START testInjectedVulkanPresentPath\n");
   testInjectedVulkanPresentPath();
+  std::fprintf(stderr, "DONE testInjectedVulkanPresentPath\n");
+  std::fprintf(stderr, "START testSoftwareFallbackPixels\n");
   testSoftwareFallbackPixels();
+  std::fprintf(stderr, "DONE testSoftwareFallbackPixels\n");
+  std::fprintf(stderr, "START testSoftwarePresentPathWithFake\n");
   testSoftwarePresentPathWithFake();
+  std::fprintf(stderr, "DONE testSoftwarePresentPathWithFake\n");
+  std::fprintf(stderr, "START testRealBackendFallback\n");
   testRealBackendFallback();
+  std::fprintf(stderr, "DONE testRealBackendFallback\n");
+  std::fprintf(stderr, "START testInitializeFailureFallback\n");
   testInitializeFailureFallback();
+  std::fprintf(stderr, "DONE testInitializeFailureFallback\n");
+  std::fprintf(stderr, "START testSoftwareDriverTypeSelection\n");
   testSoftwareDriverTypeSelection();
+  std::fprintf(stderr, "DONE testSoftwareDriverTypeSelection\n");
+  std::fprintf(stderr, "START testProductionFactorySelection\n");
   testProductionFactorySelection();
+  std::fprintf(stderr, "DONE testProductionFactorySelection\n");
   return 0;
 }

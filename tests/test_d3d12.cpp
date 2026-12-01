@@ -1218,16 +1218,36 @@ void testUnmangledExports() {
 } // namespace
 
 int main() {
+  std::fprintf(stderr, "START testLayoutAndArity\n");
   testLayoutAndArity();
+  std::fprintf(stderr, "DONE testLayoutAndArity\n");
+  std::fprintf(stderr, "START testDevicePrivateData\n");
   testDevicePrivateData();
+  std::fprintf(stderr, "DONE testDevicePrivateData\n");
+  std::fprintf(stderr, "START testResourceLifecycle\n");
   testResourceLifecycle();
+  std::fprintf(stderr, "DONE testResourceLifecycle\n");
+  std::fprintf(stderr, "START testCommandReplay\n");
   testCommandReplay();
+  std::fprintf(stderr, "DONE testCommandReplay\n");
+  std::fprintf(stderr, "START testStateRoundTrip\n");
   testStateRoundTrip();
+  std::fprintf(stderr, "DONE testStateRoundTrip\n");
+  std::fprintf(stderr, "START testSdkRootSlots\n");
   testSdkRootSlots();
+  std::fprintf(stderr, "DONE testSdkRootSlots\n");
+  std::fprintf(stderr, "START testDescriptorHeapTypes\n");
   testDescriptorHeapTypes();
+  std::fprintf(stderr, "DONE testDescriptorHeapTypes\n");
+  std::fprintf(stderr, "START testBackendResourceUpload\n");
   testBackendResourceUpload();
+  std::fprintf(stderr, "DONE testBackendResourceUpload\n");
+  std::fprintf(stderr, "START testPresentSelection\n");
   testPresentSelection();
+  std::fprintf(stderr, "DONE testPresentSelection\n");
+  std::fprintf(stderr, "START testUnmangledExports\n");
   testUnmangledExports();
+  std::fprintf(stderr, "DONE testUnmangledExports\n");
   if (failures) {
     std::fprintf(stderr, "%d checks failed\n", failures);
     return 1;

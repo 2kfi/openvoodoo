@@ -704,11 +704,21 @@ void testGlideToD3D9ToD3D12Frame() {
 } // namespace
 
 int main() {
+  std::fprintf(stderr, "START testDirectDrawFrame\n");
   testDirectDrawFrame();
+  std::fprintf(stderr, "DONE testDirectDrawFrame\n");
+  std::fprintf(stderr, "START testGlideFrame\n");
   testGlideFrame();
+  std::fprintf(stderr, "DONE testGlideFrame\n");
+  std::fprintf(stderr, "START testD3D12Frame\n");
   testD3D12Frame();
+  std::fprintf(stderr, "DONE testD3D12Frame\n");
+  std::fprintf(stderr, "START testDirectDrawThenD3D7Frame\n");
   testDirectDrawThenD3D7Frame();
+  std::fprintf(stderr, "DONE testDirectDrawThenD3D7Frame\n");
+  std::fprintf(stderr, "START testGlideToD3D9ToD3D12Frame\n");
   testGlideToD3D9ToD3D12Frame();
+  std::fprintf(stderr, "DONE testGlideToD3D9ToD3D12Frame\n");
   std::puts("app corpus passed");
   return 0;
 }
