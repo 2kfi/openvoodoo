@@ -35,9 +35,12 @@ jobs:
         shell: cmd
         run: cmake --build build-msvc --parallel
 
-      - name: Verify game-local proxy DLL bundle
+      - name: Verify staged and installed game-local proxy DLL bundles
         shell: pwsh
-        run: ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc
+        run: |
+          ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc
+          cmake --install build-msvc --prefix build-msvc-install
+          ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc-install
 
       - name: Test (all discovered CTest targets)
         shell: cmd
