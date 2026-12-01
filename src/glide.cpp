@@ -1143,7 +1143,7 @@ FxBool FX_CALL grGet(FxU32 pname, FxU32 plength, FxI32 *params) {
   }
 }
 
-const char *grGetString(FxU32 pname) {
+const char *FX_CALL grGetString(FxU32 pname) {
   std::lock_guard<std::mutex> lock(stateMutex());
   static const char *vendor = "OpenVoodoo";
   static const char *software = "OpenVoodoo software rasterizer";
