@@ -879,6 +879,57 @@ void testSwapChainSdkVtableOrder(void *swap, void *device) {
          ov::E_INVALIDARG);
 }
 
+void testSwapChainCreationValidation() {
+  const u32 supportedLevels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *deviceOut = reinterpret_cast<void *>(1);
+  void *contextOut = reinterpret_cast<void *>(1);
+  u32 levelOut = 0xffffffffu;
+  assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0x2,
+                              supportedLevels, 1, A::D3D11_SDK_VERSION, &deviceOut,
+                              &levelOut, &contextOut) == A::DXGI_ERROR_UNSUPPORTED);
+  assert(deviceOut == nullptr && contextOut == nullptr && levelOut == 0);
+  assert(ov::D3D11CreateDevice(reinterpret_cast<void *>(1), A::D3D_DRIVER_TYPE_HARDWARE,
+                              nullptr, 0, supportedLevels, 1, A::D3D11_SDK_VERSION,
+                              &deviceOut, &levelOut, &contextOut) == A::DXGI_ERROR_UNSUPPORTED);
+  assert(deviceOut == nullptr && contextOut == nullptr && levelOut == 0);
+
+  A::SwapChainDesc desc{};
+  desc.bufferDesc.width = 64;
+  desc.bufferDesc.height = 64;
+  desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  desc.bufferCount = 1;
+  desc.sampleDesc.count = 1;
+  desc.windowed = 1;
+
+  void *swap = reinterpret_cast<void *>(1);
+  void *device = reinterpret_cast<void *>(1);
+  void *context = reinterpret_cast<void *>(1);
+  u32 featureLevel = 0xffffffffu;
+
+  A::SwapChainDesc invalid = desc;
+  invalid.bufferCount = 2;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+                                           nullptr, 0, A::D3D11_SDK_VERSION, &invalid, &swap,
+                                           &device, &featureLevel, &context) ==
+         A::DXGI_ERROR_UNSUPPORTED);
+  assert(swap == nullptr && device == nullptr && context == nullptr && featureLevel == 0);
+
+  invalid = desc;
+  invalid.bufferDesc.width = 0;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+                                           nullptr, 0, A::D3D11_SDK_VERSION, &invalid, &swap,
+                                           &device, &featureLevel, &context) == ov::E_INVALIDARG);
+  assert(swap == nullptr && device == nullptr && context == nullptr && featureLevel == 0);
+
+  invalid = desc;
+  invalid.bufferUsage = 0;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0,
+                                           nullptr, 0, A::D3D11_SDK_VERSION, &invalid, &swap,
+                                           &device, &featureLevel, &context) == ov::E_INVALIDARG);
+  assert(swap == nullptr && device == nullptr && context == nullptr && featureLevel == 0);
+}
+
 void testInjectedVulkanPresentPath() {
   injectBackend(TestMode::VulkanBackend);
   A::SwapChainDesc desc{};
@@ -886,6 +937,7 @@ void testInjectedVulkanPresentPath() {
   desc.bufferDesc.height = 64;
   desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.bufferCount = 1;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.sampleDesc.count = 1;
   desc.windowed = 1;
   void *swap = nullptr;
@@ -913,6 +965,13 @@ void testInjectedVulkanPresentPath() {
   A::MappedSubresource noMirror{};
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &noMirror) ==
          ov::E_INVALIDARG);
+  assert(method<SwapPresent>(swap, 8)(swap, 0, A::DXGI_PRESENT_TEST) == ov::S_OK);
+  assert(method<SwapPresent>(swap, 8)(swap, 4, A::DXGI_PRESENT_TEST) == ov::S_OK);
+  assert(g_fake->presentCalls == 0); // TEST is a probe, not a present operation
+  assert(method<SwapPresent>(swap, 8)(swap, 1, 0) == A::DXGI_ERROR_UNSUPPORTED);
+  assert(method<SwapPresent>(swap, 8)(swap, 5, 0) == A::DXGI_ERROR_INVALID_CALL);
+  assert(method<SwapPresent>(swap, 8)(swap, 0, 0x8) == A::DXGI_ERROR_UNSUPPORTED);
+  assert(g_fake->presentCalls == 0);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
   assert(g_fake->presentCalls == 1);
   assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent);
@@ -930,6 +989,7 @@ void testSoftwareFallbackPixels() {
   desc.bufferDesc.height = 64;
   desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.bufferCount = 1;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.sampleDesc.count = 1;
   desc.windowed = 1;
   void *swap = nullptr;
@@ -1003,6 +1063,7 @@ void testSoftwarePresentPathWithFake() {
   desc.bufferDesc.height = 64;
   desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.bufferCount = 1;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.sampleDesc.count = 1;
   desc.windowed = 1;
   void *swap = nullptr;
@@ -1047,6 +1108,7 @@ void testRealBackendFallback() {
   desc.bufferDesc.height = 64;
   desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.bufferCount = 1;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.sampleDesc.count = 1;
   desc.windowed = 1;
   void *swap = nullptr;
@@ -1148,6 +1210,7 @@ void testInitializeFailureFallback() {
   desc.bufferDesc.height = 64;
   desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.bufferCount = 1;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.sampleDesc.count = 1;
   desc.windowed = 1;
   void *swap = nullptr;
@@ -1208,6 +1271,7 @@ void testProductionFactorySelection() {
   desc.bufferDesc.height = 64;
   desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.bufferCount = 1;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.sampleDesc.count = 1;
   desc.windowed = 1;
   void *swap = nullptr;
@@ -1308,6 +1372,7 @@ void testProductionFactorySelection() {
 
 int main() {
   testAbiAndExports();
+  testSwapChainCreationValidation();
   testInjectedVulkanResourcesAndState();
   testDeviceExceptionMode();
   testPrivateData(); // CPU-side shim store, not backend/driver private data

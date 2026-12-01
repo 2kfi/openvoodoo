@@ -26,6 +26,7 @@ constexpr Guid IID_IDXGIDeviceSubObject = {0x3d3e0379, 0xf9de, 0x4d58, {0xbb, 0x
 constexpr Guid IID_IDXGISwapChain = {0x310d36a0, 0xd2e7, 0x4c0a, {0xaa, 0x04, 0x6a, 0x9d, 0x23, 0xb8, 0x88, 0x6a}};
 
 constexpr u32 D3D11_SDK_VERSION = 7;
+constexpr u32 D3D_DRIVER_TYPE_UNKNOWN = 0;
 constexpr u32 D3D_DRIVER_TYPE_HARDWARE = 1;
 constexpr u32 D3D_DRIVER_TYPE_SOFTWARE = 4;
 constexpr u32 D3D_FEATURE_LEVEL_9_1 = 0x9100;
@@ -35,6 +36,8 @@ constexpr u32 D3D_FEATURE_LEVEL_10_1 = 0xa100;
 constexpr u32 D3D_FEATURE_LEVEL_11_0 = 0xb000;
 constexpr u32 D3D11_CREATE_DEVICE_SINGLETHREADED = 0x1;
 constexpr u32 DXGI_FORMAT_R8G8B8A8_UNORM = 0x1c;
+constexpr u32 DXGI_USAGE_RENDER_TARGET_OUTPUT = 0x20;
+constexpr u32 DXGI_PRESENT_TEST = 0x1;
 constexpr u32 DXGI_SWAP_EFFECT_DISCARD = 0;
 constexpr u32 D3D11_USAGE_DEFAULT = 0;
 constexpr u32 D3D11_BIND_VERTEX_BUFFER = 0x1;
@@ -52,6 +55,7 @@ constexpr u32 D3D_PRIMITIVE_TOPOLOGY_LINELIST = 2;
 constexpr u32 D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST = 4;
 
 constexpr HRESULT DXGI_ERROR_INVALID_CALL = static_cast<HRESULT>(0x887a0001u);
+constexpr HRESULT DXGI_ERROR_UNSUPPORTED = static_cast<HRESULT>(0x887a0004u);
 
 struct DxgiSampleDesc {
   u32 count;

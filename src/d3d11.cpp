@@ -1682,7 +1682,14 @@ HRESULT OV_STDCALL swapGetDevice(void *face, const Guid &iid, void **result) {
   return S_OK;
 }
 
-HRESULT OV_STDCALL swapPresent(void *face, u32, u32) {
+HRESULT OV_STDCALL swapPresent(void *face, u32 syncInterval, u32 flags) {
+  if (syncInterval > 4)
+    return abi11::DXGI_ERROR_INVALID_CALL;
+  if (flags == abi11::DXGI_PRESENT_TEST)
+    return S_OK;
+  if (flags != 0 || syncInterval != 0)
+    return abi11::DXGI_ERROR_UNSUPPORTED;
+
   SwapChainObject *swap = asSwapChain(face);
   if (!swap->device || !swap->device->backend)
     return E_FAIL;
@@ -1959,6 +1966,21 @@ void initVtables() {
   initStateVtbl(StateObject::queryVtbl);
 }
 
+HRESULT validateSwapChainDesc(const abi11::SwapChainDesc *desc) {
+  if (!desc || desc->bufferDesc.width == 0 || desc->bufferDesc.height == 0 ||
+      desc->bufferDesc.width > MaxTextureDimension ||
+      desc->bufferDesc.height > MaxTextureDimension)
+    return E_INVALIDARG;
+  if (desc->bufferDesc.format != abi11::DXGI_FORMAT_R8G8B8A8_UNORM ||
+      desc->bufferCount != 1 || desc->sampleDesc.count != 1 ||
+      desc->sampleDesc.quality != 0 ||
+      desc->swapEffect != abi11::DXGI_SWAP_EFFECT_DISCARD || desc->flags != 0)
+    return abi11::DXGI_ERROR_UNSUPPORTED;
+  if ((desc->bufferUsage & abi11::DXGI_USAGE_RENDER_TARGET_OUTPUT) == 0)
+    return E_INVALIDARG;
+  return S_OK;
+}
+
 bool validCreation(u32 sdkVersion, u32 *featureLevel, void **device, void **context) {
   return sdkVersion == abi11::D3D11_SDK_VERSION && featureLevel && device && context;
 }
@@ -1996,10 +2018,17 @@ Vtbl StateObject::queryVtbl{};
 extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDevice(
     void *adapter, u32 driverType, void *software, u32 flags, const u32 *featureLevels,
     u32 levelCount, u32 sdkVersion, void **device, u32 *featureLevel, void **immediateContext) {
-  (void)adapter;
-  (void)software;
+  if (device) *device = nullptr;
+  if (featureLevel) *featureLevel = 0;
+  if (immediateContext) *immediateContext = nullptr;
   if (!d3d11::validCreation(sdkVersion, featureLevel, device, immediateContext))
     return E_INVALIDARG;
+  if (adapter || software ||
+      (driverType != abi11::D3D_DRIVER_TYPE_UNKNOWN &&
+       driverType != abi11::D3D_DRIVER_TYPE_HARDWARE &&
+       driverType != abi11::D3D_DRIVER_TYPE_SOFTWARE) ||
+      (flags & ~abi11::D3D11_CREATE_DEVICE_SINGLETHREADED) != 0)
+    return abi11::DXGI_ERROR_UNSUPPORTED;
   const u32 level = d3d11::selectLevel(featureLevels, levelCount);
   if (level == 0)
     return E_INVALIDARG;
@@ -2026,15 +2055,15 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
     void *adapter, u32 driverType, void *software, u32 flags, const u32 *featureLevels,
     u32 levelCount, u32 sdkVersion, const abi11::SwapChainDesc *swapChainDesc,
     void **swapChain, void **device, u32 *featureLevel, void **immediateContext) {
+  if (swapChain) *swapChain = nullptr;
+  if (device) *device = nullptr;
+  if (featureLevel) *featureLevel = 0;
+  if (immediateContext) *immediateContext = nullptr;
   if (!swapChain)
     return E_INVALIDARG;
-  *swapChain = nullptr;
-  if (!swapChainDesc || swapChainDesc->bufferCount == 0 ||
-      swapChainDesc->bufferDesc.width == 0 || swapChainDesc->bufferDesc.height == 0 ||
-      swapChainDesc->bufferDesc.width > d3d11::MaxTextureDimension ||
-      swapChainDesc->bufferDesc.height > d3d11::MaxTextureDimension ||
-      swapChainDesc->sampleDesc.count != 1)
-    return E_INVALIDARG;
+  const HRESULT validation = d3d11::validateSwapChainDesc(swapChainDesc);
+  if (validation != S_OK)
+    return validation;
   const HRESULT result = D3D11CreateDevice(adapter, driverType, software, flags, featureLevels,
                                            levelCount, sdkVersion, device, featureLevel,
                                            immediateContext);

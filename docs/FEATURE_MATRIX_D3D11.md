@@ -9,6 +9,18 @@ below.
 
 ## Backend selection and presentation
 
+Device creation accepts `UNKNOWN` (automatic selection), hardware, and the
+shim's explicit software fallback selectors, a null adapter/software-module
+handle, and the documented `D3D11_CREATE_DEVICE_SINGLETHREADED` flag only.
+Other selectors/flags return
+`DXGI_ERROR_UNSUPPORTED`. The offscreen swapchain descriptor is intentionally
+restricted to one RGBA8 buffer, sample count 1/quality 0,
+`DXGI_USAGE_RENDER_TARGET_OUTPUT`, discard swap effect, and zero flags. `Present(0, 0)` is the only advancing presentation
+mode. `Present(syncInterval, DXGI_PRESENT_TEST)` is side-effect-free for valid intervals
+0-4; non-test sync intervals 1-4 and other flags return `DXGI_ERROR_UNSUPPORTED`, while intervals above 4
+return `DXGI_ERROR_INVALID_CALL`. These checks do not imply vblank timing or
+window-system presentation.
+
 - For non-software driver types, production calls
   `ov::createBestBackend(&selected, &reason)` at device creation. The returned
   backend owns buffers, textures, state, clear, draw and present whenever its

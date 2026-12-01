@@ -77,6 +77,17 @@ creation input, not backend state.
 
 ## Present path
 
+Device creation accepts the `UNKNOWN` (automatic) and `HARDWARE` selectors, a
+null adapter/software-rasterizer handle, and zero creation flags; unsupported selectors
+and ignored options fail with `DXGI_ERROR_UNSUPPORTED`. The offscreen shim accepts
+only one RGBA8 backbuffer, sample count 1/quality 0,
+`DXGI_USAGE_RENDER_TARGET_OUTPUT`, discard swap effect, and zero swap-chain flags.
+`Present(0, 0)` advances the selected backend. `Present(syncInterval, DXGI_PRESENT_TEST)` for a valid interval 0-4
+is a side-effect-free capability probe. Non-test sync intervals 1-4 and other flags are
+rejected with `DXGI_ERROR_UNSUPPORTED`; intervals above 4 return
+`DXGI_ERROR_INVALID_CALL`. The shim does not implement vertical-blank timing,
+tearing, or a window-system surface.
+
 `SwapChain::Present` always calls `Backend::present()` on the selected backend.
 The reported path comes from that backend's `kind()`, not from a hardware
 assumption; `ov::Backend` exposes no device-type or WSI query.
