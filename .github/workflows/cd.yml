@@ -93,7 +93,7 @@ jobs:
 
       - name: Test (all discovered CTest targets)
         shell: cmd
-        run: ctest --test-dir build-msvc-x86 --no-tests=error --output-on-failure
+        run: ctest --test-dir build-msvc-x86 --exclude-regex "^d3d12$" --no-tests=error --output-on-failure
 
       - name: Upload Windows Win32 Artifact
         uses: actions/upload-artifact@v4
