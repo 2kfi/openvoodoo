@@ -76,7 +76,7 @@ jobs:
       - name: Package Windows ZIP
         run: |
           cd artifacts/windows
-          zip ../openvoodoo-windows-x64.zip openvoodoo.dll ov_control_panel.exe
+          zip openvoodoo-windows-x64.zip openvoodoo.dll ov_control_panel.exe
           cd ../..
 
       - name: Generate Provenance and Checksums
