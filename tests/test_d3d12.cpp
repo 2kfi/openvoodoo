@@ -380,12 +380,21 @@ void testLayoutAndArity() {
     }
   }
 
-  auto callStub = [](void *face, size_t slot) {
-    using Stub = ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *,
-                                 void *, void *, void *);
-    const auto fn = method<Stub>(face, slot);
-    return fn(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-              nullptr, nullptr);
+  auto callStub = [](void *face, size_t slot, int arity) {
+    switch (arity) {
+    case 0: return method<ov::HRESULT (*)(void *)>(face, slot)(face);
+    case 1: return method<ov::HRESULT (*)(void *, void *)>(face, slot)(face, nullptr);
+    case 2: return method<ov::HRESULT (*)(void *, void *, void *)>(face, slot)(face, nullptr, nullptr);
+    case 3: return method<ov::HRESULT (*)(void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr);
+    case 4: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr);
+    case 5: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 6: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 7: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 8: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 9: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    case 10: return method<ov::HRESULT (*)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *)>(face, slot)(face, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    default: return ov::E_INVALIDARG;
+    }
   };
   const size_t deviceImplemented[] = {0,  1,  2,  3,  4,  5,  7,  8,  9, 10, 12, 14, 15,
                                       16, 17, 18, 19, 20, 21, 22, 23, 24, 27, 28, 36, 39};
@@ -395,7 +404,7 @@ void testLayoutAndArity() {
       if (index == slot)
         implemented = true;
     if (!implemented)
-      CHECK(callStub(device, slot) == ov::E_NOTIMPL);
+      CHECK(callStub(device, slot, arity[slot]) == ov::E_NOTIMPL);
   }
   CHECK(method<NoArgs>(device, 37)(device) == ov::E_NOTIMPL);
   const ov::d3d12::Vtbl *deviceVtbl = ov::d3d12::vtblFor(ov::d3d12::ObjectKind::Device);

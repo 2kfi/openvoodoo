@@ -5809,7 +5809,7 @@ HRESULT OV_STDCALL deviceEndScene7(void *face) {
 
 HRESULT OV_STDCALL deviceEnumTextureFormats7(void *face, void *callback, void *context) {
   (void)face;
-  using EnumFn = HRESULT (*)(abi::PixelFormat *, void *);
+  using EnumFn = HRESULT (OV_STDCALL *)(abi::PixelFormat *, void *);
   if (!callback)
     return E_INVALIDARG;
   abi::PixelFormat format{};
@@ -5827,7 +5827,7 @@ HRESULT OV_STDCALL d3dEnumDevices7(void *face, void *callback, void *context) {
   (void)face;
   // LPD3DENUMDEVICESCALLBACK7: HRESULT (char *description, char *name,
   // D3DDEVICEDESC7 *desc, void *ctx); a zeroed descriptor reports no caps.
-  using EnumFn = HRESULT (*)(char *, char *, void *, void *);
+  using EnumFn = HRESULT (OV_STDCALL *)(char *, char *, void *, void *);
   if (!callback)
     return E_INVALIDARG;
   std::array<u8, 512> descriptor{};
