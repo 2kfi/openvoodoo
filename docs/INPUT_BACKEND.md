@@ -110,7 +110,7 @@ input->present(&reason);
 | `LegacyRasterizerState` | every `BackendState` field; `Shading::Flat` is unsupported. |
 | `D3DStateInput` | base state plus D3D render states, blend pairs, fog, stage-0 filter/wrap and texture handle; `textureStage` has 33 slots so `D3DTSS_CONSTANT` is representable. |
 | `GlideStateInput` | cull, depth, alpha test, fog, blend, filter, wrap, color mask and texture handle. |
-| D3D / Glide primitive codes | `BackendPrimitive`; `LineStrip` and `GR_POLYGON` are unsupported. |
+| D3D / Glide primitive codes | `BackendPrimitive`; `LineStrip` and `GR_POLYGON` are unsupported here (the D3D9 shim expands non-indexed line strips into line lists before calling this adapter). |
 | `StateSnapshot` | `Backend::saveState()/restoreState()` plus the adapter's shading mode. |
 
 `Rasterizer` exposes getters for transforms, viewport and texture only.

@@ -131,6 +131,12 @@ void testAbiLayout() {
                               {0xbb, 0xd3, 0x27, 0xb8, 0x40, 0xb5, 0x41, 0xcc}};
   const ov::Guid vertexBufferGuid = {0xb64bb1b5, 0xfd70, 0x4df6,
                                      {0xbf, 0x91, 0x19, 0xd0, 0xa1, 0x24, 0x55, 0xe3}};
+  const ov::Guid vertexDeclarationGuid = {0xdd13c59c, 0x36fa, 0x4098,
+                                          {0xa8, 0xfb, 0xc7, 0xed, 0x39, 0xdc, 0x85, 0x46}};
+  const ov::Guid indexBufferGuid = {0x7c9dd65e, 0xd3f7, 0x4529,
+                                    {0xac, 0xee, 0x78, 0x58, 0x30, 0xac, 0xde, 0x35}};
+  const ov::Guid swapChainGuid = {0x794950f2, 0xadfc, 0x458a,
+                                  {0x90, 0x5e, 0x10, 0xa1, 0x0b, 0x0b, 0x50, 0x3b}};
   CHECK(ov::abi::IID_IDirect3D9 == d3d9Guid);
   CHECK(ov::abi::IID_IDirect3DDevice9 == device9Guid);
   CHECK(ov::abi::IID_IDirect3DTexture9 == texture9Guid);
@@ -138,6 +144,17 @@ void testAbiLayout() {
   CHECK(ov::abi::IID_IDirect3DStateBlock9 == stateBlockGuid);
   CHECK(ov::abi::IID_IDirect3DQuery9 == queryGuid);
   CHECK(ov::abi::IID_IDirect3DVertexBuffer9 == vertexBufferGuid);
+  CHECK(ov::abi::IID_IDirect3DVertexDeclaration9 == vertexDeclarationGuid);
+  CHECK(ov::abi::IID_IDirect3DIndexBuffer9 == indexBufferGuid);
+  CHECK(ov::abi::IID_IDirect3DSwapChain9 == swapChainGuid);
+
+  CHECK(sizeof(ov::abi::D3DVertexElement9) == 8);
+  CHECK(offsetof(ov::abi::D3DVertexElement9, stream) == 0);
+  CHECK(offsetof(ov::abi::D3DVertexElement9, offset) == 2);
+  CHECK(offsetof(ov::abi::D3DVertexElement9, type) == 4);
+  CHECK(offsetof(ov::abi::D3DVertexElement9, method) == 5);
+  CHECK(offsetof(ov::abi::D3DVertexElement9, usage) == 6);
+  CHECK(offsetof(ov::abi::D3DVertexElement9, usageIndex) == 7);
 
   CHECK(sizeof(ov::Guid) == 16);
   CHECK(sizeof(ov::abi::D3DMatrix) == 64);
@@ -551,9 +568,13 @@ void testInjectedBackendInputMapping() {
         ov::abi::D3DERR_INVALIDCALL);
   CHECK(reasonContains(device, "specular"));
   CHECK(method<SetFVF>(device, 89)(device, fvf) == ov::S_OK);
+  const int drawsBeforeStrip = fakeBackend->draws;
   CHECK(method<DrawUp>(device, 83)(device, ov::abi::D3DPT_LINESTRIP, 1, triangle,
-                                   sizeof(ColoredVertex)) == ov::abi::D3DERR_INVALIDCALL);
-  CHECK(reasonContains(device, "line strips"));
+                                   sizeof(ColoredVertex)) == ov::S_OK);
+  CHECK(fakeBackend->draws == drawsBeforeStrip + 1);
+  CHECK(fakeBackend->lastPrimitive == ov::BackendPrimitive::LineList);
+  CHECK(fakeBackend->drawVertices == 4);
+  CHECK(ov::d3d::d3d9LastInputReason(device) == nullptr);
 
   void *badTexture = nullptr;
   CHECK(method<CreateTexture9>(device, 23)(device, 2, 2, 1, 0, ov::abi::D3DFMT_R5G6B5, 0,

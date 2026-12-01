@@ -13,7 +13,10 @@ Slot numbers are zero-based Wine `IDirect3DDevice9` vtable slots.
   `d3d9types.h`; `tests/test_d3d9.cpp` checks the tables and GUIDs.
 - GUIDs checked: `IDirect3D9`, `IDirect3DDevice9`, `IDirect3DTexture9`,
   `IDirect3DSurface9`, `IDirect3DStateBlock9`, `IDirect3DQuery9`,
-  `IDirect3DVertexBuffer9`.
+  `IDirect3DVertexBuffer9`, `IDirect3DVertexDeclaration9`, `IDirect3DIndexBuffer9`,
+  `IDirect3DSwapChain9`.
+- `D3DVERTEXELEMENT9` is modelled as `ov::abi::D3DVertexElement9`: 8 bytes with
+  `stream` 0, `offset` 2, `type` 4, `method` 5, `usage` 6 and `usageIndex` 7.
 - D3D9 render-state tokens are Wine D3D9 values, not the older D3D7 constants:
   `ALPHAREF=24`, `FOGENABLE=28`, `FOGCOLOR=34`, `FOGSTART=36`, `FOGEND=37`,
   `AMBIENT=139`, `SCISSORTESTENABLE=174`.
@@ -65,7 +68,7 @@ returns `D3DERR_INVALIDCALL` with that reason available through
 | Render/sampler state | `mapD3DState` with D3D9 alpha-ref, fog and sampler tokens moved to adapter slots | `unknown render state`, `fog mode is not representable`, `blend factor pair is not representable`, `minification and magnification filters differ`, `invalid argument` |
 | Texture/offscreen pixel format | `mapD3DFormat` | `invalid pixel format` for formats without an ARGB8888 CPU mirror |
 | FVF vertex data | `mapFvfVertices` for buffers, stream sources and user-pointer draws | `invalid FVF`, `FVF has no position`, `specular color is not representable`, `multiple texture coordinates are not representable` |
-| Primitive type | `mapD3DPrimitive` | `line strips are not representable`, `unknown primitive type` |
+| Primitive type | Non-indexed `D3DPT_LINESTRIP` is expanded to independent segments, then `mapD3DPrimitive` | `unknown primitive type`; indexed line strips still report `line strips are not representable` |
 | Backend resource creation/update | `Backend::createTexture`/`updateTexture` and `createBuffer`/`updateBuffer` | `backend returned an error` |
 
 Legacy nonzero `ZENABLE` values are canonicalized to the adapter's enabled
@@ -87,7 +90,7 @@ not translated to backend state. That is a pre-existing behavior preserved by
 | State | 41-69, 75, 76 | Scene, transforms, viewport, material, lights, render states, clip status, textures, texture-stage/sampler state, scissor rect. |
 | State blocks | 59-61 | `CreateStateBlock` captures the full state (render/stage states, FVF, backend state, clip status, light enables, sampler states). Legacy `BeginStateBlock`/`EndStateBlock` records render/stage state only, matching the shared D3D7/8 test contract. |
 | FVF and vertices | 89, 90, 100, 101, 104, 105 | FVF validation/decode through `mapFvfVertices` for `XYZ`/`XYZRHW`, normal, diffuse and one texture coordinate set; stream source and indices. Specular and multiple texture sets are rejected with named reasons. |
-| Draws | 81-84 | Point list, line list, triangle list/strip/fan through `mapD3DPrimitive`; index ranges validated. Line strips are rejected with a named reason. |
+| Draws | 81-84 | Point list, line list, triangle list/strip/fan through `mapD3DPrimitive`; index ranges validated. Non-indexed `D3DPT_LINESTRIP` (slots 81 and 83) expands each segment pair into a line list, so the strip is drawn exactly rather than rejected; indexed line strips (82, 84) still fail with a named reason. |
 | Queries | 118, query interface slots 0-7 | Type 8 (`EVENT`) returns real event serial data; `Issue` accepts flags 1 (begin) and 2 (end). Other types return `D3DERR_NOTAVAILABLE` from `GetData`. |
 | Surfaced memory | texture/surface slots | `LockRect`/`UnlockRect`/`AddDirtyRect` copy CPU pixels and mark backend textures dirty. |
 | Private data | texture/surface/buffer slots 4-5 | GUID-tagged CPU-side bytes; `D3DSPD_IUNKNOWN` (`0x1`) AddRefs on set and get, releasing on replacement/clear/destruction. |
@@ -133,7 +136,7 @@ Input-mapping failures return `D3DERR_INVALIDCALL`, not `D3DERR_NOTAVAILABLE`:
 
 | Slots / input | Reason string |
 | --- | --- |
-| 81-84 with `D3DPT_LINESTRIP` | `line strips are not representable` |
+| 82/84 with `D3DPT_LINESTRIP` (indexed) | `line strips are not representable` |
 | 89/100 with `D3DFVF_SPECULAR` | `specular color is not representable` |
 | 89/100 with more than one texture coordinate set | `multiple texture coordinates are not representable` |
 | 23/36 with a format that does not map to the ARGB8888 CPU mirror | `invalid pixel format` |

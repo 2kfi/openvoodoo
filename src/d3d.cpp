@@ -4671,6 +4671,22 @@ bool decodeIndexData9(const void *data, DWORD format, size_t startIndex, size_t 
 bool decodeVertices9(DeviceObject *device, const u8 *data, size_t stride, size_t count, DWORD fvf,
                      size_t available, std::vector<Vertex> &vertices);
 
+// D3DPT_LINESTRIP has no Backend equivalent. Expanding it into independent
+// segments draws exactly the requested lines, so non-indexed strips are not
+// rejected. Indexed strips still take the named-reason failure path.
+bool expandLineStrip(DWORD primitiveType, std::vector<Vertex> &vertices) {
+  if (primitiveType != abi::D3DPT_LINESTRIP)
+    return false;
+  std::vector<Vertex> segments;
+  segments.reserve(vertices.size() * 2);
+  for (size_t i = 0; i + 1 < vertices.size(); ++i) {
+    segments.push_back(vertices[i]);
+    segments.push_back(vertices[i + 1]);
+  }
+  vertices.swap(segments);
+  return true;
+}
+
 HRESULT OV_STDCALL deviceDrawPrimitive9(void *face, DWORD primitiveType, DWORD startVertex,
                                         DWORD primitiveCount) {
   DeviceObject *device = asDevice(face);
@@ -4679,7 +4695,9 @@ HRESULT OV_STDCALL deviceDrawPrimitive9(void *face, DWORD primitiveType, DWORD s
   if (!d3d9VertexCount(primitiveType, primitiveCount, count) ||
       !decodeStream9(device, startVertex, count, vertices))
     return abi::D3DERR_INVALIDCALL;
-  return submitDraw9(device, primitiveType, vertices, device->streamBuffer);
+  const bool expanded = expandLineStrip(primitiveType, vertices);
+  return submitDraw9(device, expanded ? abi::D3DPT_LINELIST : primitiveType, vertices,
+                     expanded ? 0 : device->streamBuffer);
 }
 
 HRESULT OV_STDCALL deviceDrawIndexedPrimitive9(void *face, DWORD primitiveType,
@@ -4720,7 +4738,8 @@ HRESULT OV_STDCALL deviceDrawPrimitiveUP9(void *face, DWORD primitiveType, UINT 
   if (!decodeVertices9(device, static_cast<const u8 *>(data), stride, count, device->fvf,
                        std::numeric_limits<size_t>::max(), vertices))
     return abi::D3DERR_INVALIDCALL;
-  return submitDraw9(device, primitiveType, vertices);
+  const bool expanded = expandLineStrip(primitiveType, vertices);
+  return submitDraw9(device, expanded ? abi::D3DPT_LINELIST : primitiveType, vertices);
 }
 
 HRESULT OV_STDCALL deviceDrawIndexedPrimitiveUP9(void *face, DWORD primitiveType, UINT,

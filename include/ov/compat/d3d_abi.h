@@ -22,6 +22,9 @@ constexpr Guid IID_IDirect3DSurface8 = {0xb96eebca, 0xb326, 0x4ea5, {0x88, 0x2f,
 constexpr Guid IID_IDirect3DSurface9 = {0x0cfbaf3a, 0x9ff6, 0x429a, {0x99, 0xb3, 0xa2, 0x79, 0x6a, 0xf8, 0xb8, 0x9b}};
 constexpr Guid IID_IDirect3DStateBlock9 = {0xb07c4fe5, 0x310d, 0x4ba8, {0xa2, 0x3c, 0x4f, 0x0f, 0x20, 0x6f, 0x21, 0x8b}};
 constexpr Guid IID_IDirect3DQuery9 = {0xd9771460, 0xa695, 0x4f26, {0xbb, 0xd3, 0x27, 0xb8, 0x40, 0xb5, 0x41, 0xcc}};
+constexpr Guid IID_IDirect3DVertexDeclaration9 = {0xdd13c59c, 0x36fa, 0x4098, {0xa8, 0xfb, 0xc7, 0xed, 0x39, 0xdc, 0x85, 0x46}};
+constexpr Guid IID_IDirect3DIndexBuffer9 = {0x7c9dd65e, 0xd3f7, 0x4529, {0xac, 0xee, 0x78, 0x58, 0x30, 0xac, 0xde, 0x35}};
+constexpr Guid IID_IDirect3DSwapChain9 = {0x794950f2, 0xadfc, 0x458a, {0x90, 0x5e, 0x10, 0xa1, 0x0b, 0x0b, 0x50, 0x3b}};
 
 constexpr u32 D3D_SDK_VERSION_8 = 220;
 constexpr u32 D3D_SDK_VERSION_9 = 32;
@@ -157,6 +160,23 @@ struct D3DSurfaceDesc9 {
   u32 width;
   u32 height;
 };
+
+// D3DVERTEXELEMENT9: 2+2+1+1+1+1 bytes, no padding, as declared by the SDK header.
+struct D3DVertexElement9 {
+  u16 stream;
+  u16 offset;
+  u8 type;
+  u8 method;
+  u8 usage;
+  u8 usageIndex;
+};
+static_assert(sizeof(D3DVertexElement9) == 8, "D3DVERTEXELEMENT9 layout");
+static_assert(offsetof(D3DVertexElement9, stream) == 0, "D3DVERTEXELEMENT9 stream");
+static_assert(offsetof(D3DVertexElement9, offset) == 2, "D3DVERTEXELEMENT9 offset");
+static_assert(offsetof(D3DVertexElement9, type) == 4, "D3DVERTEXELEMENT9 type");
+static_assert(offsetof(D3DVertexElement9, method) == 5, "D3DVERTEXELEMENT9 method");
+static_assert(offsetof(D3DVertexElement9, usage) == 6, "D3DVERTEXELEMENT9 usage");
+static_assert(offsetof(D3DVertexElement9, usageIndex) == 7, "D3DVERTEXELEMENT9 usage index");
 
 struct D3DLockedRect {
   LONG pitch;
