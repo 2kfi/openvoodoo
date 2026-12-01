@@ -303,17 +303,17 @@ struct InputElementDesc {
   u32 instanceDataStepRate;
 };
 
-static_assert(sizeof(A::SwapChainDesc) == 72, "DXGI_SWAP_CHAIN_DESC layout");
+static_assert(sizeof(A::SwapChainDesc) == (sizeof(void *) == 8 ? 72u : 60u), "DXGI_SWAP_CHAIN_DESC layout");
 static_assert(sizeof(A::BufferDesc) == 24, "D3D11_BUFFER_DESC layout");
 static_assert(sizeof(A::Texture2DDesc) == 44, "D3D11_TEXTURE2D_DESC layout");
-static_assert(sizeof(A::SubresourceData) == 16, "D3D11_SUBRESOURCE_DATA layout");
+static_assert(sizeof(A::SubresourceData) == (sizeof(void *) == 8 ? 16u : 12u), "D3D11_SUBRESOURCE_DATA layout");
 static_assert(sizeof(A::Viewport) == 24, "D3D11_VIEWPORT layout");
-static_assert(sizeof(A::MappedSubresource) == 16, "D3D11_MAPPED_SUBRESOURCE layout");
+static_assert(sizeof(A::MappedSubresource) == (sizeof(void *) == 8 ? 16u : 12u), "D3D11_MAPPED_SUBRESOURCE layout");
 static_assert(sizeof(BlendDesc) == 264, "D3D11_BLEND_DESC layout");
 static_assert(sizeof(DepthStencilDesc) == 52, "D3D11_DEPTH_STENCIL_DESC layout");
 static_assert(sizeof(RasterizerDesc) == 40, "D3D11_RASTERIZER_DESC layout");
 static_assert(sizeof(SamplerDesc) == 52, "D3D11_SAMPLER_DESC layout");
-static_assert(sizeof(InputElementDesc) == 32, "D3D11_INPUT_ELEMENT_DESC layout");
+static_assert(sizeof(InputElementDesc) == (sizeof(void *) == 8 ? 32u : 28u), "D3D11_INPUT_ELEMENT_DESC layout");
 
 using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
 using Ref = ov::ULONG (*)(void *);
