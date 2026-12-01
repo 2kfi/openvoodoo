@@ -1173,12 +1173,14 @@ HRESULT OV_STDCALL surfaceGetDesc(void *object, abi::SurfaceDesc2 *desc) {
 HRESULT OV_STDCALL surfaceLock(void *object, Rect *rect, abi::SurfaceDesc2 *desc, u32, void *) {
   if (!desc)
     return E_INVALIDARG;
+  const u32 descSize = desc->size ? desc->size : static_cast<u32>(sizeof(abi::SurfaceDesc2));
+  if (descSize != sizeof(abi::SurfaceDesc) && descSize < sizeof(abi::SurfaceDesc2))
+    return E_INVALIDARG;
   SurfaceObject *surface = surfaceFace(object)->object;
   Surface &target = surface->surface;
   const Rect area = rect ? clipRect(*rect, target) : fullRect(target);
   surface->locked = true;
   surface->lockedRect = area;
-  const u32 descSize = desc->size ? desc->size : static_cast<u32>(sizeof(abi::SurfaceDesc2));
   if (descSize == sizeof(abi::SurfaceDesc)) {
     abi::SurfaceDesc legacy{};
     fillSurfaceDesc1(legacy, target, surfaceCaps(surface));
@@ -1189,8 +1191,6 @@ HRESULT OV_STDCALL surfaceLock(void *object, Rect *rect, abi::SurfaceDesc2 *desc
     std::memcpy(desc, &legacy, sizeof(legacy));
     return S_OK;
   }
-  if (descSize < sizeof(abi::SurfaceDesc2))
-    return E_INVALIDARG;
   fillSurfaceDesc(*desc, target, surfaceCaps(surface));
   desc->surface = area.left < area.right && area.top < area.bottom
                       ? target.row(area.top) + static_cast<size_t>(area.left) *

@@ -260,6 +260,11 @@ using GetClipper = ov::HRESULT (*)(void *, void **);
 using SetClipper = ov::HRESULT (*)(void *, void *);
 using GetPalette = ov::HRESULT (*)(void *, void **);
 using SetPalette = ov::HRESULT (*)(void *, void *);
+using PaletteEntries = ov::HRESULT (*)(void *, ov::u32, ov::u32, ov::u32, ov::abi::PaletteEntry *);
+using GetColorKey = ov::HRESULT (*)(void *, ov::u32, ov::abi::ColorKey *);
+using GetCaps3 = ov::HRESULT (*)(void *, ov::abi::Caps3 *, ov::abi::Caps3 *);
+using GetVidMem = ov::HRESULT (*)(void *, void *, ov::u32 *, ov::u32 *);
+using SurfaceCapsCall = ov::HRESULT (*)(void *, ov::abi::Caps2 *);
 using StatusCall = ov::HRESULT (*)(void *, ov::u32);
 using GetDDInterface = ov::HRESULT (*)(void *, void **);
 using PageCall = ov::HRESULT (*)(void *, ov::u32);
@@ -312,6 +317,9 @@ constexpr ov::u32 DDENUMSURFACES_DOESEXIST = 0x00000010;
 constexpr ov::u32 DDGBS_CANBLT = 0x00000001;
 constexpr ov::u32 DDGFS_CANFLIP = 0x00000001;
 constexpr ov::u32 DDSCAPS_OVERLAY = 0x00000080;
+constexpr ov::HRESULT DDERR_NOTLOCKED = static_cast<ov::HRESULT>(0x88760248u);
+const ov::Guid unsupportedIid = {0xdeadbeef, 0x1111, 0x2222,
+                                 {0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa}};
 
 const ov::Guid surface1Iid = {0x6c14db81, 0xa733, 0x11ce,
                               {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
@@ -368,6 +376,19 @@ void writePixel(void *surface, int x, int y, ov::u32 value) {
   CHECK(method<Lock>(surface, 25)(surface, nullptr, &desc, 0, nullptr) == ov::S_OK);
   ov::u32 *pixels = static_cast<ov::u32 *>(desc.surface);
   pixels[static_cast<size_t>(y) * desc.pitch / 4 + x] = value;
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == ov::S_OK);
+}
+
+void fillSurface(void *surface, int width, int height, ov::u32 value) {
+  ov::abi::SurfaceDesc2 desc{};
+  desc.size = sizeof(desc);
+  CHECK(method<Lock>(surface, 25)(surface, nullptr, &desc, 0, nullptr) == ov::S_OK);
+  for (int y = 0; y < height; ++y) {
+    auto *row = reinterpret_cast<ov::u32 *>(static_cast<unsigned char *>(desc.surface) +
+                                            static_cast<size_t>(y) * desc.pitch);
+    for (int x = 0; x < width; ++x)
+      row[x] = value;
+  }
   CHECK(method<Unlock>(surface, 32)(surface, nullptr) == ov::S_OK);
 }
 
@@ -1032,6 +1053,384 @@ void testDuplicateGdiAndCompact() {
   CHECK(method<Release>(draw, 2)(draw) == 0);
 }
 
+void testPaletteEntriesAndAccessors() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+
+  ov::abi::PaletteEntry seeded[16] = {};
+  for (int i = 0; i < 16; ++i)
+    seeded[i] = {static_cast<ov::u8>(i + 1), static_cast<ov::u8>(i + 2),
+                 static_cast<ov::u8>(i + 11), 0};
+  void *palette = nullptr;
+  CHECK(method<CreatePalette>(draw, 5)(draw, ov::abi::DDPCAPS_INITIALIZE | ov::abi::DDPCAPS_4BIT,
+                                       seeded, &palette, nullptr) == ov::S_OK);
+
+  ov::abi::PaletteEntry read[16] = {};
+  CHECK(method<PaletteEntries>(palette, 4)(palette, 0, 0, 16, read) == ov::S_OK);
+  for (int i = 0; i < 16; ++i)
+    CHECK(read[i].red == i + 1 && read[i].green == i + 2 && read[i].blue == i + 11);
+
+  ov::abi::PaletteEntry update[2] = {{90, 80, 70, 0}, {60, 50, 40, 0}};
+  CHECK(method<PaletteEntries>(palette, 6)(palette, 0, 3, 2, update) == ov::S_OK);
+  ov::abi::PaletteEntry reread[2] = {};
+  CHECK(method<PaletteEntries>(palette, 4)(palette, 0, 3, 2, reread) == ov::S_OK);
+  CHECK(reread[0].red == 90 && reread[0].green == 80 && reread[0].blue == 70);
+  CHECK(reread[1].red == 60 && reread[1].green == 50 && reread[1].blue == 40);
+
+  ov::abi::PaletteEntry edge{1, 2, 3, 0};
+  CHECK(method<PaletteEntries>(palette, 6)(palette, 0, 255, 5, &edge) == ov::S_OK);
+  ov::abi::PaletteEntry last{};
+  CHECK(method<PaletteEntries>(palette, 4)(palette, 0, 255, 1, &last) == ov::S_OK);
+  CHECK(last.red == 1 && last.green == 2 && last.blue == 3);
+
+  CHECK(method<PaletteEntries>(palette, 6)(palette, 0, 0, 1, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<PaletteEntries>(palette, 4)(palette, 0, 0, 1, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<PaletteEntries>(palette, 6)(palette, 0, 256, 1, &edge) == ov::E_INVALIDARG);
+  CHECK(method<PaletteEntries>(palette, 4)(palette, 0, 256, 1, &edge) == ov::E_INVALIDARG);
+
+  // DDPCAPS_1BIT initializes two entries; the rest stay zero.
+  ov::abi::PaletteEntry oneBit[2] = {{11, 12, 13, 0}, {21, 22, 23, 0}};
+  void *palette1 = nullptr;
+  CHECK(method<CreatePalette>(draw, 5)(draw, ov::abi::DDPCAPS_INITIALIZE | ov::abi::DDPCAPS_1BIT,
+                                       oneBit, &palette1, nullptr) == ov::S_OK);
+  ov::abi::PaletteEntry expanded[4] = {};
+  CHECK(method<PaletteEntries>(palette1, 4)(palette1, 0, 0, 4, expanded) == ov::S_OK);
+  CHECK(expanded[0].red == 11 && expanded[0].green == 12 && expanded[0].blue == 13);
+  CHECK(expanded[1].red == 21 && expanded[1].green == 22 && expanded[1].blue == 23);
+  CHECK(expanded[2].red == 0 && expanded[2].green == 0 && expanded[2].blue == 0);
+  CHECK(expanded[3].red == 0 && expanded[3].green == 0 && expanded[3].blue == 0);
+
+  void *surface = createSurface(draw, 4, 4, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  void *attached = nullptr;
+  CHECK(method<GetPalette>(surface, 20)(surface, &attached) == ov::E_FAIL);
+  CHECK(method<GetPalette>(surface, 20)(surface, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<SetPalette>(surface, 31)(surface, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<SetPalette>(surface, 31)(surface, palette) == ov::S_OK);
+  CHECK(method<GetPalette>(surface, 20)(surface, &attached) == ov::S_OK);
+  CHECK(attached == palette);
+  CHECK(method<Release>(attached, 2)(attached) == 1);
+
+  CHECK(method<Release>(surface, 2)(surface) == 0);
+  CHECK(method<Release>(palette1, 2)(palette1) == 0);
+  CHECK(method<Release>(palette, 2)(palette) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testLockUnlockBoundsPitchAndLegacyDesc() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  void *surface = createSurface(draw, 8, 8, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == DDERR_NOTLOCKED);
+  CHECK(method<Lock>(surface, 25)(surface, nullptr, nullptr, 0, nullptr) == ov::E_INVALIDARG);
+
+  ov::abi::SurfaceDesc2 full{};
+  full.size = sizeof(full);
+  CHECK(method<Lock>(surface, 25)(surface, nullptr, &full, 0, nullptr) == ov::S_OK);
+  CHECK(full.width == 8 && full.height == 8 && full.pitch == 32);
+  auto *base = static_cast<unsigned char *>(full.surface);
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == ov::S_OK);
+
+  ov::Rect area{2, 1, 6, 5};
+  ov::abi::SurfaceDesc2 partial{};
+  partial.size = sizeof(partial);
+  CHECK(method<Lock>(surface, 25)(surface, &area, &partial, 0, nullptr) == ov::S_OK);
+  CHECK(partial.width == 8 && partial.height == 8 && partial.pitch == 32);
+  CHECK(partial.surface == base + 1 * 32 + 2 * 4);
+  auto *pixels = static_cast<ov::u32 *>(partial.surface);
+  pixels[0] = 0xff102030;
+  pixels[1] = 0xff405060;
+  pixels[partial.pitch / 4] = 0xff708090;
+  ov::Rect unlockedRect{};
+  CHECK(method<Unlock>(surface, 32)(surface, &unlockedRect) == ov::S_OK);
+  CHECK(unlockedRect.left == 2 && unlockedRect.top == 1 && unlockedRect.right == 6 &&
+        unlockedRect.bottom == 5);
+  CHECK(readPixel(surface, 2, 1) == 0xff102030);
+  CHECK(readPixel(surface, 3, 1) == 0xff405060);
+  CHECK(readPixel(surface, 2, 2) == 0xff708090);
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == DDERR_NOTLOCKED);
+
+  ov::Rect overflow{6, 6, 20, 20};
+  ov::abi::SurfaceDesc2 clipped{};
+  clipped.size = sizeof(clipped);
+  CHECK(method<Lock>(surface, 25)(surface, &overflow, &clipped, 0, nullptr) == ov::S_OK);
+  CHECK(clipped.surface == base + 6 * 32 + 6 * 4);
+  auto *clippedPixels = static_cast<ov::u32 *>(clipped.surface);
+  clippedPixels[0] = 0xffaabbcc;
+  clippedPixels[clipped.pitch / 4 + 1] = 0xff010203;
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == ov::S_OK);
+  CHECK(readPixel(surface, 6, 6) == 0xffaabbcc);
+  CHECK(readPixel(surface, 7, 7) == 0xff010203);
+
+  ov::abi::SurfaceDesc2 legacyStorage{};
+  legacyStorage.size = sizeof(ov::abi::SurfaceDesc);
+  CHECK(method<Lock>(surface, 25)(surface, nullptr, &legacyStorage, 0, nullptr) == ov::S_OK);
+  auto *legacy = reinterpret_cast<ov::abi::SurfaceDesc *>(&legacyStorage);
+  CHECK(legacy->size == sizeof(ov::abi::SurfaceDesc));
+  CHECK(legacy->width == 8 && legacy->height == 8 && legacy->pitch == 32);
+  CHECK((legacy->flags & ov::abi::DDSD_PITCH) != 0);
+  CHECK((legacy->caps & ov::abi::DDSCAPS_OFFSCREENPLAIN) != 0);
+  CHECK(legacy->surface != nullptr);
+  static_cast<ov::u32 *>(legacy->surface)[0] = 0xff0a0b0c;
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == ov::S_OK);
+  CHECK(readPixel(surface, 0, 0) == 0xff0a0b0c);
+
+  // A rejected descriptor must not leave the surface in the locked state.
+  ov::abi::SurfaceDesc2 bad{};
+  bad.size = 8;
+  CHECK(method<Lock>(surface, 25)(surface, nullptr, &bad, 0, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<Unlock>(surface, 32)(surface, nullptr) == DDERR_NOTLOCKED);
+
+  CHECK(method<Release>(surface, 2)(surface) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testBltClippingAndColorKeys() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  void *dst = createSurface(draw, 8, 8, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  void *src = createSurface(draw, 4, 4, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  fillSurface(src, 4, 4, 0xff00ff00);
+  writePixel(src, 0, 0, 0xff000000);
+
+  ov::abi::ColorKey srcKey{0xff000000, 0xff000000};
+  CHECK(method<SetColorKey>(src, 29)(src, ov::abi::DDCKEY_SRCBLT, &srcKey) == ov::S_OK);
+  ov::abi::ColorKey readKey{};
+  CHECK(method<GetColorKey>(src, 16)(src, ov::abi::DDCKEY_SRCBLT, &readKey) == ov::S_OK);
+  CHECK(readKey.low == 0xff000000 && readKey.high == 0xff000000);
+  CHECK(method<GetColorKey>(src, 16)(src, ov::abi::DDCKEY_DESTBLT, &readKey) == ov::E_FAIL);
+
+  fillSurface(dst, 8, 8, 0xff202020);
+  ov::Rect srcRect{0, 0, 4, 4};
+  CHECK(method<BltFast>(dst, 7)(dst, 6, 6, src, &srcRect,
+                                ov::abi::DDBLTFAST_SRCCOLORKEY) == ov::S_OK);
+  CHECK(readPixel(dst, 6, 6) == 0xff202020);
+  CHECK(readPixel(dst, 7, 7) == 0xff00ff00);
+  CHECK(method<BltFast>(dst, 7)(dst, 0, 0, nullptr, &srcRect, 0) == ov::E_INVALIDARG);
+
+  fillSurface(dst, 8, 8, 0xff202020);
+  ov::Rect dstRect{0, 0, 4, 4};
+  CHECK(method<Blt>(dst, 5)(dst, &dstRect, src, &srcRect, ov::abi::DDBLT_KEYSRC, nullptr) ==
+        ov::S_OK);
+  CHECK(readPixel(dst, 0, 0) == 0xff202020);
+  CHECK(readPixel(dst, 1, 1) == 0xff00ff00);
+
+  // DDBLT_KEYSRCOVERRIDE takes the key from the BltFx instead of the surface.
+  fillSurface(dst, 8, 8, 0xff202020);
+  ov::abi::BltFx overrideFx{};
+  overrideFx.value[23] = 0xff00ff00;
+  overrideFx.value[24] = 0xff00ff00;
+  CHECK(method<Blt>(dst, 5)(dst, &dstRect, src, &srcRect, ov::abi::DDBLT_KEYSRCOVERRIDE,
+                           &overrideFx) == ov::S_OK);
+  CHECK(readPixel(dst, 0, 0) == 0xff000000);
+  CHECK(readPixel(dst, 1, 1) == 0xff202020);
+
+  void *plain = createSurface(draw, 2, 2, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  fillSurface(plain, 2, 2, 0xff00ff00);
+  ov::Rect plainRect{0, 0, 2, 2};
+  ov::Rect plainDst{0, 0, 2, 2};
+  fillSurface(dst, 8, 8, 0xff202020);
+  writePixel(dst, 1, 1, 0xff303030);
+  ov::abi::ColorKey destKey{0xff202020, 0xff202020};
+  CHECK(method<SetColorKey>(dst, 29)(dst, ov::abi::DDCKEY_DESTBLT, &destKey) == ov::S_OK);
+  CHECK(method<Blt>(dst, 5)(dst, &plainDst, plain, &plainRect, ov::abi::DDBLT_KEYDEST,
+                           nullptr) == ov::S_OK);
+  CHECK(readPixel(dst, 0, 0) == 0xff00ff00);
+  CHECK(readPixel(dst, 1, 1) == 0xff303030);
+
+  // Stretch: a 2x2 source fills a 4x4 destination in 2x2 blocks.
+  void *stretch = createSurface(draw, 2, 2, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  writePixel(stretch, 0, 0, 0xffff0000);
+  writePixel(stretch, 1, 0, 0xff00ff00);
+  writePixel(stretch, 0, 1, 0xff0000ff);
+  writePixel(stretch, 1, 1, 0xffffffff);
+  fillSurface(dst, 8, 8, 0xff202020);
+  ov::Rect stretchDst{0, 0, 4, 4};
+  ov::Rect stretchSrc{0, 0, 2, 2};
+  CHECK(method<Blt>(dst, 5)(dst, &stretchDst, stretch, &stretchSrc, 0, nullptr) == ov::S_OK);
+  CHECK(readPixel(dst, 0, 0) == 0xffff0000);
+  CHECK(readPixel(dst, 3, 0) == 0xff00ff00);
+  CHECK(readPixel(dst, 0, 3) == 0xff0000ff);
+  CHECK(readPixel(dst, 3, 3) == 0xffffffff);
+
+  // Negative destination coordinates clip instead of wrapping.
+  fillSurface(dst, 8, 8, 0xff202020);
+  ov::Rect negativeDst{-2, -2, 2, 2};
+  CHECK(method<Blt>(dst, 5)(dst, &negativeDst, src, &srcRect, 0, nullptr) == ov::S_OK);
+  CHECK(readPixel(dst, 0, 0) == 0xff00ff00);
+  CHECK(readPixel(dst, 1, 1) == 0xff00ff00);
+  CHECK(readPixel(dst, 2, 2) == 0xff202020);
+
+  CHECK(method<Blt>(dst, 5)(dst, &dstRect, nullptr, &srcRect, 0, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<SetColorKey>(src, 29)(src, ov::abi::DDCKEY_SRCBLT, nullptr) == ov::E_INVALIDARG);
+  ov::abi::ColorKey inverted{9, 8};
+  CHECK(method<SetColorKey>(src, 29)(src, ov::abi::DDCKEY_SRCBLT, &inverted) == ov::E_INVALIDARG);
+  CHECK(method<SetColorKey>(src, 29)(src, 0, &srcKey) == ov::E_INVALIDARG);
+  CHECK(method<GetColorKey>(src, 16)(src, 0x1, &readKey) == ov::E_INVALIDARG);
+  CHECK(method<GetColorKey>(src, 16)(src, ov::abi::DDCKEY_SRCBLT, nullptr) == ov::E_INVALIDARG);
+
+  CHECK(method<Release>(stretch, 2)(stretch) == 0);
+  CHECK(method<Release>(plain, 2)(plain) == 0);
+  CHECK(method<Release>(src, 2)(src) == 0);
+  CHECK(method<Release>(dst, 2)(dst) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testFlipAndAttachedSurface() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  void *primary = createSurface(draw, 4, 4, ov::abi::DDSCAPS_PRIMARYSURFACE, true);
+  void *back = nullptr;
+  ov::abi::Caps2 backCaps{};
+  backCaps.caps = ov::abi::DDSCAPS_BACKBUFFER;
+  CHECK(method<GetAttached>(primary, 12)(primary, &backCaps, &back) == ov::S_OK);
+  CHECK(back != nullptr);
+
+  void *front = nullptr;
+  ov::abi::Caps2 frontCaps{};
+  frontCaps.caps = ov::abi::DDSCAPS_FRONTBUFFER;
+  CHECK(method<GetAttached>(primary, 12)(primary, &frontCaps, &front) == ov::S_OK);
+  CHECK(front == primary);
+  CHECK(method<Release>(front, 2)(front) == 1);
+
+  void *absent = reinterpret_cast<void *>(0x1234);
+  ov::abi::Caps2 noCaps{};
+  CHECK(method<GetAttached>(primary, 12)(primary, &noCaps, &absent) == ov::E_NOTIMPL);
+  CHECK(absent == nullptr);
+  CHECK(method<GetAttached>(primary, 12)(primary, nullptr, &absent) == ov::E_INVALIDARG);
+  CHECK(method<GetAttached>(primary, 12)(primary, &backCaps, nullptr) == ov::E_INVALIDARG);
+
+  writePixel(primary, 0, 0, 0xff111111);
+  writePixel(back, 0, 0, 0xff222222);
+  CHECK(method<Flip>(primary, 11)(primary, nullptr, 0) == ov::S_OK);
+  CHECK(readPixel(primary, 0, 0) == 0xff222222);
+  CHECK(readPixel(back, 0, 0) == 0xff111111);
+  CHECK(method<Flip>(primary, 11)(primary, nullptr, 0) == ov::S_OK);
+  CHECK(readPixel(primary, 0, 0) == 0xff111111);
+
+  ov::abi::Caps2 caps{};
+  CHECK(method<SurfaceCapsCall>(primary, 14)(primary, &caps) == ov::S_OK);
+  CHECK((caps.caps & ov::abi::DDSCAPS_PRIMARYSURFACE) != 0);
+  CHECK((caps.caps & ov::abi::DDSCAPS_FRONTBUFFER) != 0);
+  CHECK((caps.caps & ov::abi::DDSCAPS_FLIP) != 0);
+  CHECK((caps.caps & ov::abi::DDSCAPS_COMPLEX) != 0);
+  CHECK(method<SurfaceCapsCall>(primary, 14)(primary, nullptr) == ov::E_INVALIDARG);
+
+  void *offscreen = createSurface(draw, 2, 2, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  CHECK(method<Flip>(offscreen, 11)(offscreen, nullptr, 0) == ov::E_NOTIMPL);
+  CHECK(method<GetAttached>(offscreen, 12)(offscreen, &backCaps, &absent) == ov::E_NOTIMPL);
+  CHECK(method<SurfaceCapsCall>(offscreen, 14)(offscreen, &caps) == ov::S_OK);
+  CHECK((caps.caps & ov::abi::DDSCAPS_OFFSCREENPLAIN) != 0);
+
+  CHECK(method<Release>(offscreen, 2)(offscreen) == 0);
+  CHECK(method<Release>(back, 2)(back) == 1);
+  CHECK(method<Release>(back, 2)(back) == 0);
+  CHECK(method<Release>(primary, 2)(primary) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testCapsAndVideoMemory() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+
+  ov::abi::Caps driver{};
+  driver.size = sizeof(driver);
+  ov::abi::Caps hel{};
+  hel.size = sizeof(hel);
+  CHECK(method<GetCaps>(draw, 11)(draw, &driver, &hel) == ov::S_OK);
+  for (const ov::abi::Caps *caps : {&driver, &hel}) {
+    CHECK((caps->caps & ov::abi::DDCAPS_BLT) != 0);
+    CHECK((caps->caps & ov::abi::DDCAPS_COLORKEY) != 0);
+    CHECK((caps->caps & ov::abi::DDCAPS_BLTCOLORFILL) != 0);
+    CHECK((caps->colorKeyCaps & ov::abi::DDCKEYCAPS_SRCBLT) != 0);
+    CHECK((caps->colorKeyCaps & ov::abi::DDCKEYCAPS_DESTBLT) != 0);
+    CHECK(caps->vidMemTotal == 256u * 1024u * 1024u);
+    CHECK(caps->vidMemFree == caps->vidMemTotal);
+    CHECK(caps->maxVisibleOverlays == 8);
+    CHECK((caps->surfaceCaps.caps & ov::abi::DDSCAPS_PRIMARYSURFACE) != 0);
+    CHECK((caps->surfaceCaps.caps & ov::abi::DDSCAPS_BACKBUFFER) != 0);
+    CHECK(caps->rops[0] == ~0u);
+  }
+  CHECK(method<GetCaps>(draw, 11)(draw, nullptr, nullptr) == ov::S_OK);
+
+  void *draw1 = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw1, &draw1) == ov::S_OK);
+  ov::abi::Caps3 legacyDriver{};
+  legacyDriver.size = sizeof(legacyDriver);
+  ov::abi::Caps3 legacyHel{};
+  legacyHel.size = sizeof(legacyHel);
+  CHECK(method<GetCaps3>(draw1, 11)(draw1, &legacyDriver, &legacyHel) == ov::S_OK);
+  CHECK((legacyDriver.caps & ov::abi::DDCAPS_GDI) != 0);
+  CHECK((legacyDriver.caps & ov::abi::DDCAPS_READSCANLINE) != 0);
+  CHECK((legacyDriver.caps & ov::abi::DDCAPS_BLT) != 0);
+  CHECK(legacyDriver.vidMemTotal == 256u * 1024u * 1024u);
+  CHECK((legacyDriver.surfaceCaps & ov::abi::DDSCAPS_PRIMARYSURFACE) != 0);
+  CHECK((legacyHel.caps & ov::abi::DDCAPS_GDI) != 0);
+  ov::abi::Caps3 undersized{};
+  undersized.size = sizeof(undersized) - 1;
+  CHECK(method<GetCaps3>(draw1, 11)(draw1, &undersized, nullptr) == ov::E_INVALIDARG);
+  CHECK(method<GetCaps3>(draw1, 11)(draw1, nullptr, nullptr) == ov::S_OK);
+  CHECK(method<Release>(draw1, 2)(draw1) == 1);
+
+  void *draw2 = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw2, &draw2) == ov::S_OK);
+  ov::u32 total = 0;
+  ov::u32 free = 0;
+  CHECK(method<GetVidMem>(draw2, 23)(draw2, nullptr, &total, &free) == ov::S_OK);
+  CHECK(total == 256u * 1024u * 1024u && free == total);
+  CHECK(method<GetVidMem>(draw2, 23)(draw2, nullptr, nullptr, nullptr) == ov::S_OK);
+  CHECK(method<Release>(draw2, 2)(draw2) == 1);
+
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
+void testQueryInterfaceFailures() {
+  ddrawtest::reset();
+  void *draw = nullptr;
+  CHECK(DirectDrawCreateEx(nullptr, &draw, ov::IID_IDirectDraw7, nullptr) == ov::S_OK);
+  void *rejected = reinterpret_cast<void *>(0x1234);
+  CHECK(method<Query>(draw, 0)(draw, unsupportedIid, &rejected) == ov::E_NOINTERFACE);
+  CHECK(rejected == nullptr);
+  CHECK(method<Query>(draw, 0)(draw, ov::IID_IDirectDraw7, nullptr) == ov::E_INVALIDARG);
+
+  void *draw4 = nullptr;
+  CHECK(method<Query>(draw, 0)(draw, ov::abi::IID_IDirectDraw4, &draw4) == ov::S_OK);
+  CHECK(method<Release>(draw4, 2)(draw4) == 1);
+
+  void *surface = createSurface(draw, 4, 4, ov::abi::DDSCAPS_OFFSCREENPLAIN);
+  rejected = reinterpret_cast<void *>(0x1234);
+  CHECK(method<Query>(surface, 0)(surface, unsupportedIid, &rejected) == ov::E_NOINTERFACE);
+  CHECK(rejected == nullptr);
+  CHECK(method<Query>(surface, 0)(surface, surface7Iid, nullptr) == ov::E_INVALIDARG);
+
+  void *palette = nullptr;
+  ov::abi::PaletteEntry entries[16] = {};
+  entries[0] = {1, 2, 3, 0};
+  CHECK(method<CreatePalette>(draw, 5)(draw, ov::abi::DDPCAPS_INITIALIZE | ov::abi::DDPCAPS_4BIT,
+                                       entries, &palette, nullptr) == ov::S_OK);
+  rejected = reinterpret_cast<void *>(0x1234);
+  CHECK(method<Query>(palette, 0)(palette, unsupportedIid, &rejected) == ov::E_NOINTERFACE);
+  CHECK(rejected == nullptr);
+  CHECK(method<Query>(palette, 0)(palette, paletteIid, nullptr) == ov::E_INVALIDARG);
+
+  void *clipper = nullptr;
+  CHECK(ov::DirectDrawCreateClipper(0, &clipper, nullptr) == ov::S_OK);
+  rejected = reinterpret_cast<void *>(0x1234);
+  CHECK(method<Query>(clipper, 0)(clipper, unsupportedIid, &rejected) == ov::E_NOINTERFACE);
+  CHECK(rejected == nullptr);
+  CHECK(method<Query>(clipper, 0)(clipper, clipperIid, nullptr) == ov::E_INVALIDARG);
+
+  CHECK(method<Release>(clipper, 2)(clipper) == 0);
+  CHECK(method<Release>(palette, 2)(palette) == 0);
+  CHECK(method<Release>(surface, 2)(surface) == 0);
+  CHECK(method<Release>(draw, 2)(draw) == 0);
+}
+
 } // namespace
 
 int main() {
@@ -1044,6 +1443,12 @@ int main() {
   testDisplayModeEnumerationShim();
   testV1LargerDescriptorCompatibility();
   testDuplicateGdiAndCompact();
+  testPaletteEntriesAndAccessors();
+  testLockUnlockBoundsPitchAndLegacyDesc();
+  testBltClippingAndColorKeys();
+  testFlipAndAttachedSurface();
+  testCapsAndVideoMemory();
+  testQueryInterfaceFailures();
   if (ddrawtest::failures != 0) {
     std::fprintf(stderr, "%d DirectDraw check(s) failed\n", ddrawtest::failures);
     return 1;
