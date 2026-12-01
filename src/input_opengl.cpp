@@ -39,6 +39,7 @@ namespace {
   X(texImage2D, "glTexImage2D")                     \
   X(texSubImage2D, "glTexSubImage2D")               \
   X(texParameteri, "glTexParameteri")               \
+  X(pixelStorei, "glPixelStorei")                   \
   X(begin, "glBegin")                               \
   X(end, "glEnd")                                   \
   X(vertex4f, "glVertex4f")                         \
@@ -291,6 +292,8 @@ Status OpenGLInputBackend::uploadTexture(const Surface &surface, u64 *handle,
   table_.texParameteri(gl::kTexture2D, gl::kTextureMagFilter, static_cast<i32>(gl::kLinear));
   table_.texParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<i32>(gl::kClamp));
   table_.texParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<i32>(gl::kClamp));
+  // The host may have left a row alignment other than 1; the pixel rows are tightly packed.
+  table_.pixelStorei(gl::kUnpackAlignment, 1);
   table_.texImage2D(gl::kTexture2D, 0, static_cast<i32>(gl::kRgba), surface.width(),
                     surface.height(), 0, gl::kRgba, gl::kUnsignedByte, rgba.data());
   const Status status = checkGl(reason);
@@ -355,6 +358,13 @@ Status OpenGLInputBackend::uploadGrVertices(const GrVertex *vertices, size_t cou
     const Status status = mapGrVertex(vertices[i], width, height, &vertex);
     if (status != Status::Ok)
       return legacyFail(status, Reason::InvalidArgument, reason);
+    // Glide stores s/w and t/w; GL applies its own perspective correction using the
+    // vertex w, so hand it the normalized s = sow/oow and t = tow/oow instead.
+    const float oow = vertices[i].tmuvtx[0].oow;
+    if (std::isfinite(oow) && oow > 0.0f) {
+      vertex.u /= oow;
+      vertex.v /= oow;
+    }
     converted.push_back(vertex);
   }
   const u64 id = nextHandle_++;
@@ -402,7 +412,7 @@ Status OpenGLInputBackend::setState(const BackendState &state, Shading shading,
   table_.matrixMode(gl::kProjection);
   table_.loadMatrixf(state.projection.m);
   table_.matrixMode(gl::kModelView);
-  const Mat4 modelView = Mat4::multiply(state.world, state.view);
+  const Mat4 modelView = Mat4::multiply(state.view, state.world);
   table_.loadMatrixf(modelView.m);
 
   if (state.viewport.right > state.viewport.left && state.viewport.bottom > state.viewport.top) {
@@ -519,6 +529,7 @@ Status OpenGLInputBackend::drawRange(BackendPrimitive primitive, u64 handle, siz
     return fail(Status::InvalidArgument, OpenGLReason::InvalidHandle, reason);
   if (texture != textures_.end()) {
     table_.bindTexture(gl::kTexture2D, texture->second.name);
+    table_.enable(gl::kTexture2D);
     const i32 filter = state_.filter == TextureFilter::Nearest
                            ? static_cast<i32>(gl::kNearest)
                            : static_cast<i32>(gl::kLinear);
@@ -528,6 +539,8 @@ Status OpenGLInputBackend::drawRange(BackendPrimitive primitive, u64 handle, siz
     table_.texParameteri(gl::kTexture2D, gl::kTextureMagFilter, filter);
     table_.texParameteri(gl::kTexture2D, gl::kTextureWrapS, wrap);
     table_.texParameteri(gl::kTexture2D, gl::kTextureWrapT, wrap);
+  } else {
+    table_.disable(gl::kTexture2D);
   }
 
   table_.begin(glPrimitive(primitive));
@@ -549,8 +562,10 @@ Status OpenGLInputBackend::drawRange(BackendPrimitive primitive, u64 handle, siz
     }
   }
   table_.end();
-  if (texture != textures_.end())
+  if (texture != textures_.end()) {
+    table_.disable(gl::kTexture2D);
     table_.bindTexture(gl::kTexture2D, 0);
+  }
   return checkGl(reason);
 }
 
@@ -594,6 +609,8 @@ Status OpenGLInputBackend::readback(Surface *dst, const char **reason) {
     return failDetail(Status::InvalidArgument, OpenGLReason::InvalidSurface,
                       "readback surface dimensions must match the framebuffer", reason);
   std::vector<u8> rgba(static_cast<size_t>(width_) * height_ * 4);
+  // Rows in the supplied buffer are tightly packed, independent of any host alignment.
+  table_.pixelStorei(gl::kPackAlignment, 1);
   table_.readPixels(0, 0, width_, height_, gl::kRgba, gl::kUnsignedByte, rgba.data());
   const Status status = checkGl(reason);
   if (status != Status::Ok)
