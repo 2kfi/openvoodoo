@@ -7,13 +7,20 @@ backends.
 
 ## Build and install
 
-Use a 64-bit MSVC toolchain:
+Build either architecture with MSVC. The architecture must match the game executable, not the Windows installation:
 
 ~~~powershell
-cmake -S . -B build-msvc -G Ninja -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release
-cmake --build build-msvc --parallel
-./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc
-cmake --install build-msvc --prefix C:/OpenVoodoo
+# 64-bit games
+cmake -S . -B build-msvc-x64 -G Ninja -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release
+cmake --build build-msvc-x64 --parallel
+./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc-x64
+cmake --install build-msvc-x64 --prefix C:/OpenVoodoo/x64
+
+# 32-bit games (run from an x86 MSVC developer environment)
+cmake -S . -B build-msvc-x86 -G Ninja -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release
+cmake --build build-msvc-x86 --parallel
+./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc-x86
+cmake --install build-msvc-x86 --prefix C:/OpenVoodoo/x86
 ~~~
 
 The build directory and install prefix contain:
@@ -47,10 +54,9 @@ the game directory.
 
 ## Important compatibility limits
 
-- This build is **Windows x64 only**. A 64-bit Windows installation does not
-  make a 32-bit game compatible with a 64-bit DLL. The current CMake project
-  explicitly rejects MSVC Win32 builds, so 32-bit games cannot load this
-  bundle.
+- Build outputs are architecture-specific. Use the x64 package for 64-bit games
+  and the Win32 package for 32-bit games. A 64-bit Windows installation can run
+  32-bit games, but those games still require 32-bit DLLs.
 - DLL naming solves loader discovery only. It does not make every exported
   method implemented or guarantee that a particular game will run. Check
   FEATURE_MATRIX.md for the status of individual APIs.
@@ -58,8 +64,8 @@ the game directory.
   does not supply a DXGI proxy.
 - Glide and DirectDraw coverage is partial. Real-game, window-presentation,
   GPU/driver, and dgVoodoo2-equivalence claims require separate validation.
-- The Windows CI checks compilation, exports, and that the aliases are exact
-  copies. It does not launch games.
+- The Windows CI checks x64 and Win32 compilation, CTest, and that the aliases
+  are exact copies. It does not launch games or establish game compatibility.
 
 Use this bundle as an explicit, reversible testing deployment—not as a
 replacement for Windows system graphics components.

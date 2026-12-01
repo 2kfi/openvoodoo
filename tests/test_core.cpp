@@ -2368,14 +2368,19 @@ void testAbiLayoutAndVtables() {
   };
 
   static_assert(sizeof(ov::abi::Caps) == 148, "DDCAPS_DX5+ common prefix");
-  static_assert(sizeof(ov::abi::D3DPresentParameters) == 64, "D3DPRESENT_PARAMETERS layout");
-  static_assert(offsetof(ov::abi::D3DPresentParameters, deviceWindow) == 32);
+  static_assert(sizeof(ov::abi::D3DPresentParameters) == (sizeof(void *) == 8 ? 64u : 56u),
+                "D3DPRESENT_PARAMETERS layout");
+  static_assert(offsetof(ov::abi::D3DPresentParameters, deviceWindow) ==
+                (sizeof(void *) == 8 ? 32u : 28u));
   static_assert(sizeof(ov::abi::D3DViewport) == 24, "D3DVIEWPORT8 layout");
   static_assert(sizeof(ov::abi::D3DSurfaceDesc9) == 32, "D3DSURFACE_DESC9 layout");
   static_assert(sizeof(ov::abi10::DXGI_MODE_DESC) == 28, "DXGI_MODE_DESC layout");
-  static_assert(sizeof(ov::abi10::DXGI_SWAP_CHAIN_DESC) == 72, "DXGI_SWAP_CHAIN_DESC layout");
-  static_assert(offsetof(ov::abi10::DXGI_SWAP_CHAIN_DESC, outputWindow) == 48);
-  static_assert(sizeof(ov::abi11::SwapChainDesc) == 72, "D3D11 swap chain desc layout");
+  static_assert(sizeof(ov::abi10::DXGI_SWAP_CHAIN_DESC) == (sizeof(void *) == 8 ? 72u : 60u),
+                "DXGI_SWAP_CHAIN_DESC layout");
+  static_assert(offsetof(ov::abi10::DXGI_SWAP_CHAIN_DESC, outputWindow) ==
+                (sizeof(void *) == 8 ? 48u : 44u));
+  static_assert(sizeof(ov::abi11::SwapChainDesc) == (sizeof(void *) == 8 ? 72u : 60u),
+                "D3D11 swap chain desc layout");
   static_assert(sizeof(ov::abi::D3D12ResourceDesc) == 56, "D3D12_RESOURCE_DESC layout");
   static_assert(offsetof(ov::abi::D3D12ResourceDesc, width) == 16);
   static_assert(offsetof(ov::abi::D3D12ResourceDesc, format) == 32);

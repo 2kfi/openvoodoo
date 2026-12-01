@@ -39,7 +39,7 @@
 
 ## Build & Test
 
-Requirements: A C++17 compiler (GCC, Clang, or MSVC x64), CMake 3.16+, and Rust (2021 edition).
+Requirements: A C++17 compiler (GCC, Clang, MSVC x64, or MSVC Win32), CMake 3.16+, and Rust (2021 edition).
 
 ```sh
 # Clone & build (Release)
@@ -51,15 +51,25 @@ ctest --test-dir build --output-on-failure
 cd rust && cargo test
 ```
 
-### MSVC (Windows x64-only)
-```sh
-cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
-cmake --build build-msvc --config Release
-ctest --test-dir build-msvc -C Release --output-on-failure
-cmake --install build-msvc --config Release --prefix C:/OpenVoodoo
+### MSVC (Windows x64 and Win32)
+Build the architecture that matches the **game executable**. A 32-bit game needs
+the Win32 DLLs even when Windows itself is 64-bit.
+
+```powershell
+# 64-bit game
+cmake -S . -B build-msvc-x64 -G "Visual Studio 17 2022" -A x64
+cmake --build build-msvc-x64 --config Release
+ctest --test-dir build-msvc-x64 -C Release --output-on-failure
+cmake --install build-msvc-x64 --config Release --prefix C:/OpenVoodoo/x64
+
+# 32-bit game
+cmake -S . -B build-msvc-x86 -G "Visual Studio 17 2022" -A Win32
+cmake --build build-msvc-x86 --config Release
+ctest --test-dir build-msvc-x86 -C Release --output-on-failure
+cmake --install build-msvc-x86 --config Release --prefix C:/OpenVoodoo/x86
 ```
 
-The build directory contains the game-local proxy DLL names. The install command places those aliases, `openvoodoo.dll`, and the control panel together under the chosen prefix. See [docs/WINDOWS_INSTALL.md](docs/WINDOWS_INSTALL.md) before copying a proxy into a game directory.
+Each architecture build contains game-local proxy DLL names. Install x64 and Win32 to separate prefixes; copy only the matching architecture into a game folder. See [docs/WINDOWS_INSTALL.md](docs/WINDOWS_INSTALL.md) before deployment.
 
 ---
 

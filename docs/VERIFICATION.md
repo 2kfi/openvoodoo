@@ -23,12 +23,13 @@ scripts/verify.sh --quick    # same, but skips ASan/UBSan build and test
 
 `scripts/check_windows_exports.sh` is a separate Windows evidence gate: it
 cross-compiles `libopenvoodoo.dll` with MinGW and inspects the PE export table
-against `scripts/expected_exports.txt`. This is cross-compilation and export
-inspection only; it does not run the DLL on Windows or exercise a runtime/GPU
-path. Real MSVC x64 is gated separately by `.github/workflows/msvc-x64.yml` on
-`windows-latest`: `cl.exe`/`link.exe`, CMake/Ninja configure and build, all 14
-CTest targets (including `opengl_input`), Rust MSVC release build, and DLL/EXE artifact upload.
-MSVC x86/Win32 is unsupported: CMake rejects it at configure time. The MSVC workflow also runs `scripts/check_windows_proxy_dlls.ps1`, which checks that each game-local alias exists and is byte-for-byte identical to `openvoodoo.dll`; this is a packaging check, not a runtime compatibility test.
+against `scripts/expected_exports.txt`. Pass `x64` or `x86` to select the
+matching MinGW toolchain. This is cross-compilation and export inspection only;
+it does not run the DLL on Windows or exercise a runtime/GPU path. MSVC x64 and Win32 are gated as separate jobs in `.github/workflows/msvc-x64.yml` on
+`windows-latest`: compiler/linker configure and build, all 14 CTest targets, proxy alias
+verification in both build and install prefixes, and artifact upload. Rust MSVC is currently
+built in the x64 job. MinGW PE export checks run separately for x64 and x86. These are
+compile/link/test/export and packaging checks, not runtime game compatibility tests.
 
 Each check prints `PASS` or `FAIL` as it completes. A failing check prints its captured log.
 The script continues through all checks, prints a summary, and exits nonzero if any check

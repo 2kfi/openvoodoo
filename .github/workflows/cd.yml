@@ -67,8 +67,53 @@ jobs:
             build-msvc/glide2x.dll
             build-msvc/glide3x.dll
 
+  build-windows-x86:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC Win32 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Configure and build Windows Win32 release
+        shell: cmd
+        run: |
+          cmake -S . -B build-msvc-x86 -G Ninja -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-msvc-x86 --parallel
+
+      - name: Verify staged and installed game-local proxy DLL bundles
+        shell: pwsh
+        run: |
+          ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc-x86
+          cmake --install build-msvc-x86 --prefix build-msvc-x86-install
+          ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc-x86-install
+
+      - name: Test (all discovered CTest targets)
+        shell: cmd
+        run: ctest --test-dir build-msvc-x86 --no-tests=error --output-on-failure
+
+      - name: Upload Windows Win32 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openvoodoo-windows-x86
+          path: |
+            build-msvc-x86/openvoodoo.dll
+            build-msvc-x86/ov_control_panel.exe
+            build-msvc-x86/ddraw.dll
+            build-msvc-x86/d3d8.dll
+            build-msvc-x86/d3d9.dll
+            build-msvc-x86/d3d10.dll
+            build-msvc-x86/d3d11.dll
+            build-msvc-x86/d3d12.dll
+            build-msvc-x86/glide2x.dll
+            build-msvc-x86/glide3x.dll
+          if-no-files-found: error
+
   release:
-    needs: [build-linux, build-windows]
+    needs: [build-linux, build-windows, build-windows-x86]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,6 +132,18 @@ jobs:
         with:
           name: openvoodoo-windows-x64
           path: artifacts/windows
+
+      - name: Download Windows Win32 Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: openvoodoo-windows-x86
+          path: artifacts/windows-x86
+
+      - name: Package Windows Win32 ZIP
+        run: |
+          cd artifacts/windows-x86
+          zip ../openvoodoo-windows-x86.zip openvoodoo.dll ov_control_panel.exe ddraw.dll d3d8.dll d3d9.dll d3d10.dll d3d11.dll d3d12.dll glide2x.dll glide3x.dll
+          cd ../..
 
       - name: Package Windows ZIP
         run: |
@@ -109,7 +166,7 @@ jobs:
           build_commands=cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
           EOF
           cd artifacts
-          sha256sum linux/openvoodoo-linux-x64.tar.gz windows/openvoodoo-windows-x64.zip PROVENANCE.txt > CHECKSUMS.sha256
+          sha256sum linux/openvoodoo-linux-x64.tar.gz windows/openvoodoo-windows-x64.zip openvoodoo-windows-x86.zip PROVENANCE.txt > CHECKSUMS.sha256
           cd ..
 
       - name: Create GitHub Release
@@ -118,6 +175,7 @@ jobs:
           files: |
             artifacts/linux/openvoodoo-linux-x64.tar.gz
             artifacts/windows/openvoodoo-windows-x64.zip
+            artifacts/openvoodoo-windows-x86.zip
             artifacts/PROVENANCE.txt
             artifacts/CHECKSUMS.sha256
           name: OpenVoodoo ${{ github.ref_name }}
@@ -128,7 +186,8 @@ jobs:
 
             ### Included Release Payloads
             - **`openvoodoo-linux-x64.tar.gz`**: Linux shared library (`libopenvoodoo.so`) and static core library (`libov_core.a`).
-            - **`openvoodoo-windows-x64.zip`**: Windows MSVC x64 binaries, control panel, and game-local API-named proxy DLL copies (`ddraw.dll`, Direct3D aliases, and Glide aliases). See `docs/WINDOWS_INSTALL.md` for deployment limits.
+            - **`openvoodoo-windows-x64.zip`**: Windows MSVC x64 binaries and matching game-local API proxy DLL copies.
+            - **`openvoodoo-windows-x86.zip`**: Windows MSVC Win32 binaries and matching proxy DLL copies for 32-bit games. Match DLL bitness to the game executable, not the OS. See `docs/WINDOWS_INSTALL.md` for deployment limits.
             - **`PROVENANCE.txt`**: Full source commit hash, workflow run ID, and build metadata.
             - **`CHECKSUMS.sha256`**: SHA-256 integrity checksums for all release assets.
 
