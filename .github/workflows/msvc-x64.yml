@@ -35,6 +35,13 @@ jobs:
         shell: cmd
         run: cmake --build build-msvc --parallel
 
+      - name: Verify staged and installed game-local proxy DLL bundles
+        shell: pwsh
+        run: |
+          ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc
+          cmake --install build-msvc --prefix build-msvc-install
+          ./scripts/check_windows_proxy_dlls.ps1 -BuildDirectory build-msvc-install
+
       - name: Test (all discovered CTest targets)
         shell: cmd
         run: ctest --test-dir build-msvc --no-tests=error --output-on-failure
@@ -50,6 +57,14 @@ jobs:
           path: |
             build-msvc/openvoodoo.dll
             build-msvc/ov_control_panel.exe
+            build-msvc/ddraw.dll
+            build-msvc/d3d8.dll
+            build-msvc/d3d9.dll
+            build-msvc/d3d10.dll
+            build-msvc/d3d11.dll
+            build-msvc/d3d12.dll
+            build-msvc/glide2x.dll
+            build-msvc/glide3x.dll
           if-no-files-found: error
 
       - name: Evidence scope

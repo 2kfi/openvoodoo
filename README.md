@@ -32,6 +32,7 @@
 - **Robust Software Reference Backend**: High-fidelity software rasterizer supporting PAL8, L8, RGB555, RGB565, RGB888, and ARGB8888 surfaces with texture mapping, depth testing, fog, blending, and lighting.
 - **External DXVK Integration**: Zero in-tree Vulkan dependencies. DXVK DLLs are user-supplied and dynamically checked via `OV_DXVK_DIR` or INI settings without bundling or direct redistribution.
 - **Safe C ABI & Idiomatic Rust Wrapper**: Clean C interface (`include/ov/ov.h`) and fully tested Rust crate (`rust/`) wrapping core functionality.
+- **Windows Game-Local Proxy Bundle**: Windows builds stage API-named copies (`ddraw.dll`, `d3d8.dll`, `d3d9.dll`, `d3d10.dll`, `d3d11.dll`, `d3d12.dll`, `glide2x.dll`, and `glide3x.dll`) beside the main module. These aliases make side-by-side deployment possible; they do not imply complete API or game compatibility. See [Windows installation](docs/WINDOWS_INSTALL.md).
 - **Windows Profile Editor Panel**: Native Win32 configuration panel (`panel/`) with atomic file writes and safe persistent state management.
 
 ---
@@ -55,7 +56,10 @@ cd rust && cargo test
 cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
 cmake --build build-msvc --config Release
 ctest --test-dir build-msvc -C Release --output-on-failure
+cmake --install build-msvc --config Release --prefix C:/OpenVoodoo
 ```
+
+The build directory contains the game-local proxy DLL names. The install command places those aliases, `openvoodoo.dll`, and the control panel together under the chosen prefix. See [docs/WINDOWS_INSTALL.md](docs/WINDOWS_INSTALL.md) before copying a proxy into a game directory.
 
 ---
 

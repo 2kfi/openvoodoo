@@ -145,4 +145,35 @@ if(WIN32)
   add_executable(ov_control_panel WIN32 panel/src/panel_win32.cpp)
   target_link_libraries(ov_control_panel PRIVATE ov_core comctl32)
   target_compile_options(ov_control_panel PRIVATE ${OV_WARNING_FLAGS})
+
+  # Legacy games load graphics APIs by their Windows DLL names. Stage copies of
+  # the shared shim under those names so users can deploy them beside a game EXE.
+  # These are identical builds of the same module, not separate API implementations.
+  set(OV_PROXY_DLL_NAMES
+    ddraw
+    d3d8
+    d3d9
+    d3d10
+    d3d11
+    d3d12
+    glide2x
+    glide3x
+  )
+  set(OV_PROXY_DLL_FILES)
+  foreach(OV_PROXY_DLL_NAME IN LISTS OV_PROXY_DLL_NAMES)
+    add_custom_command(TARGET openvoodoo POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+              "$<TARGET_FILE:openvoodoo>"
+              "$<TARGET_FILE_DIR:openvoodoo>/${OV_PROXY_DLL_NAME}.dll"
+      COMMENT "Staging ${OV_PROXY_DLL_NAME}.dll game-local proxy"
+      VERBATIM
+    )
+    list(APPEND OV_PROXY_DLL_FILES
+      "$<TARGET_FILE_DIR:openvoodoo>/${OV_PROXY_DLL_NAME}.dll"
+    )
+  endforeach()
+
+  # Install the main module, control panel, and the staged game-local aliases.
+  install(TARGETS openvoodoo ov_control_panel RUNTIME DESTINATION .)
+  install(FILES ${OV_PROXY_DLL_FILES} DESTINATION .)
 endif()
