@@ -133,6 +133,32 @@ jobs:
         shell: cmd
         run: echo Compile/link/test/export evidence only; no Windows game runtime validation.
 
+  msvc-x86-rtc:
+    # Diagnostic only: a Debug /RTC1 build stops on calling-convention or stack
+    # corruption and names the offending call, which the Release Win32 job can
+    # only report as a segfault. Remove this job once the Win32 crash is fixed.
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC Win32 developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Configure (Debug, /RTC1)
+        shell: cmd
+        run: cmake -S . -B build-msvc-x86-rtc -G Ninja -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build
+        shell: cmd
+        run: cmake --build build-msvc-x86-rtc --parallel
+
+      - name: Test crashing targets with run-time checks
+        shell: cmd
+        run: ctest --test-dir build-msvc-x86-rtc -R "^(d3d11|d3d7|d3d9|app_corpus)$" --no-tests=error --output-on-failure
+
   portable-verify:
     runs-on: ubuntu-latest
     steps:
