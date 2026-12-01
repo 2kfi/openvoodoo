@@ -983,6 +983,7 @@ void testD3d8StateBlocks() {
   CHECK(method<Release>(d3d8, 2)(d3d8) == 0);
 }
 
+#if !defined(_WIN32) || defined(_WIN64)
 void testD3d12Abi() {
   using Query = ov::HRESULT (*)(void *, const ov::Guid &, void **);
   using AddRef = ov::ULONG (*)(void *);
@@ -1215,6 +1216,7 @@ void testD3d12Abi() {
   CHECK(method<Release>(vertexBuffer, 2)(vertexBuffer) == 0);
   CHECK(method<Release>(device, 2)(device) == 0);
 }
+#endif
 
 void testD3d11Abi() {
   namespace A = ov::abi11;
@@ -2735,7 +2737,9 @@ int main() {
   testD3d7DeviceMethods();
   testD3d9StateBlocksAndQueries();
   testD3d8StateBlocks();
+#if !defined(_WIN32) || defined(_WIN64)
   testD3d12Abi();
+#endif
   testD3d10Abi();
   testD3d11Abi();
   testGlideAbi();

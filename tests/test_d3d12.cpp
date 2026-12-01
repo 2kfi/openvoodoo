@@ -408,7 +408,8 @@ void testLayoutAndArity() {
       if (index == slot)
         implemented = true;
     if (!implemented)
-      CHECK(deviceArity != nullptr && slot < deviceArityCount);\n      if (deviceArity != nullptr && slot < deviceArityCount)\n        CHECK(callStub(device, slot, deviceArity[slot]) == ov::E_NOTIMPL);
+      CHECK(deviceArity != nullptr && slot < deviceArityCount);
+      if (deviceArity != nullptr && slot < deviceArityCount)\n        CHECK(callStub(device, slot, deviceArity[slot]) == ov::E_NOTIMPL);
   }
   CHECK(method<NoArgs>(device, 37)(device) == ov::E_NOTIMPL);
   const ov::d3d12::Vtbl *deviceVtbl = ov::d3d12::vtblFor(ov::d3d12::ObjectKind::Device);
