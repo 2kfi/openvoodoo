@@ -28,7 +28,7 @@ inspection only; it does not run the DLL on Windows or exercise a runtime/GPU
 path. Real MSVC x64 is gated separately by `.github/workflows/msvc-x64.yml` on
 `windows-latest`: `cl.exe`/`link.exe`, CMake/Ninja configure and build, all 14
 CTest targets (including `opengl_input`), Rust MSVC release build, and DLL/EXE artifact upload.
-MSVC x86/Win32 is unsupported: CMake rejects it at configure time.
+MSVC x86/Win32 is unsupported: CMake rejects it at configure time. The MSVC workflow also runs `scripts/check_windows_proxy_dlls.ps1`, which checks that each game-local alias exists and is byte-for-byte identical to `openvoodoo.dll`; this is a packaging check, not a runtime compatibility test.
 
 Each check prints `PASS` or `FAIL` as it completes. A failing check prints its captured log.
 The script continues through all checks, prints a summary, and exits nonzero if any check
