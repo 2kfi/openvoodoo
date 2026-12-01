@@ -145,7 +145,6 @@ if(WIN32)
   add_executable(ov_control_panel WIN32 panel/src/panel_win32.cpp)
   target_link_libraries(ov_control_panel PRIVATE ov_core comctl32)
   target_compile_options(ov_control_panel PRIVATE ${OV_WARNING_FLAGS})
-endif()
 
   # Legacy games load graphics APIs by their Windows DLL names. Stage copies of
   # the shared shim under those names so users can deploy them beside a game EXE.
