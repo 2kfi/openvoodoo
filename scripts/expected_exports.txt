@@ -6,6 +6,7 @@ Direct3DCreate8
 Direct3DCreate9
 D3D10CreateDevice
 D3D10CreateDeviceAndSwapChain
+D3D10GetSwapChainPresentPath
 D3D11CreateDevice
 D3D11CreateDeviceAndSwapChain
 D3D12CreateDevice
