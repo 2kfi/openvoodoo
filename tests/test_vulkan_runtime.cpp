@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <new>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,6 +30,7 @@ public:
   int enumerationCalls = 0;
   int destroyCalls = 0;
   int unloadCalls = 0;
+  bool throwOnEnumeration = false;
 
   ov::VulkanRuntimeStatus load(std::string &name, ov::VulkanVersion &version,
                               std::string &error) override {
@@ -50,6 +52,8 @@ public:
   ov::VulkanRuntimeStatus enumerateDevices(std::vector<ov::VulkanDeviceInfo> &out,
                                            std::string &error) override {
     ++enumerationCalls;
+    if (throwOnEnumeration)
+      throw std::bad_alloc();
     if (enumerationStatus != ov::VulkanRuntimeStatus::Ok) {
       error = "injected enumeration failure";
       return enumerationStatus;
@@ -140,6 +144,14 @@ void testMissingLoaderAndInitializationFailure() {
 }
 
 void testEnumerationFailureAndPartialCleanup() {
+  FakeProvider allocationFailure;
+  allocationFailure.throwOnEnumeration = true;
+  const auto outOfMemory = ov::detail::discoverVulkan(allocationFailure, {});
+  CHECK(outOfMemory.status == ov::VulkanRuntimeStatus::OutOfMemory);
+  CHECK(outOfMemory.error.find("Out of memory") != std::string::npos);
+  CHECK(allocationFailure.destroyCalls == 1);
+  CHECK(allocationFailure.unloadCalls == 1);
+
   FakeProvider enumerationFailure;
   enumerationFailure.enumerationStatus = ov::VulkanRuntimeStatus::DeviceEnumerationFailed;
   const auto result = ov::detail::discoverVulkan(enumerationFailure, {});
@@ -184,7 +196,8 @@ void testSoftwareFallbackRemainsFunctional() {
   CHECK(backend && backend->kind() == ov::BackendKind::Software);
   CHECK(ov::createBackend(ov::BackendKind::Vulkan) == nullptr);
   if (backend) {
-    CHECK(backend->initialize({8, 8, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
+    const ov::BackendDesc desc{8, 8, ov::PixelFormat::ARGB8888};
+    CHECK(backend->initialize(desc) == ov::Status::Ok);
     CHECK(backend->clear({0, 0, 0, 255}, 1.0f) == ov::Status::Ok);
     CHECK(backend->present() == ov::Status::Ok);
   }
