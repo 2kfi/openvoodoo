@@ -453,9 +453,11 @@ void testInjectedVulkanResourcesAndState() {
   std::fprintf(stderr, "  d3d11: creating rtv\n");
   assert(method<CreateView>(device, 9)(device, texture, nullptr, &rtv) == ov::S_OK);
   std::fprintf(stderr, "  d3d11: rtv created\n");
-  assert(method<CreateView>(device, 7)(device, texture, nullptr, &srv) == ov::S_OK);
   assertVtable(rtv, 9);
+  std::fprintf(stderr, "  d3d11: rtv vtable ok\n");
   assert(method<Query>(rtv, 0)(rtv, A::IID_ID3D11RenderTargetView, &other) == ov::S_OK);
+  assert(method<CreateView>(device, 7)(device, texture, nullptr, &srv) == ov::S_OK);
+  // (moved above)
   assert(other == rtv);
   assert(method<Ref>(other, 2)(other) == 1);
   assert(method<Query>(rtv, 0)(rtv, A::IID_ID3D11DepthStencilView, &other) == ov::E_NOINTERFACE);
