@@ -73,34 +73,70 @@ public:
   VulkanRuntimeStatus load(std::string &loaderName, VulkanVersion &loaderApiVersion,
                            std::string &error) override {
 #if defined(_WIN32)
-    static constexpr const char *kLoaderNames[] = {"vulkan-1.dll"};
+    // Resolve the loader from the system directory explicitly. Loading only by
+    // basename lets the normal DLL search order pick up an application-local
+    // vulkan-1.dll before the system Vulkan loader.
+    loaderName = "vulkan-1.dll (Windows system directory)";
+    std::vector<wchar_t> systemDirectory(MAX_PATH);
+    UINT systemDirectoryLength =
+        GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
+    if (systemDirectoryLength == 0) {
+      error = "GetSystemDirectoryW failed while resolving the Vulkan loader (Win32 error " +
+              std::to_string(GetLastError()) + ")";
+      return VulkanRuntimeStatus::LoaderMissing;
+    }
+    if (systemDirectoryLength >= systemDirectory.size()) {
+      // GetSystemDirectoryW returns the required buffer length when the
+      // supplied buffer is too small. Resize and retry rather than truncating.
+      systemDirectory.resize(static_cast<std::size_t>(systemDirectoryLength) + 1);
+      systemDirectoryLength =
+          GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
+      if (systemDirectoryLength == 0 || systemDirectoryLength >= systemDirectory.size()) {
+        error = "Could not resolve the Windows system directory for the Vulkan loader (Win32 error " +
+                std::to_string(GetLastError()) + ")";
+        return VulkanRuntimeStatus::LoaderMissing;
+      }
+    }
+
+    std::wstring loaderPath(systemDirectory.data(), systemDirectoryLength);
+    if (!loaderPath.empty() && loaderPath.back() != L'\\' && loaderPath.back() != L'/')
+      loaderPath.push_back(L'\\');
+    loaderPath += L"vulkan-1.dll";
+    module_ = LoadLibraryW(loaderPath.c_str());
+    if (!module_) {
+      error = "Could not load vulkan-1.dll from the Windows system directory (Win32 error " +
+              std::to_string(GetLastError()) + ")";
+      return VulkanRuntimeStatus::LoaderMissing;
+    }
 #elif defined(__APPLE__)
     static constexpr const char *kLoaderNames[] = {"libvulkan.1.dylib", "libvulkan.dylib"};
-#else
-    static constexpr const char *kLoaderNames[] = {"libvulkan.so.1", "libvulkan.so"};
-#endif
-
     for (const char *candidate : kLoaderNames) {
       loaderName = candidate;
-#if defined(_WIN32)
-      module_ = LoadLibraryA(candidate);
-#else
       module_ = dlopen(candidate, RTLD_NOW | RTLD_LOCAL);
-#endif
       if (module_)
         break;
     }
-
     if (!module_) {
-#if defined(_WIN32)
-      error = "Could not load vulkan-1.dll for this process architecture";
+      const char *detail = dlerror();
+      error = std::string("Could not load the Vulkan loader (libvulkan.1.dylib): ") +
+              (detail ? detail : "loader not found");
+      return VulkanRuntimeStatus::LoaderMissing;
+    }
 #else
+    static constexpr const char *kLoaderNames[] = {"libvulkan.so.1", "libvulkan.so"};
+    for (const char *candidate : kLoaderNames) {
+      loaderName = candidate;
+      module_ = dlopen(candidate, RTLD_NOW | RTLD_LOCAL);
+      if (module_)
+        break;
+    }
+    if (!module_) {
       const char *detail = dlerror();
       error = std::string("Could not load the Vulkan loader (libvulkan.so.1): ") +
               (detail ? detail : "loader not found");
-#endif
       return VulkanRuntimeStatus::LoaderMissing;
     }
+#endif
 
 #if defined(_WIN32)
     getInstanceProcAddr_ = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
