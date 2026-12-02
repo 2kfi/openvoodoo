@@ -22,7 +22,19 @@ set(OV_ASSERT_FLAGS
   $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang>:-UNDEBUG>
   $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/UNDEBUG>)
 
+option(OV_ENABLE_VULKAN "Build the optional native Vulkan discovery runtime" OFF)
+if(OV_ENABLE_VULKAN)
+  # Vulkan-Headers is a header-only Khronos package. No SDK loader import
+  # library is linked; the runtime loads the process-matched loader dynamically.
+  find_package(VulkanHeaders 1.3.290 EXACT REQUIRED CONFIG)
+  set(OV_VULKAN_PROVIDER_SOURCE src/vulkan_runtime_native.cpp)
+else()
+  set(OV_VULKAN_PROVIDER_SOURCE src/vulkan_runtime_disabled.cpp)
+endif()
+
 add_library(ov_core STATIC
+  src/vulkan_runtime.cpp
+  ${OV_VULKAN_PROVIDER_SOURCE}
   src/types.cpp
   src/surface.cpp
   src/rasterizer.cpp
@@ -41,6 +53,10 @@ add_library(ov_core STATIC
   panel/src/panel_core.cpp
 )
 target_include_directories(ov_core PUBLIC include panel/include)
+target_compile_definitions(ov_core PUBLIC OV_ENABLE_VULKAN=$<BOOL:${OV_ENABLE_VULKAN}>)
+if(OV_ENABLE_VULKAN)
+  target_link_libraries(ov_core PRIVATE Vulkan::Headers)
+endif()
 target_link_libraries(ov_core PUBLIC ${CMAKE_DL_LIBS})
 target_compile_options(ov_core PRIVATE ${OV_WARNING_FLAGS})
 
@@ -72,6 +88,12 @@ target_link_libraries(ov_backend_tests PRIVATE ov_core)
 add_dependencies(ov_backend_tests openvoodoo)
 target_compile_options(ov_backend_tests PRIVATE ${OV_WARNING_FLAGS})
 add_test(NAME backend COMMAND ov_backend_tests)
+
+add_executable(ov_vulkan_runtime_tests tests/test_vulkan_runtime.cpp)
+target_include_directories(ov_vulkan_runtime_tests PRIVATE src)
+target_link_libraries(ov_vulkan_runtime_tests PRIVATE ov_core)
+target_compile_options(ov_vulkan_runtime_tests PRIVATE ${OV_WARNING_FLAGS} ${OV_ASSERT_FLAGS})
+add_test(NAME vulkan_runtime COMMAND ov_vulkan_runtime_tests)
 
 add_executable(ov_input_tests tests/test_input_backend.cpp)
 target_link_libraries(ov_input_tests PRIVATE ov_core)
