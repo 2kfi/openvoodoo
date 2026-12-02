@@ -95,9 +95,10 @@ void cleanupVulkanProvider(VulkanProvider &provider, VulkanRuntimeInfo &info) no
   }
   // unload() is also called after an unsuccessful load attempt so providers
   // can release a partially opened module or reset partially resolved symbols.
-  if (info.loaderLoaded || !info.loaderName.empty())
+  if (info.loaderLoadAttempted)
     provider.unload();
   info.loaderLoaded = false;
+  info.loaderLoadAttempted = false;
 }
 
 void selectVulkanDevice(VulkanRuntimeInfo &info, const VulkanRuntimeOptions &options) {
@@ -121,13 +122,32 @@ void selectVulkanDevice(VulkanRuntimeInfo &info, const VulkanRuntimeOptions &opt
     device.suitable = true;
   }
 
+  // Log every detected device before sorting. Device type comes from the
+  // Vulkan properties structure, not from the marketing name.
+  for (const auto &device : info.devices) {
+    std::string line = "Device: " + device.name + ", vendor=0x";
+    static constexpr char kHex[] = "0123456789abcdef";
+    for (int shift = 28; shift >= 0; shift -= 4)
+      line.push_back(kHex[(device.vendorId >> shift) & 0xf]);
+    line += ", device=0x";
+    for (int shift = 28; shift >= 0; shift -= 4)
+      line.push_back(kHex[(device.deviceId >> shift) & 0xf]);
+    line += ", type=";
+    line += vulkanDeviceTypeName(device.type);
+    line += ", API=" + vulkanVersionString(device.apiVersion);
+    line += ", graphics queue=";
+    line += device.hasGraphicsQueue ? "yes" : "no";
+    line += ", extensions=" + std::to_string(device.extensions.size());
+    info.diagnostics.push_back(std::move(line));
+  }
+
   // Sort independently of driver enumeration order. Device type is only a
   // preference; it is never inferred from the product name or used to claim
   // that an implementation is hardware accelerated.
   std::stable_sort(info.devices.begin(), info.devices.end(),
                    [](const VulkanDeviceInfo &left, const VulkanDeviceInfo &right) {
-    return std::tie(deviceTypeRank(left.type), left.vendorId, left.deviceId, left.name) <
-           std::tie(deviceTypeRank(right.type), right.vendorId, right.deviceId, right.name);
+    return std::make_tuple(deviceTypeRank(left.type), left.vendorId, left.deviceId, left.name) <
+           std::make_tuple(deviceTypeRank(right.type), right.vendorId, right.deviceId, right.name);
   });
 
   info.selectedDeviceIndex.reset();
@@ -143,6 +163,10 @@ void selectVulkanDevice(VulkanRuntimeInfo &info, const VulkanRuntimeOptions &opt
   }
   info.status = VulkanRuntimeStatus::NoSuitableDevice;
   info.error = "Vulkan devices were detected, but none satisfy the discovery requirements";
+  for (const auto &device : info.devices) {
+    if (!device.rejectionReason.empty())
+      info.diagnostics.push_back("Rejected " + device.name + ": " + device.rejectionReason);
+  }
   info.diagnostics.push_back(info.error);
 }
 
@@ -151,6 +175,7 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
   VulkanRuntimeInfo info;
   bool loadAttempted = true;
   try {
+    info.loaderLoadAttempted = true;
     const VulkanRuntimeStatus loadStatus =
         provider.load(info.loaderName, info.loaderApiVersion, info.error);
     if (loadStatus != VulkanRuntimeStatus::Ok) {
@@ -167,6 +192,15 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
     info.diagnostics.push_back("Loaded Vulkan loader: " + info.loaderName);
     info.diagnostics.push_back("Loader API version: " +
                                vulkanVersionString(info.loaderApiVersion));
+
+    if (!vulkanVersionAtLeast(info.loaderApiVersion, options.minimumApiVersion)) {
+      info.status = VulkanRuntimeStatus::IncompatibleImplementation;
+      info.error = "Vulkan loader API " + vulkanVersionString(info.loaderApiVersion) +
+                   " is below required " + vulkanVersionString(options.minimumApiVersion);
+      info.diagnostics.push_back(info.error);
+      cleanupVulkanProvider(provider, info);
+      return info;
+    }
 
     const VulkanRuntimeStatus instanceStatus =
         provider.createInstance(info.loaderApiVersion, info.error);
