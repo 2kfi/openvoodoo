@@ -703,6 +703,10 @@ struct SwapChainObject {
 
 constexpr u32 MaxBufferBytes = 16u * 1024u * 1024u;
 constexpr u32 MaxTextureDimension = 8192;
+// D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT and
+// D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT from the MinGW-w64 d3d11.h.
+constexpr u32 MaxInputLayoutElements = 32;
+constexpr u32 MaxInputLayoutSlots = 32;
 
 DeviceObject *asDevice(void *face) { return static_cast<DeviceObject *>(static_cast<Face *>(face)->object); }
 ContextObject *asContext(void *face) { return static_cast<ContextObject *>(static_cast<Face *>(face)->object); }
@@ -996,8 +1000,17 @@ HRESULT OV_STDCALL deviceCreateSamplerState(void *, const SamplerDesc *desc, voi
 
 HRESULT OV_STDCALL deviceCreateInputLayout(void *, const InputElementDesc *elements, u32 count,
                                            const void *, size_t, void **result) {
-  if (!elements || count == 0)
+  if (!result)
     return E_INVALIDARG;
+  *result = nullptr;
+  if (!elements || count == 0 || count > MaxInputLayoutElements)
+    return E_INVALIDARG;
+  for (u32 i = 0; i < count; ++i) {
+    const InputElementDesc &element = elements[i];
+    if (!element.semanticName || element.format == 0 ||
+        element.inputSlot >= MaxInputLayoutSlots || element.inputSlotClass > 1)
+      return E_INVALIDARG;
+  }
   const HRESULT status = makeState(result, ObjectInputLayout);
   if (status != S_OK)
     return status;
@@ -1008,6 +1021,9 @@ HRESULT OV_STDCALL deviceCreateInputLayout(void *, const InputElementDesc *eleme
 
 HRESULT OV_STDCALL deviceCreateShader(void **result, ObjectKind kind, const void *bytecode,
                                       size_t bytes) {
+  if (!result)
+    return E_INVALIDARG;
+  *result = nullptr;
   if (!bytecode || bytes == 0)
     return E_INVALIDARG;
   const HRESULT status = makeState(result, kind);
@@ -1200,10 +1216,9 @@ HRESULT OV_STDCALL contextUnmap(void *face, void *resource, u32) {
 
 HRESULT OV_STDCALL contextIASetVertexBuffers(void *face, u32 startSlot, u32 count, void **buffers,
                                              const u32 *strides, const u32 *offsets) {
-  ContextObject *context = asContext(face);
-  if (startSlot != 0 || count > 1 || !buffers || !buffers[0])
+  if (!face || startSlot != 0 || count != 1 || !buffers || !buffers[0] || !strides)
     return E_INVALIDARG;
-  if (strides && *strides < sizeof(BackendVertex))
+  if (*strides < sizeof(BackendVertex))
     return E_INVALIDARG;
   if (offsets && *offsets != 0)
     return E_INVALIDARG;
@@ -1211,17 +1226,21 @@ HRESULT OV_STDCALL contextIASetVertexBuffers(void *face, u32 startSlot, u32 coun
   if (buffer->dimension != abi11::D3D11_RESOURCE_DIMENSION_BUFFER ||
       !(buffer->bufferDesc.bindFlags & abi11::D3D11_BIND_VERTEX_BUFFER))
     return E_INVALIDARG;
+  ContextObject *context = asContext(face);
   context->vertexBuffer = buffer->keeper;
-  context->stride = strides ? *strides : static_cast<u32>(sizeof(BackendVertex));
+  context->stride = *strides;
   return S_OK;
 }
 
 HRESULT OV_STDCALL contextIASetIndexBuffer(void *face, void *bufferFace, u32 format, u32 offset) {
-  if (!bufferFace || (format != DXGI_FORMAT_R16_UINT && format != DXGI_FORMAT_R32_UINT))
+  if (!face || !bufferFace || (format != DXGI_FORMAT_R16_UINT && format != DXGI_FORMAT_R32_UINT))
     return E_INVALIDARG;
   ResourceObject *buffer = asResource(bufferFace);
   if (buffer->dimension != abi11::D3D11_RESOURCE_DIMENSION_BUFFER ||
       !(buffer->bufferDesc.bindFlags & D3D11_BIND_INDEX_BUFFER))
+    return E_INVALIDARG;
+  const size_t indexWidth = format == DXGI_FORMAT_R16_UINT ? 2 : 4;
+  if (offset % indexWidth != 0 || offset >= buffer->bytes.size())
     return E_INVALIDARG;
   ContextObject *context = asContext(face);
   context->indexBuffer = buffer->keeper;
@@ -1231,6 +1250,8 @@ HRESULT OV_STDCALL contextIASetIndexBuffer(void *face, void *bufferFace, u32 for
 }
 
 HRESULT OV_STDCALL contextIASetInputLayout(void *face, void *layoutFace) {
+  if (!face)
+    return E_INVALIDARG;
   ContextObject *context = asContext(face);
   context->inputLayout.reset();
   if (!layoutFace)
@@ -1243,6 +1264,8 @@ HRESULT OV_STDCALL contextIASetInputLayout(void *face, void *layoutFace) {
 }
 
 void OV_STDCALL contextVSSetShader(void *face, void *shaderFace, void *, u32) {
+  if (!face)
+    return;
   ContextObject *context = asContext(face);
   context->vertexShader.reset();
   if (shaderFace && asState(shaderFace)->kind == ObjectVertexShader)
@@ -1250,6 +1273,8 @@ void OV_STDCALL contextVSSetShader(void *face, void *shaderFace, void *, u32) {
 }
 
 void OV_STDCALL contextPSSetShader(void *face, void *shaderFace, void *, u32) {
+  if (!face)
+    return;
   ContextObject *context = asContext(face);
   context->pixelShader.reset();
   if (shaderFace && asState(shaderFace)->kind == ObjectPixelShader)
@@ -1440,11 +1465,14 @@ HRESULT OV_STDCALL contextDrawIndexed(void *face, u32 indexCount, u32 startIndex
     return abi11::DXGI_ERROR_INVALID_CALL;
   const std::vector<u8> &bytes = context->indexBuffer->bytes;
   const size_t width = context->indexFormat == DXGI_FORMAT_R16_UINT ? 2 : 4;
-  const size_t offset = context->indexOffset + static_cast<size_t>(startIndex) * width;
-  if (offset > bytes.size() ||
-      indexCount > (bytes.size() - offset) / width ||
+  // Widen before multiplying: on Win32 a u32 startIndex * width wraps size_t.
+  const u64 offset64 = static_cast<u64>(context->indexOffset) +
+                       static_cast<u64>(startIndex) * width;
+  if (offset64 > bytes.size() ||
+      indexCount > (bytes.size() - static_cast<size_t>(offset64)) / width ||
       !context->vertexBuffer || context->stride == 0)
     return abi11::DXGI_ERROR_INVALID_CALL;
+  const size_t offset = static_cast<size_t>(offset64);
   std::vector<u32> indices;
   indices.reserve(indexCount);
   const u8 *base = bytes.data() + offset;

@@ -75,7 +75,7 @@ window-system presentation.
 | Sampler state | Filter -> `BackendState.filter`; address U -> `BackendState.wrap`. Other sampler fields are not applied. |
 | Viewport / scissor | `RSSetViewports` / `RSSetScissorRects` -> `BackendState.viewport` / `scissor` (first element only). |
 | Topology | Point, line, triangle-list, triangle-strip and triangle-fan -> `Backend::draw` primitives; strips and fans are expanded by the software backend. |
-| Vertex / index bindings | `IASetVertexBuffers`, `IASetIndexBuffer`, `Draw`, `DrawIndexed` decode vertices and indices and pass them to `Backend::draw`. Only the fixed `Vertex`/`BackendVertex` layout is decoded. |
+| Vertex / index bindings | `IASetVertexBuffers` accepts one non-null buffer at slot 0 with a non-null stride of at least `sizeof(BackendVertex)` and zero offset. `IASetIndexBuffer` accepts R16/R32 indices with a width-aligned offset inside the buffer. `Draw` and `DrawIndexed` decode vertices and indices and pass them to `Backend::draw`. Only the fixed `Vertex`/`BackendVertex` layout is decoded. |
 | Other `BackendState` fields | Matrices, alpha test, fog, material, ambient and lights are seeded with `Backend::saveState` at device/swapchain creation, preserved across state changes, restored by `ClearState`, and applied in full by the software backend. D3D11 has no direct API in this shim that writes them. |
 
 ## Implemented vtable slots
@@ -135,8 +135,11 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
 
 - Shaders are opaque objects: bytecode is stored and bindings are accepted, but
   no shader code is executed by the backend. Only vertex data laid out as
-  `ov::Vertex` is decoded; input-layout elements are stored after a basic
-  non-empty check but do not change vertex decoding.
+  `ov::Vertex` is decoded; input-layout elements are validated (non-null
+  semantic name, format other than `DXGI_FORMAT_UNKNOWN`, at most 32 elements,
+  input slot below 32, per-vertex or per-instance class) and stored, but they do
+  not change vertex decoding. `IASetVertexBuffers` requires a non-null stride,
+  and `IASetIndexBuffer` rejects unaligned or out-of-range offsets.
 - Depth-stencil views require a texture with `D3D11_BIND_DEPTH_STENCIL`, but
   only ARGB8888 textures exist. `ClearDepthStencilView` forwards the depth
   value to `Backend::clear` and returns `E_NOTIMPL` when stencil clear is
@@ -190,7 +193,13 @@ assert translation into `BackendState`, save/restore on `ClearState`, and
 clear/draw routing; pixel tests cover red clear, the drawn triangle center and
 the post-`Present` front buffer. The real `ov::createBestBackend` fallback is
 checked separately, with conditional `Map(READ)` and front-surface pixel checks.
-Hardware-GPU/WSI checks are skipped with printed reasons. Private-data checks
+Hardware-GPU/WSI checks are skipped with printed reasons. Creation-input
+validation tests cover null, zero, oversized and out-of-range input-layout
+element arrays, malformed element fields, null/zero shader bytecode, vertex
+buffer null/stride/offset/slot/count cases, index buffer format/alignment/range
+cases, and a `DrawIndexed` offset product that overflows 32-bit `size_t`. These
+are CPU/software checks against the shim's validation only; shader bytecode is
+not executed and no GPU behavior is claimed. Private-data checks
 use SDK-literal GUIDs from `d3dcommon.h`/`d3d11.h`, cover device, context,
 swapchain, resources, views and all state/layout/shader/query objects, and
 verify CPU-side shim storage rather than backend or driver private data.

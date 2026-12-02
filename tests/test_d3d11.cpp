@@ -520,7 +520,7 @@ void testInjectedVulkanResourcesAndState() {
   assert(method<Ref>(other, 2)(other) == 1);
   assert(method<Stub1>(blendState, 7)(blendState, nullptr) == ov::E_NOTIMPL); // GetDesc has one argument.
 
-  InputElementDesc elements[] = {{"POSITION", 0, 0, 0, 0, 0, 0}};
+  InputElementDesc elements[] = {{"POSITION", 0, 2, 0, 0, 0, 0}};
   void *layout = nullptr;
   assert(method<CreateInput>(device, 11)(device, elements, 1, nullptr, 0, &layout) == ov::S_OK);
   assert(method<Query>(layout, 0)(layout, ov::Guid{0xe4819ddc, 0x4cf0, 0x4025, {0xbd, 0x26, 0x5d, 0xe8, 0x2a, 0x3e, 0x07, 0xb7}}, &other) == ov::S_OK);
@@ -779,7 +779,7 @@ void testPrivateData() {
   SamplerDesc sampler{};
   void *samplerState = nullptr;
   assert(method<CreateSampler>(device, 23)(device, &sampler, &samplerState) == ov::S_OK);
-  InputElementDesc elements[] = {{"POSITION", 0, 0, 0, 0, 0, 0}};
+  InputElementDesc elements[] = {{"POSITION", 0, 2, 0, 0, 0, 0}};
   void *layout = nullptr;
   assert(method<CreateInput>(device, 11)(device, elements, 1, nullptr, 0, &layout) == ov::S_OK);
   const u8 code[] = {1, 2, 3, 4};
@@ -1399,6 +1399,160 @@ void testProductionFactorySelection() {
   assert(method<Ref>(device, 2)(device) == 0);
 }
 
+void testInputLayoutAndBindingValidation() {
+  injectBackend(TestMode::VulkanBackend);
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1,
+                               A::D3D11_SDK_VERSION, &device, &level, &context) == ov::S_OK);
+
+  A::BufferDesc vertexDesc{};
+  vertexDesc.byteWidth = static_cast<u32>(4 * sizeof(ov::Vertex));
+  vertexDesc.bindFlags = A::D3D11_BIND_VERTEX_BUFFER;
+  void *vertexBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &vertexDesc, nullptr, &vertexBuffer) == ov::S_OK);
+
+  A::BufferDesc indexDesc{};
+  indexDesc.byteWidth = 8;
+  indexDesc.bindFlags = 0x2; // D3D11_BIND_INDEX_BUFFER
+  void *indexBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &indexDesc, nullptr, &indexBuffer) == ov::S_OK);
+
+  A::BufferDesc plainDesc{};
+  plainDesc.byteWidth = 16;
+  void *plainBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &plainDesc, nullptr, &plainBuffer) == ov::S_OK);
+
+  A::Texture2DDesc textureDesc{};
+  textureDesc.width = 4;
+  textureDesc.height = 4;
+  textureDesc.mipLevels = 1;
+  textureDesc.arraySize = 1;
+  textureDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  textureDesc.sampleDesc.count = 1;
+  textureDesc.bindFlags = A::D3D11_BIND_RENDER_TARGET;
+  void *texture = nullptr;
+  assert(method<CreateTexture>(device, 5)(device, &textureDesc, nullptr, &texture) == ov::S_OK);
+
+  const auto createLayout = method<CreateInput>(device, 11);
+  InputElementDesc element{"POSITION", 0, 2, 0, 0, 0, 0};
+  void *layout = nullptr;
+  assert(createLayout(device, &element, 1, nullptr, 0, &layout) == ov::S_OK);
+
+  void *failed = reinterpret_cast<void *>(1);
+  assert(createLayout(device, nullptr, 1, nullptr, 0, &failed) == ov::E_INVALIDARG);
+  assert(failed == nullptr);
+  failed = reinterpret_cast<void *>(1);
+  assert(createLayout(device, &element, 0, nullptr, 0, &failed) == ov::E_INVALIDARG);
+  assert(failed == nullptr);
+  failed = reinterpret_cast<void *>(1);
+  assert(createLayout(device, &element, 0xffffffffu, nullptr, 0, &failed) == ov::E_INVALIDARG);
+  assert(failed == nullptr);
+
+  InputElementDesc tooMany[33]{};
+  for (u32 i = 0; i < 33; ++i) {
+    tooMany[i].semanticName = "TEXCOORD";
+    tooMany[i].semanticIndex = i;
+    tooMany[i].format = 2;
+  }
+  assert(createLayout(device, tooMany, 33, nullptr, 0, &failed) == ov::E_INVALIDARG);
+  assert(failed == nullptr);
+  void *maxLayout = nullptr;
+  assert(createLayout(device, tooMany, 32, nullptr, 0, &maxLayout) == ov::S_OK);
+
+  InputElementDesc malformed = element;
+  malformed.semanticName = nullptr;
+  assert(createLayout(device, &malformed, 1, nullptr, 0, &failed) == ov::E_INVALIDARG);
+  malformed = element;
+  malformed.format = 0; // DXGI_FORMAT_UNKNOWN
+  assert(createLayout(device, &malformed, 1, nullptr, 0, &failed) == ov::E_INVALIDARG);
+  malformed = element;
+  malformed.inputSlot = 32;
+  assert(createLayout(device, &malformed, 1, nullptr, 0, &failed) == ov::E_INVALIDARG);
+  malformed = element;
+  malformed.inputSlotClass = 2;
+  assert(createLayout(device, &malformed, 1, nullptr, 0, &failed) == ov::E_INVALIDARG);
+  malformed = element;
+  malformed.inputSlot = 31;
+  void *slot31Layout = nullptr;
+  assert(createLayout(device, &malformed, 1, nullptr, 0, &slot31Layout) == ov::S_OK);
+  assert(createLayout(device, &element, 1, nullptr, 0, nullptr) == ov::E_INVALIDARG);
+
+  const u8 code[] = {1, 2, 3, 4};
+  const auto createVertexShader = method<CreateShader>(device, 12);
+  const auto createPixelShader = method<CreateShader>(device, 15);
+  failed = reinterpret_cast<void *>(1);
+  assert(createVertexShader(device, nullptr, sizeof(code), nullptr, &failed) == ov::E_INVALIDARG);
+  assert(failed == nullptr);
+  failed = reinterpret_cast<void *>(1);
+  assert(createVertexShader(device, code, 0, nullptr, &failed) == ov::E_INVALIDARG);
+  assert(failed == nullptr);
+  failed = reinterpret_cast<void *>(1);
+  assert(createPixelShader(device, nullptr, sizeof(code), nullptr, &failed) == ov::E_INVALIDARG);
+  assert(failed == nullptr);
+  assert(createVertexShader(device, code, sizeof(code), nullptr, nullptr) == ov::E_INVALIDARG);
+  void *vertexShader = nullptr;
+  void *pixelShader = nullptr;
+  assert(createVertexShader(device, code, sizeof(code), nullptr, &vertexShader) == ov::S_OK);
+  assert(createPixelShader(device, code, sizeof(code), nullptr, &pixelShader) == ov::S_OK);
+
+  const auto setBuffers = method<SetBuffers>(context, 18);
+  u32 stride = sizeof(ov::Vertex);
+  void *buffers[] = {vertexBuffer};
+  void *plainBuffers[] = {plainBuffer};
+  void *textureBuffers[] = {texture};
+  assert(setBuffers(context, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
+  assert(setBuffers(nullptr, 0, 1, buffers, &stride, nullptr) == ov::E_INVALIDARG);
+  assert(setBuffers(context, 0, 1, nullptr, &stride, nullptr) == ov::E_INVALIDARG);
+  void *noBuffer[] = {nullptr};
+  assert(setBuffers(context, 0, 1, noBuffer, &stride, nullptr) == ov::E_INVALIDARG);
+  assert(setBuffers(context, 0, 1, buffers, nullptr, nullptr) == ov::E_INVALIDARG);
+  u32 shortStride = sizeof(ov::Vertex) - 1;
+  assert(setBuffers(context, 0, 1, buffers, &shortStride, nullptr) == ov::E_INVALIDARG);
+  u32 vertexOffset = 4;
+  assert(setBuffers(context, 0, 1, buffers, &stride, &vertexOffset) == ov::E_INVALIDARG);
+  assert(setBuffers(context, 1, 1, buffers, &stride, nullptr) == ov::E_INVALIDARG);
+  assert(setBuffers(context, 0, 0, buffers, &stride, nullptr) == ov::E_INVALIDARG);
+  assert(setBuffers(context, 0, 2, buffers, &stride, nullptr) == ov::E_INVALIDARG);
+  assert(setBuffers(context, 0, 1, plainBuffers, &stride, nullptr) == ov::E_INVALIDARG);
+  assert(setBuffers(context, 0, 1, textureBuffers, &stride, nullptr) == ov::E_INVALIDARG);
+
+  const auto setIndex = method<SetIndexBuffer>(context, 19);
+  assert(setIndex(context, indexBuffer, 0x39, 2) == ov::S_OK); // R16_UINT
+  assert(setIndex(context, indexBuffer, 0x2a, 4) == ov::S_OK); // R32_UINT
+  assert(setIndex(nullptr, indexBuffer, 0x39, 0) == ov::E_INVALIDARG);
+  assert(setIndex(context, nullptr, 0x39, 0) == ov::E_INVALIDARG);
+  assert(setIndex(context, indexBuffer, A::DXGI_FORMAT_R8G8B8A8_UNORM, 0) == ov::E_INVALIDARG);
+  assert(setIndex(context, indexBuffer, 0x39, 1) == ov::E_INVALIDARG); // unaligned
+  assert(setIndex(context, indexBuffer, 0x39, 8) == ov::E_INVALIDARG); // at end
+  assert(setIndex(context, indexBuffer, 0x39, 0xffffffffu) == ov::E_INVALIDARG);
+  assert(setIndex(context, indexBuffer, 0x2a, 6) == ov::E_INVALIDARG); // unaligned
+  assert(setIndex(context, plainBuffer, 0x39, 0) == ov::E_INVALIDARG);
+  assert(setIndex(context, texture, 0x39, 0) == ov::E_INVALIDARG);
+
+  // A u32 startIndex * 4 that wraps size_t on Win32 must fail, not read offset 0.
+  assert(setIndex(context, indexBuffer, 0x2a, 0) == ov::S_OK);
+  assert(method<DrawIndexed>(context, 12)(context, 1, 0x40000000u, 0) ==
+         A::DXGI_ERROR_INVALID_CALL);
+  assert(setIndex(context, indexBuffer, 0x39, 2) == ov::S_OK);
+  assert(method<DrawIndexed>(context, 12)(context, 1, 0, 0) == ov::S_OK);
+
+  method<ClearState>(context, 110)(context);
+  assert(method<Ref>(vertexShader, 2)(vertexShader) == 0);
+  assert(method<Ref>(pixelShader, 2)(pixelShader) == 0);
+  assert(method<Ref>(slot31Layout, 2)(slot31Layout) == 0);
+  assert(method<Ref>(maxLayout, 2)(maxLayout) == 0);
+  assert(method<Ref>(layout, 2)(layout) == 0);
+  assert(method<Ref>(texture, 2)(texture) == 0);
+  assert(method<Ref>(plainBuffer, 2)(plainBuffer) == 0);
+  assert(method<Ref>(indexBuffer, 2)(indexBuffer) == 0);
+  assert(method<Ref>(vertexBuffer, 2)(vertexBuffer) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
 } // namespace
 
 int main() {
@@ -1412,6 +1566,9 @@ int main() {
   std::fprintf(stderr, "START testInjectedVulkanResourcesAndState\n");
   testInjectedVulkanResourcesAndState();
   std::fprintf(stderr, "DONE testInjectedVulkanResourcesAndState\n");
+  std::fprintf(stderr, "START testInputLayoutAndBindingValidation\n");
+  testInputLayoutAndBindingValidation();
+  std::fprintf(stderr, "DONE testInputLayoutAndBindingValidation\n");
   std::fprintf(stderr, "START testDeviceExceptionMode\n");
   testDeviceExceptionMode();
   std::fprintf(stderr, "DONE testDeviceExceptionMode\n");
