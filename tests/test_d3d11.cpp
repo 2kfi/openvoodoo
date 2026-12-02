@@ -480,7 +480,10 @@ void testInjectedVulkanResourcesAndState() {
   assert(method<CreateView>(device, 10)(device, depthTexture, nullptr, &dsv) == ov::S_OK);
   std::fprintf(stderr, "  d3d11: dsv created\n");
   assert(method<Query>(dsv, 0)(dsv, A::IID_ID3D11DepthStencilView, &other) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: dsv queried\n");
   assert(method<Ref>(other, 2)(other) == 1);
+  std::fprintf(stderr, "  d3d11: dsv ref ok\n");
+  // (moved above)
 
   BlendDesc blend{};
   blend.renderTarget[0].blendEnable = 1;
