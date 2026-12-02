@@ -327,8 +327,8 @@ void testRequiredLimitations() {
     CHECK(found);
   }
 
-  // README copy is owned by a parallel branch; assert only the stable subset
-  // here until that branch replaces its Vulkan-specific limitation lines.
+  // README is a product introduction; assert the stable limitation subset
+  // without coupling the panel test to the README's presentation wording.
   const char *const readmeRequired[] = {
       "not dgVoodoo2",           "no equivalence claim",     "Software rasterizer",
       "Hardware-only rows are gaps", "E_NOTIMPL",            "D3D8 is UNVERIFIED",

@@ -147,8 +147,8 @@ draw, whole-resource copy and byte-range copy), backend state round-trip and
 texture/buffer upload/destroy through a directly constructed `FakeBackend`, real
 factory fallback, present path selection (software, unavailable and absent
 backends rejected with the reported kind corrected, invalid surface rejected,
-Vulkan accepted via direct injection, real Vulkan path conditional with a printed
-skip reason), device private-data slots 3-5 (byte copy, size query, short buffer,
+Vulkan-kind routing accepted only through direct fake-backend injection; the
+production factory returns no Vulkan backend), device private-data slots 3-5 (byte copy, size query, short buffer,
 clear, absent tag, invalid combinations, interface refcounts and release on
 device destruction) with slot 6 asserted to remain a stub, unmangled export
 lookup, SDK-derived root/wiring checks for
