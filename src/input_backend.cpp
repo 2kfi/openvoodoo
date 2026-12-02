@@ -9,6 +9,22 @@
 
 namespace ov {
 namespace input {
+
+// Prove the adapter's published D3D tokens match include/ov/compat/d3d_abi.h.
+static_assert(d3d::CullNone == abi::D3DCULL_NONE);
+static_assert(d3d::CullClockwise == abi::D3DCULL_CW);
+static_assert(d3d::CullCounterClockwise == abi::D3DCULL_CCW);
+static_assert(d3d::BlendZero == abi::D3DBLEND_ZERO);
+static_assert(d3d::BlendOne == abi::D3DBLEND_ONE);
+static_assert(d3d::BlendSrcColor == abi::D3DBLEND_SRCCOLOR);
+static_assert(d3d::BlendInvSrcColor == abi::D3DBLEND_INVSRCCOLOR);
+static_assert(d3d::BlendSrcAlpha == abi::D3DBLEND_SRCALPHA);
+static_assert(d3d::BlendInvSrcAlpha == abi::D3DBLEND_INVSRCALPHA);
+static_assert(d3d::BlendDestAlpha == abi::D3DBLEND_DESTALPHA);
+static_assert(d3d::BlendInvDestAlpha == abi::D3DBLEND_INVDESTALPHA);
+static_assert(d3d::BlendDestColor == abi::D3DBLEND_DESTCOLOR);
+static_assert(d3d::BlendInvDestColor == abi::D3DBLEND_INVDESTCOLOR);
+
 namespace {
 
 template <typename T>
@@ -232,7 +248,8 @@ Status mapD3DBlendPair(u32 src, u32 dst, BlendMode *blend, Reason *reason) {
   else if ((src == d3d::BlendSrcColor && dst == d3d::BlendZero) ||
            (src == d3d::BlendDestColor && dst == d3d::BlendZero))
     *blend = BlendMode::Multiply;
-  else if (src == d3d::BlendZero && dst == d3d::BlendZero)
+  else if ((src == d3d::BlendOne && dst == d3d::BlendZero) ||
+           (src == d3d::BlendZero && dst == d3d::BlendZero))
     *blend = BlendMode::None;
   else
     return unsupported(Reason::BlendNotRepresentable, blend, reason);
@@ -876,6 +893,8 @@ Status InputBackend::destroyResource(u64 handle, const char **reason) {
 
 Status InputBackend::setState(const BackendState &state, Shading shading,
                               const char **reason) {
+  if (state.texture != 0 && !validTexture(state.texture))
+    return fail(Status::InvalidArgument, Reason::InvalidHandle, reason);
   Status status = backend_->restoreState(state);
   if (status != Status::Ok)
     return forward(status, reason);

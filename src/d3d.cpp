@@ -1201,15 +1201,22 @@ void syncRenderState7(DeviceObject *device, DWORD state, DWORD value) {
     }
     const DWORD src = all[abi::D3DRS_SRCBLEND];
     const DWORD dst = all[abi::D3DRS_DESTBLEND];
-    out.blend = src == 2 && dst == 1   ? BlendMode::Alpha
-                : src == 1 && dst == 1 ? BlendMode::Additive
-                : src == 0 && dst == 0 ? BlendMode::None
-                                       : BlendMode::Multiply;
+    if ((src == 5 && dst == 6) || (src == 1 && dst == 3))
+      out.blend = BlendMode::Alpha;
+    else if (src == 2 && dst == 2)
+      out.blend = BlendMode::Additive;
+    else if ((src == 3 && dst == 1) || (src == 9 && dst == 1))
+      out.blend = BlendMode::Multiply;
+    else if ((src == 1 && dst == 1) || (src == 2 && dst == 1) || src == 0 || dst == 0)
+      out.blend = BlendMode::None;
+    else
+      out.blend = BlendMode::Multiply;
     break;
   }
   case abi::D3DRS_CULLMODE:
-    out.cull = value == 1   ? CullMode::Clockwise
-               : value == 2 ? CullMode::CounterClockwise
+    // D3DCULL_NONE=1, D3DCULL_CW=2, D3DCULL_CCW=3.
+    out.cull = value == 2   ? CullMode::Clockwise
+               : value == 3 ? CullMode::CounterClockwise
                             : CullMode::None;
     break;
   case d7state::FogEnable:
@@ -1714,19 +1721,23 @@ void applyRenderState(DeviceObject *device, DWORD state, DWORD value) {
       device->raster.setAlphaTest(static_cast<u8>(value));
     break;
   case abi::D3DRS_CULLMODE:
-    device->raster.setCullMode(value == 1 ? CullMode::Clockwise
-                               : value == 2 ? CullMode::CounterClockwise
+    // D3DCULL_NONE=1, D3DCULL_CW=2, D3DCULL_CCW=3 (published D3D7/8/9 values).
+    device->raster.setCullMode(value == 2   ? CullMode::Clockwise
+                               : value == 3 ? CullMode::CounterClockwise
                                             : CullMode::None);
     break;
   case abi::D3DRS_SRCBLEND:
   case abi::D3DRS_DESTBLEND: {
     const DWORD src = device->states[abi::D3DRS_SRCBLEND];
     const DWORD dst = device->states[abi::D3DRS_DESTBLEND];
-    if (src == 2 && dst == 1)
+    // Published D3DBLEND values (D3D7/8/9); legacy 0 means unset/none.
+    if ((src == 5 && dst == 6) || (src == 1 && dst == 3))
       device->raster.setBlendMode(BlendMode::Alpha);
-    else if (src == 1 && dst == 1)
+    else if (src == 2 && dst == 2)
       device->raster.setBlendMode(BlendMode::Additive);
-    else if (src == 0 && dst == 0)
+    else if ((src == 3 && dst == 1) || (src == 9 && dst == 1))
+      device->raster.setBlendMode(BlendMode::Multiply);
+    else if ((src == 1 && dst == 1) || (src == 2 && dst == 1) || src == 0 || dst == 0)
       device->raster.setBlendMode(BlendMode::None);
     else
       device->raster.setBlendMode(BlendMode::Multiply);
@@ -2549,9 +2560,9 @@ Status rebuildD3D8State(DeviceObject *device) {
   copy(abi::D3DRS_ALPHATESTENABLE, input::d3d::RsAlphaTestEnable);
   copy(kAlphaRef, input::d3d::RsAlphaRef);
   const DWORD cull = device->states[abi::D3DRS_CULLMODE];
-  in.render[input::d3d::RsCullMode] = cull == 1   ? input::d3d::CullClockwise
-                                      : cull == 2 ? input::d3d::CullCounterClockwise
-                                                  : input::d3d::CullNone;
+  // D3DCULL_NONE=1, D3DCULL_CW=2, D3DCULL_CCW=3 (published D3D8 values).
+  in.render[input::d3d::RsCullMode] =
+      cull == 0 ? input::d3d::CullNone : cull;
   copy(kAlphaBlendEnable, input::d3d::RsAlphaBlendEnable);
   copy(kFogEnable, input::d3d::RsFogEnable);
   copy(kFogColor, input::d3d::RsFogColor);
@@ -2563,24 +2574,19 @@ Status rebuildD3D8State(DeviceObject *device) {
   in.render[input::d3d::RsFogMode] = input::d3d::FogLinear;
   DWORD src = in.render[input::d3d::RsSrcBlend];
   DWORD dst = in.render[input::d3d::RsDestBlend];
-  // Published D3D8 pairs are passed through; the shim's legacy 0/1/2 pairs keep
-  // the meanings already used by its CPU rasterizer mirror.
-  if (src == 2 && dst == 1) {
-    src = input::d3d::BlendSrcAlpha;
-    dst = input::d3d::BlendInvSrcAlpha;
-  } else if (src == 1 && dst == 1) {
+  // D3D8 uses published D3DBLEND values; 0 means unset.
+  if (src == 0)
     src = input::d3d::BlendOne;
-    dst = input::d3d::BlendOne;
-  } else if (src == 2 && dst == 2) {
-    src = input::d3d::BlendOne;
-    dst = input::d3d::BlendOne;
-  } else if (src == 0 && dst == 0) {
-    src = input::d3d::BlendZero;
+  if (dst == 0)
     dst = input::d3d::BlendZero;
-  } else if (src <= 2 || dst <= 2) {
-    // Mixed shim/D3D8 values occur while apps set the two blend factors in turn.
-    src = input::d3d::BlendSrcColor;
-    dst = input::d3d::BlendZero;
+  if (in.render[input::d3d::RsAlphaBlendEnable] != 0) {
+    input::Reason blendReason = input::Reason::None;
+    ov::BlendMode blendMode = ov::BlendMode::None;
+    if (input::mapD3DBlendPair(src, dst, &blendMode, &blendReason) != Status::Ok) {
+      // Transient: apps set blend factors separately. Keep the backend in a
+      // safe no-blend state until the pair is representable.
+      in.render[input::d3d::RsAlphaBlendEnable] = 0;
+    }
   }
   in.render[input::d3d::RsSrcBlend] = src;
   in.render[input::d3d::RsDestBlend] = dst;
@@ -2908,11 +2914,18 @@ Status buildBackendState9(const DeviceObject *device, BackendState *state, input
                                                         : input::d3d::BlendZero;
   translated.render[input::d3d::RsSrcBlend] = src;
   translated.render[input::d3d::RsDestBlend] = dst;
-  translated.render[input::d3d::RsAlphaBlendEnable] =
-      device->states[d3d9AlphaBlendEnable] || src != input::d3d::BlendOne ||
-              dst != input::d3d::BlendZero
-          ? 1
-          : 0;
+  bool alphaBlend = device->states[d3d9AlphaBlendEnable] != 0 || src != input::d3d::BlendOne ||
+                    dst != input::d3d::BlendZero;
+  if (alphaBlend) {
+    input::Reason blendReason = input::Reason::None;
+    ov::BlendMode blendMode = ov::BlendMode::None;
+    if (input::mapD3DBlendPair(src, dst, &blendMode, &blendReason) != Status::Ok) {
+      // Transient: blend factors are set separately. Keep the backend in a
+      // safe no-blend state until the pair is representable.
+      alphaBlend = false;
+    }
+  }
+  translated.render[input::d3d::RsAlphaBlendEnable] = alphaBlend ? 1 : 0;
   translated.render[input::d3d::RsCullMode] = device->states[abi::D3DRS_CULLMODE];
   translated.render[input::d3d::RsFogEnable] = device->states[d3d9FogEnable];
   translated.render[input::d3d::RsFogColor] = device->states[d3d9FogColor];
@@ -3019,11 +3032,15 @@ void applyRenderState9(DeviceObject *device, DWORD state, DWORD value) {
   case abi::D3DRS_DESTBLEND: {
     const DWORD src = device->states[abi::D3DRS_SRCBLEND] ? device->states[abi::D3DRS_SRCBLEND] : 2;
     const DWORD dst = device->states[abi::D3DRS_DESTBLEND] ? device->states[abi::D3DRS_DESTBLEND] : 1;
-    device->raster.setBlendMode((src == 5 && dst == 6) || (src == 6 && dst == 5)
-                                    ? BlendMode::Alpha
-                                : (src == 2 && dst == 2) ? BlendMode::Additive
-                                : (src == 2 && (dst == 1 || dst == 0)) ? BlendMode::None
-                                                                       : BlendMode::Multiply);
+    // Published D3DBLEND values; ONE,ZERO and ZERO,ZERO are no-blend.
+    if ((src == 5 && dst == 6) || (src == 1 && dst == 3))
+      device->raster.setBlendMode(BlendMode::Alpha);
+    else if (src == 2 && dst == 2)
+      device->raster.setBlendMode(BlendMode::Additive);
+    else if ((src == 2 && dst == 1) || (src == 1 && dst == 1))
+      device->raster.setBlendMode(BlendMode::None);
+    else
+      device->raster.setBlendMode(BlendMode::Multiply);
     break;
   }
   case d3d9FogEnable:

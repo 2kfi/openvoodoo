@@ -29,6 +29,9 @@ void check(bool condition, const char *expression, int line) {
 std::vector<std::string> gLog;
 u32 gError = gl::kNoError;
 u32 gNextTexture = 1;
+u32 gMatrixMode = 0;
+float gProjectionMatrix[16] = {};
+float gModelViewMatrix[16] = {};
 Color gReadPixelsBottom{255, 0, 0, 255};
 Color gReadPixelsTop{0, 255, 0, 255};
 
@@ -54,10 +57,20 @@ bool logged(const char *entry) {
   return std::find(gLog.begin(), gLog.end(), entry) != gLog.end();
 }
 
+int indexOf(const char *entry) {
+  for (size_t i = 0; i < gLog.size(); ++i)
+    if (gLog[i] == entry)
+      return static_cast<int>(i);
+  return -1;
+}
+
 void reset() {
   gLog.clear();
   gError = gl::kNoError;
   gNextTexture = 1;
+  gMatrixMode = 0;
+  std::memset(gProjectionMatrix, 0, sizeof(gProjectionMatrix));
+  std::memset(gModelViewMatrix, 0, sizeof(gModelViewMatrix));
   gLastTexImage = TexImageRecord{};
 }
 
@@ -71,9 +84,16 @@ void OV_STDCALL fakeScissor(i32 x, i32 y, i32 w, i32 h) {
 }
 void OV_STDCALL fakeCullFace(u32 mode) { logf("cullFace(0x%04x)", mode); }
 void OV_STDCALL fakeFrontFace(u32 mode) { logf("frontFace(0x%04x)", mode); }
-void OV_STDCALL fakeMatrixMode(u32 mode) { logf("matrixMode(0x%04x)", mode); }
+void OV_STDCALL fakeMatrixMode(u32 mode) {
+  gMatrixMode = mode;
+  logf("matrixMode(0x%04x)", mode);
+}
 void OV_STDCALL fakeLoadMatrixf(const float *m) {
   logf("loadMatrixf(%.3f,%.3f,%.3f,%.3f)", m[0], m[1], m[2], m[3]);
+  if (gMatrixMode == gl::kProjection)
+    std::memcpy(gProjectionMatrix, m, sizeof(gProjectionMatrix));
+  else if (gMatrixMode == gl::kModelView)
+    std::memcpy(gModelViewMatrix, m, sizeof(gModelViewMatrix));
 }
 void OV_STDCALL fakeDepthFunc(u32 func) { logf("depthFunc(0x%04x)", func); }
 void OV_STDCALL fakeDepthMask(u8 mask) { logf("depthMask(%u)", mask); }
@@ -116,6 +136,9 @@ void OV_STDCALL fakeTexSubImage2D(u32, i32, i32, i32, i32, i32, u32, u32, const 
 }
 void OV_STDCALL fakeTexParameteri(u32 target, u32 pname, i32 value) {
   logf("texParameteri(0x%04x,0x%04x,%d)", target, pname, value);
+}
+void OV_STDCALL fakePixelStorei(u32 pname, i32 value) {
+  logf("pixelStorei(0x%04x,%d)", pname, value);
 }
 void OV_STDCALL fakeBegin(u32 mode) { logf("begin(0x%04x)", mode); }
 void OV_STDCALL fakeEnd() { logf("end()"); }
@@ -180,6 +203,7 @@ OpenGLFunctionTable fakeTable() {
   table.texImage2D = fakeTexImage2D;
   table.texSubImage2D = fakeTexSubImage2D;
   table.texParameteri = fakeTexParameteri;
+  table.pixelStorei = fakePixelStorei;
   table.begin = fakeBegin;
   table.end = fakeEnd;
   table.vertex4f = fakeVertex4f;
@@ -257,6 +281,17 @@ void testUploads() {
   CHECK(gLastTexImage.bytes == std::vector<u8>({255, 0, 0, 255}));
   CHECK(logged("bindTexture(0x0de1,1)"));
   CHECK(logged("texImage2D(1,1,0x1908,0x1908)"));
+  CHECK(indexOf("pixelStorei(0x0cf5,1)") >= 0);
+  CHECK(indexOf("pixelStorei(0x0cf5,1)") + 1 == indexOf("texImage2D(1,1,0x1908,0x1908)"));
+
+  gLog.clear();
+  gError = gl::kInvalidValue;
+  gNextTexture = 42;
+  u64 failedTexture = 0;
+  CHECK(backend->uploadTexture(surface, &failedTexture, &reason) == Status::RuntimeError);
+  CHECK(backend->lastReason() == OpenGLReason::GlError);
+  CHECK(failedTexture == 0);
+  CHECK(logged("deleteTextures(1,42)"));
 
   Surface invalid;
   CHECK(backend->uploadTexture(invalid, &texture, &reason) == Status::InvalidArgument);
@@ -430,6 +465,114 @@ void testDrawTranslation() {
   CHECK(logged("flush()"));
 }
 
+void testMatrixOrderAndRectangles() {
+  reset();
+  auto backend = makeBackendSized(100, 100);
+  const char *reason = nullptr;
+
+  BackendState state;
+  state.world = Mat4::identity();
+  state.world.m[12] = 2.0f; // translate x by +2
+  state.view = Mat4::identity();
+  state.view.m[0] = 3.0f; // scale x by 3
+  state.view.m[5] = 5.0f; // scale y by 5
+  state.projection = Mat4::identity();
+  state.projection.m[0] = 7.0f;
+  state.projection.m[10] = -1.0f;
+  state.viewport = {10, 20, 40, 60};
+  state.scissor = {5, 10, 25, 40};
+
+  CHECK(backend->setState(state, Shading::Gouraud, &reason) == Status::Ok);
+
+  CHECK(std::memcmp(gProjectionMatrix, state.projection.m, sizeof(gProjectionMatrix)) == 0);
+  // view * world scales after translating, so x' = 3 * (x + 2) and m[12] is 6.
+  CHECK(gModelViewMatrix[0] == 3.0f);
+  CHECK(gModelViewMatrix[5] == 5.0f);
+  CHECK(gModelViewMatrix[12] == 6.0f);
+  CHECK(gModelViewMatrix[12] != 2.0f); // world * view would translate by only 2
+
+  CHECK(logged("matrixMode(0x1701)"));
+  CHECK(logged("matrixMode(0x1700)"));
+  CHECK(logged("viewport(10,40,30,40)")); // 100 - (20 + 40)
+  CHECK(logged("scissor(5,60,20,30)"));   // 100 - 40
+}
+
+void testTextureDrawSequence() {
+  reset();
+  auto backend = makeBackend();
+  const char *reason = nullptr;
+  Surface surface(1, 1, PixelFormat::ARGB8888);
+  surface.set(0, 0, {1, 2, 3, 255});
+  u64 texture = 0;
+  CHECK(backend->uploadTexture(surface, &texture, &reason) == Status::Ok);
+  const u64 vertices = uploadTriangle(*backend);
+
+  BackendState state;
+  state.viewport = {0, 0, 2, 2};
+  state.texture = texture;
+  state.filter = TextureFilter::Bilinear;
+  state.wrap = WrapMode::Repeat;
+  CHECK(backend->setState(state, Shading::Gouraud, &reason) == Status::Ok);
+
+  gLog.clear();
+  CHECK(backend->draw(BackendPrimitive::TriangleList, vertices, 3, nullptr, 0, &reason) ==
+        Status::Ok);
+  const int bind = indexOf("bindTexture(0x0de1,1)");
+  const int enable = indexOf("enable(0x0de1)");
+  const int minFilter = indexOf("texParameteri(0x0de1,0x2801,9729)");
+  const int magFilter = indexOf("texParameteri(0x0de1,0x2800,9729)");
+  const int wrapS = indexOf("texParameteri(0x0de1,0x2802,10497)");
+  const int begin = indexOf("begin(0x0004)");
+  const int end = indexOf("end()");
+  const int disable = indexOf("disable(0x0de1)");
+  const int unbind = indexOf("bindTexture(0x0de1,0)");
+  CHECK(bind >= 0);
+  CHECK(enable > bind);
+  CHECK(minFilter > enable);
+  CHECK(magFilter > minFilter);
+  CHECK(wrapS > magFilter);
+  CHECK(begin > wrapS);
+  CHECK(end > begin);
+  CHECK(disable > end);
+  CHECK(unbind > disable);
+
+  // An untextured draw disables GL_TEXTURE_2D so host state cannot leak into it.
+  BackendState plain;
+  plain.viewport = {0, 0, 2, 2};
+  CHECK(backend->setState(plain, Shading::Gouraud, &reason) == Status::Ok);
+  gLog.clear();
+  CHECK(backend->draw(BackendPrimitive::TriangleList, vertices, 3, nullptr, 0, &reason) ==
+        Status::Ok);
+  CHECK(indexOf("disable(0x0de1)") >= 0);
+  CHECK(indexOf("enable(0x0de1)") == -1);
+}
+
+void testGrTextureNormalization() {
+  reset();
+  auto backend = makeBackendSized(20, 20);
+  const char *reason = nullptr;
+  GrVertex gr{};
+  gr.x = 10;
+  gr.y = 10;
+  gr.oow = 2.0f;
+  gr.ooz = 2.0f;
+  gr.r = gr.g = gr.b = gr.a = 255;
+  gr.tmuvtx[0].oow = 2.0f;
+  gr.tmuvtx[0].sow = 0.5f;
+  gr.tmuvtx[0].tow = 0.25f;
+  u64 handle = 0;
+  CHECK(backend->uploadGrVertices(&gr, 1, 20, 20, &handle, &reason) == Status::Ok);
+
+  BackendState state;
+  state.viewport = {0, 0, 20, 20};
+  CHECK(backend->setState(state, Shading::Gouraud, &reason) == Status::Ok);
+  gLog.clear();
+  CHECK(backend->drawGlide(GR_TRIANGLE_STRIP, handle, 1, &reason) == Status::Ok);
+  // s = sow / oow = 0.25, t = tow / oow = 0.125; w = 1 / oow = 0.5.
+  CHECK(logged("texCoord2f(0.250,0.125)"));
+  CHECK(logged("vertex4f(0.000,0.000,0.500,0.500)"));
+}
+
 void testUnsupportedState() {
   reset();
   auto backend = makeBackend();
@@ -465,6 +608,8 @@ void testReadback() {
   Surface dst(2, 2, PixelFormat::ARGB8888);
   CHECK(backend->readback(&dst, &reason) == Status::Ok);
   CHECK(logged("readPixels(0,0,2,2,0x1908,0x1401)"));
+  CHECK(indexOf("pixelStorei(0x0d05,1)") >= 0);
+  CHECK(indexOf("pixelStorei(0x0d05,1)") + 1 == indexOf("readPixels(0,0,2,2,0x1908,0x1401)"));
   const Color top = dst.get(0, 0);
   const Color bottom = dst.get(0, 1);
   CHECK(top.r == 0 && top.g == 255);
@@ -499,6 +644,9 @@ int main() {
   testD3DStateTranslation();
   testGlideStateTranslation();
   testDrawTranslation();
+  testMatrixOrderAndRectangles();
+  testTextureDrawSequence();
+  testGrTextureNormalization();
   testUnsupportedState();
   testReadback();
   testOptionalSystemLoader();

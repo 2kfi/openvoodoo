@@ -119,6 +119,22 @@ state in `LegacyRasterizerState` and pass it in. Resource handles created by thi
 adapter are tracked: destroyed handles, zero handles and out-of-range draws return
 `Status::InvalidArgument` with `Reason::InvalidHandle` / `InvalidArgument`.
 
+## Status
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| D3D format/primitive mapping | Implemented | `mapD3DFormat`/`mapD3DPrimitive` map published D3D values; `LineStrip`/unknown return `Unsupported` with reason. |
+| D3D blend pair mapping | Implemented | `mapD3DBlendPair` accepts representable published `D3DBLEND_*` pairs, including `ONE,ZERO` and `ZERO,ZERO` as `None`; unknown pairs return `BlendNotRepresentable`. |
+| D3D state mapping | Implemented (strict) | `mapD3DState` maps published D3D render/stage-0 states; unknown non-zero render/stage states, W-buffer, unsupported fog/filter/texture-stage modes return `Unsupported`/`InvalidArgument` with reason. D3D8/D3D9 sync keeps a transient unrepresentable blend pair in a backend no-blend state instead of failing `SetRenderState`; raw D3D state is preserved. |
+| D3D7/8/9 cull/blend ABI values | Implemented | D3D7/8/9 CPU-mirror and D3D8/D3D9 backend sync use published `D3DCULL_*` and `D3DBLEND_*` values. The tokens are declared in `include/ov/compat/d3d_abi.h`, mirrored in `ov::input::d3d`, and checked by `static_assert` in `src/input_backend.cpp`. Legacy 0 is treated as unset/default where safe. |
+| FVF/GrVertex conversion | Implemented (bounded) | Validates stride/FVF/bytes; rejects specular, multi-tex coords, and invalid FVF layouts. |
+| Resource handle validation | Implemented | Tracked texture/buffer handles are required; zero, destroyed, or untracked handles return `InvalidArgument`/`InvalidHandle`. `setState`/apply paths reject untracked non-zero texture handles. |
+| Draw bounds validation | Implemented | `draw`/`drawD3D`/`drawGlide` validate buffer handle, vertex range, index pointer/count, and index bounds against the selected range. |
+| State capture/restore | Implemented | `captureState`/`restoreState` use backend save/restore and preserve adapter shading mode. |
+| Viewport/scissor | Approximated | Passed through as `BackendState` rects; D3D9 scissor enable is applied by the D3D9 shim before backend sync. No D3D clip-plane/scissor-rect semantic emulation in the adapter itself. |
+| Flat shading / line strip / polygon / multi-texture / W-buffer / color mask | Unsupported | Returned as explicit `Unsupported` reasons; no silent approximation. |
+| Software fallback | Approximated | `drawSoftwareFallback` renders point/line/triangle lists through CPU `Rasterizer`; strips/fans/polygons are unsupported. |
+
 ## Known integration gaps
 
 * The backend factory implementation (`createBackend`/`createBestBackend`) lives
@@ -128,9 +144,7 @@ adapter are tracked: destroyed handles, zero handles and out-of-range draws retu
 * CMake integration is present: `src/input_backend.cpp` is part of `ov_core` and
   `tests/test_input_backend.cpp` is registered as `ov_input_tests` (ctest name
   `input`). The manual commands above remain available.
-* `src/d3d.cpp` uses nonstandard numeric values for D3D cull and blend states
-  (for example `1/2` for clockwise/counter-clockwise and `2/1` for alpha blend).
-  This adapter uses published D3D constants (`CullNone=1`, `CullClockwise=2`,
-  `CullCounterClockwise=3`, `D3DBLEND_*` values). D3D workers must pass their tracked
-  ABI state values through `D3DStateInput` rather than the shim's internal shortcuts,
-  or the shim's numeric mapping must be corrected in its own branch.
+* D3D7 has its own in-tree backend path in `src/d3d.cpp`; D3D8/D3D9 use `ov::input`
+  mapping helpers for backend state/primitive translation. Any remaining D3D
+  render-state, stage-state, or draw-path not mapped here is unsupported and must
+  be reported explicitly, not approximated.

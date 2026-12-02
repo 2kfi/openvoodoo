@@ -416,6 +416,7 @@ struct CountingBackend final : ov::Backend {
     return ov::Status::Ok;
   }
   ov::Surface *frontSurface() override { return &front; }
+  const ov::BackendState &savedState() const { return saved; }
 
 private:
   ov::BackendState saved;
@@ -561,6 +562,17 @@ void testInjectedBackendInputMapping() {
   CHECK(method<SetRenderState>(device, 57)(device, 7, 1) == ov::S_OK);
   CHECK(fakeBackend->restores > 0);
   CHECK(method<SetFVF>(device, 89)(device, fvf) == ov::S_OK);
+  CHECK(method<SetRenderState>(device, 57)(device, 22, 2) == ov::S_OK);
+  CHECK(fakeBackend->savedState().cull == ov::CullMode::Clockwise);
+  CHECK(method<SetRenderState>(device, 57)(device, 22, 3) == ov::S_OK);
+  CHECK(fakeBackend->savedState().cull == ov::CullMode::CounterClockwise);
+  CHECK(method<SetRenderState>(device, 57)(device, 22, 1) == ov::S_OK);
+  CHECK(fakeBackend->savedState().cull == ov::CullMode::None);
+  // Transient unrepresentable blend pair must not fail SetRenderState.
+  CHECK(method<SetRenderState>(device, 57)(device, 11, 1) == ov::S_OK);
+  CHECK(method<SetRenderState>(device, 57)(device, 19, 5) == ov::S_OK);
+  CHECK(method<SetRenderState>(device, 57)(device, 20, 6) == ov::S_OK);
+  CHECK(fakeBackend->savedState().blend == ov::BlendMode::Alpha);
   CHECK(method<SetStreamSource9>(device, 100)(device, 0, vb, 0, sizeof(ColoredVertex)) == ov::S_OK);
   CHECK(method<SetIndices9>(device, 104)(device, ib) == ov::S_OK);
   CHECK(method<DrawIndexedPrimitive9>(device, 82)(device, ov::abi::D3DPT_TRIANGLELIST, 0, 0, 3, 0,

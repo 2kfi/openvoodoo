@@ -79,6 +79,8 @@ constexpr u32 kTextureMinFilter = 0x2801;
 constexpr u32 kTextureMagFilter = 0x2800;
 constexpr u32 kTextureWrapS = 0x2802;
 constexpr u32 kTextureWrapT = 0x2803;
+constexpr u32 kUnpackAlignment = 0x0CF5;
+constexpr u32 kPackAlignment = 0x0D05;
 constexpr u32 kNearest = 0x2600;
 constexpr u32 kRepeat = 0x2901;
 constexpr u32 kClamp = 0x2900;
@@ -120,6 +122,7 @@ struct OpenGLFunctionTable {
   using TexImageFn = void (OV_STDCALL *)(u32, i32, i32, i32, i32, i32, u32, u32, const void *);
   using TexSubImageFn = void (OV_STDCALL *)(u32, i32, i32, i32, i32, i32, u32, u32, const void *);
   using TexParameterFn = void (OV_STDCALL *)(u32, u32, i32);
+  using PixelStoreFn = void (OV_STDCALL *)(u32, i32);
   using BeginFn = void (OV_STDCALL *)(u32);
   using EndFn = void (OV_STDCALL *)();
   using Vertex4fFn = void (OV_STDCALL *)(float, float, float, float);
@@ -155,6 +158,7 @@ struct OpenGLFunctionTable {
   TexImageFn texImage2D = nullptr;
   TexSubImageFn texSubImage2D = nullptr;
   TexParameterFn texParameteri = nullptr;
+  PixelStoreFn pixelStorei = nullptr;
   BeginFn begin = nullptr;
   EndFn end = nullptr;
   Vertex4fFn vertex4f = nullptr;
