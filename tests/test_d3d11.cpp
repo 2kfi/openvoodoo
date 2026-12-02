@@ -447,9 +447,12 @@ void testInjectedVulkanResourcesAndState() {
   std::fprintf(stderr, "  d3d11: texture created\n");
   assert(g_fake->createTextureCalls == 1);
   assertVtable(texture, 11);
+  std::fprintf(stderr, "  d3d11: texture vtable ok\n");
   void *rtv = nullptr;
   void *srv = nullptr;
+  std::fprintf(stderr, "  d3d11: creating rtv\n");
   assert(method<CreateView>(device, 9)(device, texture, nullptr, &rtv) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: rtv created\n");
   assert(method<CreateView>(device, 7)(device, texture, nullptr, &srv) == ov::S_OK);
   assertVtable(rtv, 9);
   assert(method<Query>(rtv, 0)(rtv, A::IID_ID3D11RenderTargetView, &other) == ov::S_OK);
