@@ -68,6 +68,21 @@ constexpr u32 D3DPT_TRIANGLELIST = 4;
 constexpr u32 D3DPT_TRIANGLESTRIP = 5;
 constexpr u32 D3DPT_TRIANGLEFAN = 6;
 
+// Published D3D7/8/9 cull and blend values. Mirrored in ov::input::d3d.
+constexpr u32 D3DCULL_NONE = 1;
+constexpr u32 D3DCULL_CW = 2;
+constexpr u32 D3DCULL_CCW = 3;
+constexpr u32 D3DBLEND_ZERO = 1;
+constexpr u32 D3DBLEND_ONE = 2;
+constexpr u32 D3DBLEND_SRCCOLOR = 3;
+constexpr u32 D3DBLEND_INVSRCCOLOR = 4;
+constexpr u32 D3DBLEND_SRCALPHA = 5;
+constexpr u32 D3DBLEND_INVSRCALPHA = 6;
+constexpr u32 D3DBLEND_DESTALPHA = 7;
+constexpr u32 D3DBLEND_INVDESTALPHA = 8;
+constexpr u32 D3DBLEND_DESTCOLOR = 9;
+constexpr u32 D3DBLEND_INVDESTCOLOR = 10;
+
 constexpr u32 D3DLIGHT_POINT = 1;
 constexpr u32 D3DLIGHT_SPOT = 2;
 constexpr u32 D3DLIGHT_DIRECTIONAL = 3;

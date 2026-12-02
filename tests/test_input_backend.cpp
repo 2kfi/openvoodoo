@@ -335,6 +335,7 @@ void testD3DMapping() {
   CHECK(mapD3DBlendPair(d3d::BlendOne, d3d::BlendOne, &blend) == Status::Ok && blend == BlendMode::Additive);
   CHECK(mapD3DBlendPair(d3d::BlendDestColor, d3d::BlendZero, &blend) == Status::Ok && blend == BlendMode::Multiply);
   CHECK(mapD3DBlendPair(d3d::BlendZero, d3d::BlendZero, &blend) == Status::Ok && blend == BlendMode::None);
+  CHECK(mapD3DBlendPair(d3d::BlendOne, d3d::BlendZero, &blend) == Status::Ok && blend == BlendMode::None);
   CHECK(mapD3DBlendPair(d3d::BlendSrcAlphaSat, d3d::BlendZero, &blend, &reason) == Status::Unsupported);
 
   D3DStateInput input;
@@ -678,6 +679,28 @@ void testFallbackReportingAndErrors() {
   CHECK(std::strstr(adapter->lastError(), "Unsupported") != nullptr);
 }
 
+void testInvalidTextureHandleRejected() {
+  FakeBackend *backend = nullptr;
+  auto adapter = makeAdapter(BackendKind::Software, &backend);
+  const char *reason = nullptr;
+  CHECK(adapter->initialize(64, 64, PixelFormat::ARGB8888, &reason) == Status::Ok);
+
+  BackendState state;
+  state.texture = 9999;
+  CHECK(adapter->setState(state, Shading::Gouraud, &reason) == Status::InvalidArgument);
+  CHECK(std::strcmp(reason, reasonName(Reason::InvalidHandle)) == 0);
+
+  D3DStateInput d3d;
+  d3d.textures[0] = 9999;
+  CHECK(adapter->applyD3DState(d3d, &reason) == Status::InvalidArgument);
+  CHECK(std::strcmp(reason, reasonName(Reason::InvalidHandle)) == 0);
+
+  GlideStateInput glide;
+  glide.texture = 9999;
+  CHECK(adapter->applyGlideState(glide, &reason) == Status::InvalidArgument);
+  CHECK(std::strcmp(reason, reasonName(Reason::InvalidHandle)) == 0);
+}
+
 } // namespace
 
 int main() {
@@ -690,6 +713,7 @@ int main() {
   testSoftwareFallback();
   testAdapterLifecycleAndPropagation();
   testFallbackReportingAndErrors();
+  testInvalidTextureHandleRejected();
   if (failures != 0) {
     std::fprintf(stderr, "%d checks failed\n", failures);
     return 1;

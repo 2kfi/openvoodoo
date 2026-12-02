@@ -1003,7 +1003,16 @@ void testInjectedBackend() {
   assert(method<SetRenderState>(device, 50)(device, 27, 1) == ov::S_OK);
   assert(method<SetRenderState>(device, 50)(device, 19, 5) == ov::S_OK);
   assert(method<SetRenderState>(device, 50)(device, 20, 6) == ov::S_OK);
+  // D3DCULL_CW = 2 in published D3D8.
+  assert(fakeBackendInstance->state_.cull == ov::CullMode::Clockwise);
+  assert(method<SetRenderState>(device, 50)(device, 22, 3) == ov::S_OK);
   assert(fakeBackendInstance->state_.cull == ov::CullMode::CounterClockwise);
+  assert(method<SetRenderState>(device, 50)(device, 22, 1) == ov::S_OK);
+  assert(fakeBackendInstance->state_.cull == ov::CullMode::None);
+  assert(fakeBackendInstance->state_.blend == ov::BlendMode::Alpha);
+  // Transient unrepresentable blend pair must not fail SetRenderState.
+  assert(method<SetRenderState>(device, 50)(device, 20, 4) == ov::S_OK);
+  assert(method<SetRenderState>(device, 50)(device, 20, 6) == ov::S_OK);
   assert(fakeBackendInstance->state_.blend == ov::BlendMode::Alpha);
   assert(method<SetRenderState>(device, 50)(device, 7, 2) == ov::abi::D3DERR_INVALIDCALL);
   assert(std::strcmp(ov::d3d::d3d8LastMappingReason(),
