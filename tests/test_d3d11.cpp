@@ -469,12 +469,16 @@ void testInjectedVulkanResourcesAndState() {
   assert(method<Ref>(other, 2)(other) == 1);
   std::fprintf(stderr, "  d3d11: srv queried\n");
 
+  std::fprintf(stderr, "  d3d11: creating depth texture\n");
   A::Texture2DDesc depthDesc = textureDesc;
   depthDesc.bindFlags = 0x40; // D3D11_BIND_DEPTH_STENCIL
   void *depthTexture = nullptr;
   assert(method<CreateTexture>(device, 5)(device, &depthDesc, nullptr, &depthTexture) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: depth texture created\n");
   void *dsv = nullptr;
+  std::fprintf(stderr, "  d3d11: creating dsv\n");
   assert(method<CreateView>(device, 10)(device, depthTexture, nullptr, &dsv) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: dsv created\n");
   assert(method<Query>(dsv, 0)(dsv, A::IID_ID3D11DepthStencilView, &other) == ov::S_OK);
   assert(method<Ref>(other, 2)(other) == 1);
 
