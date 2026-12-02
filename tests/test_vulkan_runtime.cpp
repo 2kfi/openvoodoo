@@ -118,6 +118,32 @@ void testSelectionIsDeterministicAndExplained() {
   CHECK(again.selectedDeviceIndex.has_value());
   if (again.selectedDeviceIndex)
     CHECK(again.devices[*again.selectedDeviceIndex].name == "Discrete A");
+
+  FakeProvider duplicateAdapters;
+  auto older = device("Same Adapter", ov::VulkanDeviceType::DiscreteGpu, 8, 9);
+  older.apiVersion = {1, 1, 0};
+  older.graphicsQueueFamilyIndex = 4;
+  auto newer = device("Same Adapter", ov::VulkanDeviceType::DiscreteGpu, 8, 9);
+  newer.apiVersion = {1, 3, 0};
+  newer.graphicsQueueFamilyIndex = 1;
+  duplicateAdapters.devices = {older, newer};
+  const auto duplicateResult = ov::detail::discoverVulkan(duplicateAdapters, {});
+  CHECK(duplicateResult.selectedDeviceIndex.has_value());
+  if (duplicateResult.selectedDeviceIndex) {
+    const auto &chosen = duplicateResult.devices[*duplicateResult.selectedDeviceIndex];
+    CHECK(chosen.apiVersion.minor == 3);
+    CHECK(chosen.graphicsQueueFamilyIndex == 1);
+  }
+
+  FakeProvider duplicateReversed;
+  duplicateReversed.devices = {newer, older};
+  const auto duplicateAgain = ov::detail::discoverVulkan(duplicateReversed, {});
+  CHECK(duplicateAgain.selectedDeviceIndex.has_value());
+  if (duplicateAgain.selectedDeviceIndex) {
+    const auto &chosen = duplicateAgain.devices[*duplicateAgain.selectedDeviceIndex];
+    CHECK(chosen.apiVersion.minor == 3);
+    CHECK(chosen.graphicsQueueFamilyIndex == 1);
+  }
 }
 
 void testMissingLoaderAndInitializationFailure() {
