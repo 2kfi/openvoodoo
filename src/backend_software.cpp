@@ -2,11 +2,79 @@
 #include <cstring>
 #include <map>
 #include <new>
+#include <limits>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace ov {
 namespace {
+
+bool validSurfaceDimensions(int width, int height, PixelFormat format) {
+  if (width <= 0 || height <= 0)
+    return false;
+  const size_t bpp = bytesPerPixel(format);
+  if (bpp == 0)
+    return false;
+  const size_t maxSize = std::numeric_limits<size_t>::max();
+  const size_t w = static_cast<size_t>(width);
+  const size_t h = static_cast<size_t>(height);
+  if (w > maxSize / bpp)
+    return false;
+  const size_t rowBytes = w * bpp;
+  return rowBytes != 0 && h <= maxSize / rowBytes;
+}
+
+bool validRenderTargetDimensions(int width, int height, PixelFormat format) {
+  if (!validSurfaceDimensions(width, height, format))
+    return false;
+
+  const size_t maxSize = std::numeric_limits<size_t>::max();
+  const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+  if (pixels > maxSize / sizeof(float))
+    return false;
+
+  // Initialization allocates two color surfaces and one float depth value per
+  // pixel. Validate the combined footprint so individually representable
+  // allocations cannot overflow the process address-space size.
+  const size_t depthBytes = pixels * sizeof(float);
+  const size_t surfaceBytes = pixels * bytesPerPixel(format);
+  return surfaceBytes <= (maxSize - depthBytes) / 2;
+}
+
+bool isFullSurfaceRect(const Rect &rect, int width, int height) {
+  return rect.left == 0 && rect.top == 0 && rect.right == width && rect.bottom == height;
+}
+
+void storeReadbackPixel(u8 *destination, PixelFormat format, const Color &color) {
+  const u32 packed = mapColor(format, color);
+  switch (format) {
+  case PixelFormat::PAL8:
+    // Palette-index selection needs a destination palette, which this contract
+    // intentionally does not imply.
+    break;
+  case PixelFormat::L8:
+    destination[0] = static_cast<u8>(packed);
+    break;
+  case PixelFormat::RGB555:
+  case PixelFormat::RGB565:
+    destination[0] = static_cast<u8>(packed);
+    destination[1] = static_cast<u8>(packed >> 8);
+    break;
+  case PixelFormat::RGB888:
+    destination[0] = color.r;
+    destination[1] = color.g;
+    destination[2] = color.b;
+    break;
+  case PixelFormat::ARGB8888:
+    // Match Surface's packed in-memory BGRA byte order.
+    destination[0] = color.b;
+    destination[1] = color.g;
+    destination[2] = color.r;
+    destination[3] = color.a;
+    break;
+  }
+}
 
 struct Resource {
   enum class Type { Texture, Buffer };
@@ -21,7 +89,7 @@ public:
   BackendKind kind() const override { return BackendKind::Software; }
 
   Status initialize(const BackendDesc &desc) override {
-    if (desc.width <= 0 || desc.height <= 0 || bytesPerPixel(desc.format) == 0)
+    if (!validRenderTargetDimensions(desc.width, desc.height, desc.format))
       return Status::InvalidArgument;
 
     try {
@@ -32,6 +100,8 @@ public:
       rasterizer_ = std::make_unique<Rasterizer>(back_);
     } catch (const std::bad_alloc &) {
       return Status::OutOfMemory;
+    } catch (const std::length_error &) {
+      return Status::InvalidArgument;
     }
 
     resources_.clear();
@@ -45,12 +115,29 @@ public:
   bool available() const override { return true; }
   const char *unavailableReason() const override { return nullptr; }
 
+  BackendCapabilities capabilities() const override {
+    BackendCapabilities result;
+    result.offscreenRendering = true;
+    result.depthBuffer = true;
+    result.textureSampling = true;
+    result.readback = true;
+    const size_t maxByAllocation =
+        std::numeric_limits<size_t>::max() / bytesPerPixel(PixelFormat::ARGB8888);
+    const size_t maxByApi = static_cast<size_t>(std::numeric_limits<int>::max());
+    const u32 maxTextureDimension =
+        static_cast<u32>(maxByAllocation < maxByApi ? maxByAllocation : maxByApi);
+    result.maxTextureWidth = maxTextureDimension;
+    result.maxTextureHeight = maxTextureDimension;
+    result.maxSamples = 1;
+    return result;
+  }
+
   Status createTexture(int width, int height, PixelFormat format, const void *data,
                        u64 *handle) override {
     Status status = ready();
     if (status != Status::Ok)
       return status;
-    if (!handle || width <= 0 || height <= 0 || bytesPerPixel(format) == 0)
+    if (!handle || !validSurfaceDimensions(width, height, format))
       return Status::InvalidArgument;
 
     Resource resource;
@@ -70,6 +157,8 @@ public:
       *handle = id;
     } catch (const std::bad_alloc &) {
       return Status::OutOfMemory;
+    } catch (const std::length_error &) {
+      return Status::InvalidArgument;
     }
     return Status::Ok;
   }
@@ -291,6 +380,115 @@ public:
   }
 
   Surface *frontSurface() override { return initialized_ ? &front_ : nullptr; }
+
+  Status resize(int width, int height) override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    if (!validRenderTargetDimensions(width, height, back_.format()))
+      return Status::InvalidArgument;
+    if (width == back_.width() && height == back_.height())
+      return Status::Ok;
+
+    Surface nextBack;
+    Surface nextFront;
+    try {
+      if (!nextBack.create(width, height, back_.format()) ||
+          !nextFront.create(width, height, front_.format()))
+        return Status::InvalidArgument;
+    } catch (const std::bad_alloc &) {
+      return Status::OutOfMemory;
+    } catch (const std::length_error &) {
+      return Status::InvalidArgument;
+    }
+
+    const int oldWidth = back_.width();
+    const int oldHeight = back_.height();
+    const BackendState oldState = state_;
+    BackendState nextState = state_;
+    if (isFullSurfaceRect(state_.viewport, oldWidth, oldHeight))
+      nextState.viewport = {0, 0, width, height};
+    if (isFullSurfaceRect(state_.scissor, oldWidth, oldHeight))
+      nextState.scissor = {0, 0, width, height};
+
+    // Keep the Surface objects themselves at stable addresses: Rasterizer holds
+    // a reference to back_, so replacing its contents is safe but replacing the
+    // object would leave that reference dangling.
+    Surface previousBack = std::move(back_);
+    Surface previousFront = std::move(front_);
+    back_ = std::move(nextBack);
+    front_ = std::move(nextFront);
+
+    auto rollback = [&]() {
+      back_ = std::move(previousBack);
+      front_ = std::move(previousFront);
+      state_ = oldState;
+      try {
+        rasterizer_->resize();
+        if (restoreState(oldState) != Status::Ok)
+          initialized_ = false;
+      } catch (...) {
+        initialized_ = false;
+      }
+    };
+
+    try {
+      rasterizer_->resize();
+      status = restoreState(nextState);
+      if (status != Status::Ok) {
+        rollback();
+        return status;
+      }
+    } catch (const std::bad_alloc &) {
+      rollback();
+      return Status::OutOfMemory;
+    } catch (const std::length_error &) {
+      rollback();
+      return Status::InvalidArgument;
+    }
+    return Status::Ok;
+  }
+
+  Status readback(const BackendReadbackDesc &request) const override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    if (!request.destination)
+      return Status::InvalidArgument;
+    if (request.format == PixelFormat::PAL8)
+      return Status::Unsupported;
+
+    const size_t bpp = bytesPerPixel(request.format);
+    if (bpp == 0)
+      return Status::InvalidArgument;
+    const Rect &rect = request.rect;
+    if (rect.left < 0 || rect.top < 0 || rect.right <= rect.left ||
+        rect.bottom <= rect.top || rect.right > front_.width() ||
+        rect.bottom > front_.height())
+      return Status::InvalidArgument;
+
+    const size_t width = static_cast<size_t>(rect.right - rect.left);
+    const size_t height = static_cast<size_t>(rect.bottom - rect.top);
+    const size_t maxSize = std::numeric_limits<size_t>::max();
+    if (width > maxSize / bpp)
+      return Status::InvalidArgument;
+    const size_t rowBytes = width * bpp;
+    if (rowBytes == 0 || height > maxSize / rowBytes)
+      return Status::InvalidArgument;
+    const size_t requiredBytes = rowBytes * height;
+    if (request.destinationSize < requiredBytes)
+      return Status::InvalidArgument;
+
+    u8 *destination = static_cast<u8 *>(request.destination);
+    for (int y = rect.top; y < rect.bottom; ++y) {
+      u8 *row = destination + static_cast<size_t>(y - rect.top) * rowBytes;
+      for (int x = rect.left; x < rect.right; ++x) {
+        const size_t column = static_cast<size_t>(x - rect.left);
+        storeReadbackPixel(row + column * bpp, request.format, front_.get(x, y));
+      }
+    }
+    return Status::Ok;
+  }
 
 private:
   Resource *find(u64 handle) {
