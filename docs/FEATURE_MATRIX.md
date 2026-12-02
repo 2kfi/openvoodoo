@@ -1714,9 +1714,10 @@ The safe Rust crate declares all 29 C ABI functions and exposes 30 public wrappe
 | Rust wrapper | `Config::save` | Implemented | `../../rust/src/lib.rs` | Wraps ov_config_save and converts result to bool |
 | Rust wrapper | `Config::drop` | Implemented | `../../rust/src/lib.rs` | Calls ov_config_free |
 ## Verification status
-Tests present in this tree (13 CMake targets: core, backend, vulkan_runtime, input, d3d7, d3d8, d3d9, d3d10, d3d11, d3d12, ddraw, glide, app_corpus and panel):
+Tests present in this tree (15 CMake targets: core, backend, vulkan_runtime, input, opengl_input, d3d12, d3d10, d3d11, d3d7, d3d8, d3d9, ddraw, glide, app_corpus and panel):
 - `tests/test_core.cpp`: `testSurface`, `testRasterizer`, `testConfig`, `testDrawAbi`, `testCapi`, `testD3dAbi`, `testD3d7VertexBuffer`, `testD3d7StateBlocks`, `testD3d9StateBlocksAndQueries`, `testD3d8StateBlocks`, `testD3d12Abi`, `testD3d11Abi`, `testD3d7DeviceMethods`, `testDraw2345Abi`, `testD3d10Abi`, `testDrawCaps`, `testDrawOverlay`, `testDrawV1Abi`, `testDrawV1Semantics`, `testGlideAbi`, `testGlideState`, `testAbiLayoutAndVtables`, `testD3dStateBlockNonCapture`, `testDeterministicPixels`.
 - `tests/test_backend.cpp`: `testFactory`, `testStateRoundTrip`, `testResources`, `testPrimitives`, `testTexturedDrawAndBuffers`, `testCullStateReachesRasterizer`.
+- `tests/test_vulkan_runtime.cpp`: fake-provider tests for deterministic device selection, API/feature/queue rejection, loader and instance failures, empty/error enumeration, partial cleanup, idempotent shutdown, and software fallback. No GPU or Vulkan loader is required.
 - `tests/test_d3d11.cpp`: `testAbiAndExports`, `testHardwareResourcesAndState`, `testHardwarePresentPath`, `testSoftwareFallbackPixels`, `testSoftwarePresentPathWithFake`, `testRealBackendFallback`. This file is a CMake target; its hardware paths inject a fake backend and prove routing/state translation only.
 - `tests/test_d3d12.cpp`: `testLayoutAndArity`, `testResourceLifecycle`, `testCommandReplay`, `testStateRoundTrip`, `testPresentSelection`, `testUnmangledExports`. `testPresentSelection` checks software rejection and a directly injected Vulkan-kind fake backend, not real hardware.
 - `tests/test_glide.cpp`: `testExports`, `testBackendFactoryIntegration`, `testBackendSelection`, `testStateRoundTrip`, `testTextureSampling`, `testVertexArraysAndLayout`, `testDepthBlendAlphaAndFog`, `testLfbAndSwap`, `testDeterministicPixels`, `testUnsupportedEntriesReport`.
@@ -1725,7 +1726,7 @@ Tests present in this tree (13 CMake targets: core, backend, vulkan_runtime, inp
 - `tests/test_app_corpus.cpp`: `testDirectDrawFrame`, `testGlideFrame`, `testD3D12Frame`.
 - Rust wrapper tests in `rust/src/lib.rs`: `surface_clear_and_pixel`, `rasterizer_clear_and_pixel_via_surface`, `config_save_and_load`, `version_is_non_empty`.
 
-This documentation refresh did not run a build or ctest; no runtime result from this pass is claimed. The tree now registers 12 CMake test targets, but target presence is not proof that every row is covered. No test executes every vtable slot; `Unsupported` and `Hardware-only` rows have no positive named test by design. Stub presence is checked by source setters and the slot-index sanity check below.
+This documentation refresh did not run a build or ctest; no runtime result from this pass is claimed. The tree now registers 15 CMake test targets, but target presence is not proof that every row is covered. No test executes every vtable slot; `Unsupported` and `Hardware-only` rows have no positive named test by design. Stub presence is checked by source setters and the slot-index sanity check below.
 
 No dgVoodoo2 binaries, runtime traces or equivalence suite were used. This matrix claims source-level coverage only.
 ## Hardware and backend status
