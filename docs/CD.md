@@ -8,7 +8,7 @@ OpenVoodoo releases are built and published by [`.github/workflows/cd.yml`](../.
 | --- | --- |
 | `openvoodoo-linux-x64.tar.gz` | Linux x64 `libopenvoodoo.so` and `libov_core.a` |
 | `openvoodoo-windows-x64.zip` | MSVC x64 `openvoodoo.dll`, Control Panel, and game-local API DLL aliases |
-| `openvoodoo-windows-x86.zip` | MSVC Win32 `openvoodoo.dll`, Control Panel, and game-local API DLL aliases (no `d3d12.dll` alias in the published archive) |
+| `openvoodoo-windows-x86.zip` | MSVC Win32 `openvoodoo.dll`, Control Panel, and game-local API DLL aliases (the generated Win32 package omits the `d3d12.dll` alias) |
 | `PROVENANCE.txt` | Source commit, tag, workflow run, and build metadata |
 | `CHECKSUMS.sha256` | SHA-256 checksums for release packages and provenance |
 

@@ -80,8 +80,10 @@ Additional interfaces created by this shim follow the same rule:
   It rejects software, unavailable and absent backends with `E_FAIL`, and an
   invalid surface with `E_INVALIDARG`. `Backend::present` is called only after
   initializing and uploading a texture to that backend. No swapchain, DXGI
-  surface or WSI target is created, and no GPU-timeline result is claimed;
-  the Vulkan backend's present is an offscreen image copy.
+  surface or WSI target is created, and no GPU-timeline result is claimed. The
+  production factory cannot supply a Vulkan backend; tests that exercise this
+  helper's Vulkan-kind routing inject a fake backend and do not render or present
+  through Vulkan.
 
 ## Explicitly unsupported
 
@@ -132,9 +134,10 @@ matrix).
 - Tests exercise the real factory directly. Backend state round-trip, resource
   upload/destroy and present routing use a `FakeBackend` constructed by the
   test: `presentSurface` accepts `Backend *`, so no factory override or source
-  injection hook is needed. Real Vulkan present is exercised only when a Vulkan
-  ICD is available; otherwise the test prints a skip reason. A software ICD
-  (SwiftShader) is not a hardware GPU.
+  injection hook is needed. The optional Vulkan runtime performs device
+  discovery only; even when a Vulkan ICD is installed, it does not create the
+  logical device or rendering backend required for a real Vulkan present. The
+  Vulkan-kind present test is fake-backend routing coverage, not GPU execution.
 
 ## Tests
 

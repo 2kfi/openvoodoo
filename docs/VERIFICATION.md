@@ -27,9 +27,9 @@ against `scripts/expected_exports.txt` (x64) or `scripts/expected_exports-x86.tx
 (Win32). Pass `x64` or `x86` to select the matching MinGW toolchain; both manifests
 include the D3D12 exports. This is cross-compilation and export inspection only;
 it does not run the DLL on Windows or exercise a runtime/GPU path. MSVC x64 and Win32 are gated as separate jobs in `.github/workflows/msvc-x64.yml` on
-`windows-latest`: compiler/linker configure and build, all 14 CTest targets on both architectures, proxy alias
-verification in both build and install prefixes, and artifact upload. Rust MSVC is currently
-built in the x64 job. MinGW PE export checks run separately for x64 and x86. These are
+`windows-latest`: compiler/linker configure and build, all 15 CTest targets on x64, and 14
+on Win32 (the `d3d12` test is explicitly excluded), proxy-alias verification in both build
+and install prefixes, and artifact upload. Rust MSVC is currently built in the x64 job. MinGW PE export checks run separately for x64 and x86. These are
 compile/link/test/export and packaging checks, not runtime game compatibility tests.
 
 Each check prints `PASS` or `FAIL` as it completes. A failing check prints its captured log.
