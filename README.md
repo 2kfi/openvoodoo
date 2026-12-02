@@ -76,6 +76,26 @@ Each architecture build contains game-local proxy DLL names. Install x64 and Win
 
 ---
 
+## Optional native Vulkan discovery
+
+The optional native Vulkan runtime is a **device-discovery foundation only**.
+It loads the architecture-matched system Vulkan loader and reports physical
+devices, properties, queue families, extensions, features, and diagnostics.
+It does not create a logical device, render, or present frames. Software remains
+the working backend and automatic selection never picks Vulkan.
+
+The default build has no Vulkan SDK/header/loader requirement:
+
+```sh
+cmake -S . -B build -DOV_ENABLE_VULKAN=OFF
+```
+
+To enable discovery, install the official Khronos Vulkan-Headers package at
+version 1.3.290, then configure with `-DOV_ENABLE_VULKAN=ON`. CMake does not
+download dependencies during ordinary builds. See
+[docs/VULKAN_RUNTIME.md](docs/VULKAN_RUNTIME.md) for the pinned dependency,
+x86/x64 loader matching, diagnostics, and current limitations.
+
 ## DXVK on Windows
 
 Install the DXVK DLLs required by a specific game next to its executable:
