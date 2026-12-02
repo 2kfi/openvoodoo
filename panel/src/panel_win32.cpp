@@ -290,8 +290,8 @@ void populateBindings(AppState &state) {
   addChoice(state, 0, L"Logging level", &s.logLevel,
             {L"Off", L"Info", L"Warn", L"Verbose"}, L"Recorded logging level; not a runtime flag.");
   addChoice(state, 0, L"Renderer", &s.renderer, {L"Software", L"Legacy (no runtime effect)"},
-            L"The in-tree Vulkan runtime was removed. Backend selection always uses Software; "
-            L"DXVK DLLs are launched explicitly by the user.");
+            L"The Vulkan runtime can inspect devices, but it is not a rendering backend. "
+            L"Software remains selected; this renderer field is a legacy preference only.");
   addNumber(state, 0, L"Scaling (%)", &s.scaling, 50, 400, L"Allowed range: 50-400 percent.");
   addChoice(state, 0, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
             L"Profile preference only; this UI does not change a display mode.");
@@ -363,7 +363,7 @@ void populateBindings(AppState &state) {
 
   addStatic(state, 5, L"Wrapper version", widen(ov_version()), 0);
   addStatic(state, 5, L"Windows runtime", L"Not validated here; no native run in this tree", 0);
-  addStatic(state, 5, L"Hardware / WSI", L"Not validated; no in-tree Vulkan runtime", 0);
+  addStatic(state, 5, L"Hardware / WSI", L"Vulkan discovery only; no GPU or WSI rendering validation", 0);
   addStatic(state, 5, L"Export gate", L"PE inspection only", 0);
   addStatic(state, 5, L"Config I/O", L"Public ov_config_* C ABI", 0);
   addStatic(state, 5, L"Parity", L"No dgVoodoo2 equivalence claim", 1);

@@ -55,7 +55,7 @@ struct OVConfig {
   ov::Config config;
 };
 
-extern "C" const char *ov_version(void) { return "0.1.0"; }
+extern "C" const char *ov_version(void) { return "0.2.0"; }
 
 extern "C" OVSurface *ov_surface_create(int width, int height, int format) {
   auto *result = new OVSurface();

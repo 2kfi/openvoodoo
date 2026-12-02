@@ -296,7 +296,7 @@ void testRequiredLimitations() {
       "not dgVoodoo2",
       "no equivalence claim",
       "Software rasterizer",
-      "in-tree Vulkan runtime has been removed",
+      "optional Vulkan runtime provides device discovery only",
       "no binary is bundled, downloaded, loaded or executed here",
       "checks file presence and PE headers only",
       "Backend selection stays Software",

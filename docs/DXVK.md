@@ -2,10 +2,7 @@
 
 ## What OpenVoodoo does—and does not do
 
-OpenVoodoo has **no in-tree Vulkan runtime** and does not route its own backend
-calls through DXVK. `createBestBackend` continues to select the Software
-reference backend. The C++ DXVK API described below inspects user-supplied
-DLL files; it does not load, inject, hook, launch, or execute DXVK.
+OpenVoodoo includes an optional in-tree Vulkan **device-discovery runtime**, but it does not yet provide a Vulkan renderer. `createBestBackend` continues to select the Software reference backend. DXVK is a separate Direct3D translation system: OpenVoodoo does not route its own backend calls through DXVK. The C++ DXVK API described below inspects user-supplied DLL files; it does not load, inject, hook, launch, or execute DXVK.
 
 The separate Windows helper `scripts/install_dxvk.ps1` downloads an official
 DXVK release and installs the API-specific DLLs beside a selected game

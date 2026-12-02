@@ -38,11 +38,12 @@ failed. A clean run ends with `VERIFICATION PASSED`.
 
 ## DXVK configuration mode
 
-There is no in-tree Vulkan backend and no optional SwiftShader test mode. The
-required green configuration is the default one: `createBestBackend` returns the
-Software reference backend and reports a fallback reason that names the removed
-Vulkan backend and the user-supplied DXVK option. No environment variable can
-select Vulkan again.
+There is no selectable in-tree Vulkan rendering backend and no optional SwiftShader
+test mode. The optional Vulkan runtime performs device discovery only. The required
+green configuration keeps `createBestBackend` on the Software reference backend and
+reports that Vulkan rendering is unavailable. No environment variable can select
+Vulkan as a rendering backend. Mocked discovery tests do not validate a physical
+GPU, Vulkan ICD, window-system integration, rendering or presentation.
 
 `OV_DXVK_DIR` and `[dxvk] directory` are only inputs to file/PE-header
 inspection; see [DXVK.md](DXVK.md). The `backend` target covers valid, missing,
@@ -53,8 +54,8 @@ and does not need a different verification command.
 
 ## Checks
 
-- **gcc/clang configure, build, ctest** — Debug builds with `g++` and `clang++`, then all 14
-  registered CTest targets: `core`, `backend`, `input`, `opengl_input`, `d3d12`, `d3d10`,
+- **gcc/clang configure, build, ctest** — Debug builds with `g++` and `clang++`, then all 15
+  registered CTest targets: `core`, `backend`, `vulkan_runtime`, `input`, `opengl_input`, `d3d12`, `d3d10`,
   `d3d11`, `d3d7`, `d3d8`, `d3d9`, `ddraw`, `glide`, `app_corpus`, `panel`. The CXX compiler must be the C++
   driver: passing `gcc` or `clang` as `CMAKE_CXX_COMPILER` fails at link time on `operator new`
   and libstdc++ symbols.
@@ -65,7 +66,7 @@ and does not need a different verification command.
   translation backend; see [OPENGL_INPUT.md](OPENGL_INPUT.md).
 - **asan/ubsan configure, build, ctest** — full mode only. Adds
   `-fsanitize=address,undefined -fno-omit-frame-pointer`, matching link flags, and
-  `UBSAN_OPTIONS=halt_on_error=1`, then runs the same 14 CTest targets. UBSan errors fail the
+  `UBSAN_OPTIONS=halt_on_error=1`, then runs the same 15 CTest targets. UBSan errors fail the
   check immediately rather than being logged and ignored.
 - **rust fmt/clippy/test/release build** — formatting, lint with `-D warnings`, unit tests,
   and an optimized build in `rust/`.
