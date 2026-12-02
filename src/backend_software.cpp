@@ -111,8 +111,13 @@ public:
     result.depthBuffer = true;
     result.textureSampling = true;
     result.readback = true;
-    result.maxTextureWidth = static_cast<uint32_t>(std::numeric_limits<int>::max());
-    result.maxTextureHeight = static_cast<uint32_t>(std::numeric_limits<int>::max());
+    const size_t maxByAllocation =
+        std::numeric_limits<size_t>::max() / bytesPerPixel(PixelFormat::ARGB8888);
+    const size_t maxByApi = static_cast<size_t>(std::numeric_limits<int>::max());
+    const u32 maxTextureDimension =
+        static_cast<u32>(maxByAllocation < maxByApi ? maxByAllocation : maxByApi);
+    result.maxTextureWidth = maxTextureDimension;
+    result.maxTextureHeight = maxTextureDimension;
     result.maxSamples = 1;
     return result;
   }
