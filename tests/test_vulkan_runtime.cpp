@@ -206,7 +206,8 @@ void testSoftwareFallbackRemainsFunctional() {
   if (backend) {
     const ov::BackendDesc desc{8, 8, ov::PixelFormat::ARGB8888};
     CHECK(backend->initialize(desc) == ov::Status::Ok);
-    CHECK(backend->clear({0, 0, 0, 255}, 1.0f) == ov::Status::Ok);
+    const ov::Color black{0, 0, 0, 255};
+    CHECK(backend->clear(black, 1.0f) == ov::Status::Ok);
     CHECK(backend->present() == ov::Status::Ok);
   }
 #if !OV_ENABLE_VULKAN
