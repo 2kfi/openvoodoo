@@ -25,6 +25,13 @@ bool validSurfaceDimensions(int width, int height, PixelFormat format) {
   return rowBytes != 0 && h <= maxSize / rowBytes;
 }
 
+bool validRenderTargetDimensions(int width, int height, PixelFormat format) {
+  if (!validSurfaceDimensions(width, height, format))
+    return false;
+  const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+  return pixels <= std::numeric_limits<size_t>::max() / sizeof(float);
+}
+
 bool isFullSurfaceRect(const Rect &rect, int width, int height) {
   return rect.left == 0 && rect.top == 0 && rect.right == width && rect.bottom == height;
 }
@@ -72,7 +79,7 @@ public:
   BackendKind kind() const override { return BackendKind::Software; }
 
   Status initialize(const BackendDesc &desc) override {
-    if (!validSurfaceDimensions(desc.width, desc.height, desc.format))
+    if (!validRenderTargetDimensions(desc.width, desc.height, desc.format))
       return Status::InvalidArgument;
 
     try {
@@ -363,7 +370,7 @@ public:
     Status status = ready();
     if (status != Status::Ok)
       return status;
-    if (!validSurfaceDimensions(width, height, back_.format()))
+    if (!validRenderTargetDimensions(width, height, back_.format()))
       return Status::InvalidArgument;
     if (width == back_.width() && height == back_.height())
       return Status::Ok;

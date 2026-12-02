@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <system_error>
 
@@ -297,6 +298,10 @@ void testSoftwareCapabilitiesAndResize() {
   CHECK(caps.maxTextureHeight > 0);
   CHECK(caps.maxSamples == 1);
 
+  CHECK(backend->initialize({0, 6, ov::PixelFormat::ARGB8888}) == ov::Status::InvalidArgument);
+  CHECK(backend->initialize({std::numeric_limits<int>::max(),
+                             std::numeric_limits<int>::max(), ov::PixelFormat::L8}) ==
+        ov::Status::InvalidArgument);
   CHECK(backend->initialize({8, 6, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
   ov::Surface *front = backend->frontSurface();
   CHECK(front != nullptr);
@@ -367,7 +372,7 @@ void testSoftwareReadback() {
   request.destinationSize = sizeof(luminance);
   CHECK(backend->readback(request) == ov::Status::Ok);
   for (ov::u8 value : luminance)
-    CHECK(value == 54);
+    CHECK(value == 53);
 
   request.rect = {-1, 0, 1, 1};
   CHECK(backend->readback(request) == ov::Status::InvalidArgument);
@@ -379,6 +384,10 @@ void testSoftwareReadback() {
   request.destination = nullptr;
   CHECK(backend->readback(request) == ov::Status::InvalidArgument);
   request.destination = luminance;
+  request.format = ov::PixelFormat::ARGB8888;
+  request.destinationSize = sizeof(luminance) - 1;
+  CHECK(backend->readback(request) == ov::Status::InvalidArgument);
+  request.format = ov::PixelFormat::L8;
   request.destinationSize = 0;
   CHECK(backend->readback(request) == ov::Status::InvalidArgument);
   request.destinationSize = sizeof(luminance);

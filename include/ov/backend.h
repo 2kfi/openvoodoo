@@ -80,9 +80,9 @@ struct BackendCapabilities {
   bool textureSampling = false;
   bool renderTargets = false;
   bool readback = false;
-  uint32_t maxTextureWidth = 0;
-  uint32_t maxTextureHeight = 0;
-  uint32_t maxSamples = 0;
+  u32 maxTextureWidth = 0;
+  u32 maxTextureHeight = 0;
+  u32 maxSamples = 0;
 };
 
 // Opaque, platform-neutral native handles. Convert OS-specific handles to
