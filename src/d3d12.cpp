@@ -186,8 +186,12 @@ constexpr u32 TopologyLineList = 2;
 constexpr u32 TopologyLineStrip = 3;
 constexpr u32 TopologyTriangleStrip = 5;
 constexpr u32 TopologyTriangleFan = 6;
+constexpr u32 DXGI_FORMAT_R32_UINT = 0x2a;
+constexpr u32 DXGI_FORMAT_R16_UINT = 0x39;
 
 constexpr u32 FillWireframe = 2;
+constexpr u32 FillSolid = 3;
+constexpr u32 CullNone = 1;
 constexpr u32 CullFront = 2;
 constexpr u32 CullBack = 3;
 constexpr u32 BlendZero = 1;
@@ -315,12 +319,21 @@ struct TextureCopyLocationLite {
   PlacedFootprintLite placed;
 };
 
-struct HeapDescLite {
-  u32 type;
-  u32 sizeInBytes;
+// Published layouts: D3D12_HEAP_DESC (SizeInBytes, Properties, Alignment,
+// Flags) and D3D12_QUERY_HEAP_DESC (Type, Count, NodeMask).
+struct NativeHeapDescLite {
+  u64 sizeInBytes;
+  abi::D3D12HeapProperties properties;
+  u64 alignment;
   u32 flags;
+};
+
+struct QueryHeapDescLite {
+  u32 type;
+  u32 count;
   u32 nodeMask;
 };
+static_assert(sizeof(QueryHeapDescLite) == 12, "D3D12_QUERY_HEAP_DESC layout");
 
 struct VertexUpload {
   std::shared_ptr<Backend> backend;
@@ -500,7 +513,7 @@ struct NativeHeap {
   static Vtbl vtbl;
   Face face{};
   ULONG refs = 1;
-  HeapDescLite desc{};
+  NativeHeapDescLite desc{};
   std::shared_ptr<NativeHeap> keeper;
 };
 
@@ -561,6 +574,10 @@ UINT heapIncrement(u32 type) {
   return validHeapType(type) ? static_cast<UINT>(DescriptorStride) : 0;
 }
 
+bool validQueryHeapType(u32 type) {
+  return type <= 5 || type == 7; // 6 is not a defined D3D12_QUERY_HEAP_TYPE
+}
+
 Resource *findResource(Device *device, u64 address) {
   if (!device)
     return nullptr;
@@ -607,6 +624,22 @@ DescriptorLoc resolveGpuDescriptor(Device *device, abi::D3D12GpuDescriptorHandle
   return resolveCpuDescriptor(device, {static_cast<size_t>(handle.ptr)});
 }
 
+struct DescriptorSpan {
+  Descriptor *first = nullptr;
+  size_t count = 0;
+};
+
+DescriptorSpan resolveDescriptorSpan(Device *device, abi::D3D12CpuDescriptorHandle handle,
+                                     UINT count) {
+  DescriptorLoc loc = resolveCpuDescriptor(device, handle);
+  if (!loc.entry || !loc.heap || count == 0)
+    return {};
+  if (loc.index > loc.heap->descriptors.size() ||
+      static_cast<size_t>(count) > loc.heap->descriptors.size() - loc.index)
+    return {};
+  return {loc.entry, count};
+}
+
 Color clearColor(const float color[4]) {
   auto channel = [](float value) -> u8 {
     if (std::isnan(value) || value <= 0.0f)
@@ -621,6 +654,12 @@ Rect clampRect(float x, float y, float width, float height) {
     return static_cast<int>(std::max(-32768.0f, std::min(32767.0f, std::floor(value))));
   };
   return {clamp(x), clamp(y), clamp(x + width), clamp(y + height)};
+}
+
+Rect clampToExtent(const Rect &rect, int width, int height) {
+  auto clampX = [width](int value) { return std::max(0, std::min(width, value)); };
+  auto clampY = [height](int value) { return std::max(0, std::min(height, value)); };
+  return {clampX(rect.left), clampY(rect.top), clampX(rect.right), clampY(rect.bottom)};
 }
 
 BackendPrimitive toPrimitive(u32 topology) {
@@ -888,7 +927,12 @@ HRESULT OV_STDCALL deviceCreateResource(void *face, const abi::D3D12HeapProperti
       (desc->dimension != abi::D3D12_RESOURCE_DIMENSION_BUFFER &&
        desc->dimension != abi::D3D12_RESOURCE_DIMENSION_TEXTURE2D) ||
       desc->format != abi::DXGI_FORMAT_R8G8B8A8_UNORM || desc->sampleDesc.count != 1 ||
-      desc->sampleDesc.quality != 0)
+      desc->sampleDesc.quality != 0 ||
+      desc->layout != abi::D3D12_TEXTURE_LAYOUT_ROW_MAJOR)
+    return E_INVALIDARG;
+  // Only a single mip and a single array slice are backed by the CPU surface.
+  if (desc->dimension == abi::D3D12_RESOURCE_DIMENSION_TEXTURE2D &&
+      (desc->depthOrArraySize != 1 || desc->mipLevels != 1))
     return E_INVALIDARG;
   (void)initialState;
   (void)clearValue;
@@ -996,53 +1040,35 @@ void OV_STDCALL deviceCopyDescriptors(void *face, UINT destRanges,
                                       const UINT *sourceCounts, u32 heapType) {
   Device *device = as<Device>(face, &Device::vtbl);
   if (!device || !destStarts || !destCounts || !sourceStarts || !sourceCounts ||
-      !validHeapType(heapType))
+      !validHeapType(heapType) || destRanges != sourceRanges)
     return;
-  const size_t stride = heapIncrement(heapType);
-  Descriptor *dest = nullptr;
-  Descriptor *source = nullptr;
+  // A range must fit inside one heap; otherwise the whole range is skipped so a
+  // malformed count never walks off the descriptor vector.
   for (UINT range = 0; range < destRanges; ++range) {
-    if (!destCounts[range] || !sourceCounts[range] || destCounts[range] != sourceCounts[range])
+    const UINT count = destCounts[range];
+    if (count == 0 || count != sourceCounts[range])
       continue;
-    for (UINT i = 0; i < destCounts[range]; ++i) {
-      if (!dest) {
-        abi::D3D12CpuDescriptorHandle handle = destStarts[range];
-        handle.ptr += static_cast<size_t>(i) * stride;
-        dest = resolveCpuDescriptor(device, handle).entry;
-      } else {
-        ++dest;
-      }
-      if (!source) {
-        abi::D3D12CpuDescriptorHandle handle = sourceStarts[range];
-        handle.ptr += static_cast<size_t>(i) * stride;
-        source = resolveCpuDescriptor(device, handle).entry;
-      } else {
-        ++source;
-      }
-      if (dest && source)
-        *dest = *source;
-    }
+    const DescriptorSpan dest = resolveDescriptorSpan(device, destStarts[range], count);
+    const DescriptorSpan source = resolveDescriptorSpan(device, sourceStarts[range], count);
+    if (!dest.first || !source.first)
+      continue;
+    for (UINT i = 0; i < count; ++i)
+      dest.first[i] = source.first[i];
   }
-  (void)sourceRanges;
 }
 
 void OV_STDCALL deviceCopyDescriptorsSimple(void *face, UINT count,
                                             abi::D3D12CpuDescriptorHandle dest,
                                             abi::D3D12CpuDescriptorHandle source, u32 heapType) {
   Device *device = as<Device>(face, &Device::vtbl);
-  if (!device || !validHeapType(heapType))
+  if (!device || !validHeapType(heapType) || count == 0)
     return;
-  const size_t stride = heapIncrement(heapType);
-  for (UINT i = 0; i < count; ++i) {
-    abi::D3D12CpuDescriptorHandle d = dest;
-    abi::D3D12CpuDescriptorHandle s = source;
-    d.ptr += static_cast<size_t>(i) * stride;
-    s.ptr += static_cast<size_t>(i) * stride;
-    Descriptor *to = resolveCpuDescriptor(device, d).entry;
-    Descriptor *from = resolveCpuDescriptor(device, s).entry;
-    if (to && from)
-      *to = *from;
-  }
+  const DescriptorSpan destSpan = resolveDescriptorSpan(device, dest, count);
+  const DescriptorSpan sourceSpan = resolveDescriptorSpan(device, source, count);
+  if (!destSpan.first || !sourceSpan.first)
+    return;
+  for (UINT i = 0; i < count; ++i)
+    destSpan.first[i] = sourceSpan.first[i];
 }
 
 HRESULT OV_STDCALL deviceCreatePipelineState(void *face, const void *desc, const Guid &iid,
@@ -1057,6 +1083,14 @@ HRESULT OV_STDCALL deviceCreatePipelineState(void *face, const void *desc, const
     return E_NOINTERFACE;
   PipelineDescPrefix prefix{};
   std::memcpy(&prefix, desc, sizeof(prefix));
+  if (prefix.rootSignature &&
+      !as<RootSignature>(const_cast<void *>(prefix.rootSignature), &RootSignature::vtbl))
+    return E_INVALIDARG;
+  if ((prefix.rasterizer.fillMode != FillWireframe &&
+       prefix.rasterizer.fillMode != FillSolid) ||
+      prefix.rasterizer.cullMode < CullNone || prefix.rasterizer.cullMode > CullBack ||
+      prefix.depthStencil.depthWriteMask > DepthWriteAll)
+    return E_INVALIDARG;
   auto *pso = new PipelineState();
   pso->state = device->state;
   pso->state.blend = toBlendMode(prefix.blend.target[0]);
@@ -1081,6 +1115,8 @@ HRESULT OV_STDCALL deviceCreateRootSignature(void *face, UINT nodeMask, const vo
   Device *device = as<Device>(face, &Device::vtbl);
   if (!device || nodeMask != 0 || !bytecode || length == 0)
     return E_INVALIDARG;
+  if (length > 16u * 1024u * 1024u)
+    return E_OUTOFMEMORY;
   if (!pageableIid(iid) && !(iid == IID_ID3D12RootSignature))
     return E_NOINTERFACE;
   auto *root = new RootSignature();
@@ -1120,11 +1156,13 @@ HRESULT OV_STDCALL deviceCreateQueryHeap(void *face, const void *desc, const Gui
     return E_INVALIDARG;
   if (!pageableIid(iid) && !(iid == IID_ID3D12QueryHeap))
     return E_NOINTERFACE;
-  HeapDescLite parsed{};
+  QueryHeapDescLite parsed{};
   std::memcpy(&parsed, desc, sizeof(parsed));
+  if (parsed.count == 0 || parsed.nodeMask != 0 || !validQueryHeapType(parsed.type))
+    return E_INVALIDARG;
   auto *heap = new QueryHeap();
   heap->type = parsed.type;
-  heap->count = parsed.sizeInBytes;
+  heap->count = parsed.count;
   heap->face = {&QueryHeap::vtbl, heap};
   heap->keeper.reset(heap);
   *result = &heap->face;
@@ -1141,10 +1179,12 @@ HRESULT OV_STDCALL deviceCreateNativeHeap(void *face, const void *desc, const Gu
     return E_INVALIDARG;
   if (!pageableIid(iid) && !(iid == IID_ID3D12Heap))
     return E_NOINTERFACE;
-  HeapDescLite parsed{};
+  NativeHeapDescLite parsed{};
   std::memcpy(&parsed, desc, sizeof(parsed));
   if (parsed.sizeInBytes == 0 || parsed.sizeInBytes > 16u * 1024u * 1024u)
     return E_OUTOFMEMORY;
+  if (parsed.alignment != 0 && (parsed.alignment & (parsed.alignment - 1)) != 0)
+    return E_INVALIDARG;
   auto *heap = new NativeHeap();
   heap->desc = parsed;
   heap->face = {&NativeHeap::vtbl, heap};
