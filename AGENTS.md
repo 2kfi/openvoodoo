@@ -4,7 +4,7 @@ Instructions for agents working in this repository. Read before editing. This is
 
 ## Purpose
 
-OpenVoodoo is a clean-room compatibility layer with the API surface of dgVoodoo2: DirectDraw, Direct3D 7/8/9, D3D10/11/12 output shims, Glide, INI config, a stable C ABI, a Rust wrapper, and a Windows panel. It builds as C++17 static and shared libraries. It is not dgVoodoo2 and makes no equivalence claim.
+OpenVoodoo is an independent, clean-room compatibility layer for legacy graphics interfaces: DirectDraw, Direct3D 7/8/9/10/11/12 shims, a Glide 2.x-shaped interface, INI configuration, a C ABI, a Rust wrapper, and a Windows Control Panel. It builds as C++17 static and shared libraries. It is not dgVoodoo2 and makes no equivalence claim.
 
 ## Current truth
 
@@ -51,7 +51,7 @@ ctest --test-dir build --output-on-failure
 cd rust && cargo test
 ```
 
-MSVC builds both architectures: x64 with `-A x64` and Win32 with `-A Win32` (or from an x86 `cl.exe` environment). Both architectures build DirectDraw, D3D7/8/9/10/11/12, Glide, both input paths, and the software rasterizer. The Win32 D3D12 shim compiles and exports like the x64 one; no Win32 D3D12 runtime behavior has been exercised on Windows in this tree. Win32 `__stdcall` exports are mapped to undecorated names by `cmake/openvoodoo-x86.def` (MSVC) and `-Wl,--kill-at` (MinGW). CI runs separate `msvc-x64` and `msvc-x86` jobs plus MinGW x64/x86 PE export gates; it uses Ninja with `cl.exe`/`link.exe`, runs all 14 CTest targets on both architectures plus a Rust release build on x64, and claims no Windows runtime or GPU validation. Local evidence in this environment is the MinGW i686 and x86_64 cross builds plus PE export inspection only; MSVC Win32 and Wine execution were not run. Local VS 2022 equivalent:
+MSVC builds both architectures: x64 with `-A x64` and Win32 with `-A Win32` (or from an x86 `cl.exe` environment). Both architectures build DirectDraw, D3D7/8/9/10/11/12, Glide, both input paths, and the software rasterizer. The Win32 D3D12 shim compiles and exports like the x64 one; no Win32 D3D12 runtime behavior has been exercised on Windows in this tree. Win32 `__stdcall` exports are mapped to undecorated names by `cmake/openvoodoo-x86.def` (MSVC) and `-Wl,--kill-at` (MinGW). CI runs separate `msvc-x64` and `msvc-x86` jobs plus MinGW x64/x86 PE export gates; it uses Ninja with `cl.exe`/`link.exe`, runs all 15 CTest targets on x64 and 14 on Win32 (the `d3d12` runtime test is excluded on Win32), plus a Rust release build on x64, and claims no Windows runtime or GPU validation. Local evidence in this environment is the MinGW i686 and x86_64 cross builds plus PE export inspection only; MSVC Win32 and Wine execution were not run. Local VS 2022 equivalent:
 
 ```sh
 cmake -S . -B build-msvc -G "Visual Studio 17 2022" -A x64
@@ -60,7 +60,7 @@ ctest --test-dir build-msvc -C Release --output-on-failure
 
 cmake -S . -B build-msvc-x86 -G "Visual Studio 17 2022" -A Win32
 cmake --build build-msvc-x86 --config Release
-ctest --test-dir build-msvc-x86 -C Release --output-on-failure
+ctest --test-dir build-msvc-x86 -C Release --exclude-regex "^d3d12$" --output-on-failure
 ```
 
 ## Verification

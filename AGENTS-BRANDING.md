@@ -1,4 +1,4 @@
-# AGENTS-brand.md — OpenVoodoo Brand & Visual Identity
+# AGENTS-BRANDING.md — OpenVoodoo Brand & Visual Identity
 
 > Instructions for any AI or human agent designing, implementing, or updating the OpenVoodoo brand. Treat this file as the source of truth for brand work. Product behavior and technical documentation always take priority over visual storytelling.
 
