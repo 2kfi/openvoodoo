@@ -17,7 +17,7 @@ jobs:
             msvc_arch: x64
           - name: x86
             msvc_arch: x86
-    name: Vulkan enabled (${ matrix.name })
+    name: Vulkan enabled (${{ matrix.name }})
     steps:
       - name: Checkout OpenVoodoo
         uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
       - name: Set up MSVC
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: ${ matrix.msvc_arch }
+          arch: ${{ matrix.msvc_arch }}
 
       - name: Build and install pinned headers
         shell: pwsh
