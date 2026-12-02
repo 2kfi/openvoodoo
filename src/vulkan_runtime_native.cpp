@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -219,11 +220,11 @@ public:
         error = "vkEnumeratePhysicalDevices(list) failed: " + resultName(result);
         return statusForResult(result, VulkanRuntimeStatus::DeviceEnumerationFailed);
       }
-      count = written > count ? written : count * 2;
-      if (attempt == 3) {
+      if (attempt == 3 || count > std::numeric_limits<std::uint32_t>::max() / 2) {
         error = "vkEnumeratePhysicalDevices remained VK_INCOMPLETE after retries";
         return VulkanRuntimeStatus::DeviceEnumerationFailed;
       }
+      count = written > count ? written : count * 2;
     }
 
     devices.clear();
@@ -263,21 +264,32 @@ public:
                 ": " + resultName(result);
         return statusForResult(result, VulkanRuntimeStatus::DeviceEnumerationFailed);
       }
-      std::vector<VkExtensionProperties> extensionProperties(extensionCount);
+      std::vector<VkExtensionProperties> extensionProperties;
       if (extensionCount != 0) {
-        std::uint32_t written = extensionCount;
-        result = enumerateDeviceExtensionProperties_(physicalDevice, nullptr, &written,
-                                                     extensionProperties.data());
-        if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
-          error = "vkEnumerateDeviceExtensionProperties(list) failed for " + info.name +
-                  ": " + resultName(result);
-          return statusForResult(result, VulkanRuntimeStatus::DeviceEnumerationFailed);
+        for (unsigned int attempt = 0; attempt != 4; ++attempt) {
+          extensionProperties.resize(extensionCount);
+          std::uint32_t written = extensionCount;
+          result = enumerateDeviceExtensionProperties_(physicalDevice, nullptr, &written,
+                                                       extensionProperties.data());
+          if (result == VK_SUCCESS) {
+            extensionProperties.resize(written);
+            break;
+          }
+          if (result != VK_INCOMPLETE || attempt == 3 ||
+              extensionCount > std::numeric_limits<std::uint32_t>::max() / 2) {
+            error = "vkEnumerateDeviceExtensionProperties(list) failed for " + info.name +
+                    ": " + resultName(result);
+            return statusForResult(result, VulkanRuntimeStatus::DeviceEnumerationFailed);
+          }
+          extensionCount = written > extensionCount ? written : extensionCount * 2;
         }
-        extensionProperties.resize(written);
       }
       info.extensions.reserve(extensionProperties.size());
-      for (const auto &extension : extensionProperties)
+      for (const auto &extension : extensionProperties) {
         info.extensions.emplace_back(extension.extensionName);
+        if (std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0)
+          info.swapchainExtension = true;
+      }
 
       VkPhysicalDeviceFeatures features{};
       getPhysicalDeviceFeatures_(physicalDevice, &features);
