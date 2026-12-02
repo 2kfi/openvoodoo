@@ -89,17 +89,16 @@ const char *vulkanDeviceTypeName(VulkanDeviceType type) noexcept {
 
 namespace detail {
 
-void cleanupVulkanProvider(VulkanProvider &provider, VulkanRuntimeInfo &info) noexcept {
+void cleanupVulkanProvider(VulkanProvider &provider, VulkanRuntimeInfo &info,
+                           bool loaderLoadAttempted) noexcept {
   if (info.instanceCreated) {
     provider.destroyInstance();
     info.instanceCreated = false;
   }
-  // unload() is also called after an unsuccessful load attempt so providers
-  // can release a partially opened module or reset partially resolved symbols.
-  if (info.loaderLoadAttempted)
+  // A failed load can still own a partially opened module or resolved symbols.
+  if (loaderLoadAttempted || info.loaderLoaded)
     provider.unload();
   info.loaderLoaded = false;
-  info.loaderLoadAttempted = false;
 }
 
 void selectVulkanDevice(VulkanRuntimeInfo &info, const VulkanRuntimeOptions &options) {
@@ -206,8 +205,9 @@ void selectVulkanDevice(VulkanRuntimeInfo &info, const VulkanRuntimeOptions &opt
 VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
                                  const VulkanRuntimeOptions &options) {
   VulkanRuntimeInfo info;
+  bool loaderLoadAttempted = false;
   try {
-    info.loaderLoadAttempted = true;
+    loaderLoadAttempted = true;
     const VulkanRuntimeStatus loadStatus =
         provider.load(info.loaderName, info.loaderApiVersion, info.error);
     if (loadStatus != VulkanRuntimeStatus::Ok) {
@@ -215,7 +215,7 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
       if (info.error.empty())
         info.error = "Vulkan loader initialization failed";
       info.diagnostics.push_back("Loader initialization failed: " + info.error);
-      cleanupVulkanProvider(provider, info);
+      cleanupVulkanProvider(provider, info, loaderLoadAttempted);
       return info;
     }
 
@@ -229,7 +229,7 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
       info.error = "Vulkan loader API " + vulkanVersionString(info.loaderApiVersion) +
                    " is below required " + vulkanVersionString(options.minimumApiVersion);
       info.diagnostics.push_back(info.error);
-      cleanupVulkanProvider(provider, info);
+      cleanupVulkanProvider(provider, info, loaderLoadAttempted);
       return info;
     }
 
@@ -240,7 +240,7 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
       if (info.error.empty())
         info.error = "Vulkan instance creation failed";
       info.diagnostics.push_back("Instance creation failed: " + info.error);
-      cleanupVulkanProvider(provider, info);
+      cleanupVulkanProvider(provider, info, loaderLoadAttempted);
       return info;
     }
 
@@ -254,7 +254,7 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
       if (info.error.empty())
         info.error = "Physical-device enumeration failed";
       info.diagnostics.push_back("Device enumeration failed: " + info.error);
-      cleanupVulkanProvider(provider, info);
+      cleanupVulkanProvider(provider, info, loaderLoadAttempted);
       return info;
     }
 
@@ -262,7 +262,7 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
       info.status = VulkanRuntimeStatus::NoPhysicalDevices;
       info.error = "The Vulkan implementation reported no physical devices";
       info.diagnostics.push_back(info.error);
-      cleanupVulkanProvider(provider, info);
+      cleanupVulkanProvider(provider, info, loaderLoadAttempted);
       return info;
     }
 
@@ -270,7 +270,7 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
                                " Vulkan physical device(s)");
     selectVulkanDevice(info, options);
     if (!info.selectedDeviceIndex) {
-      cleanupVulkanProvider(provider, info);
+      cleanupVulkanProvider(provider, info, loaderLoadAttempted);
       return info;
     }
 
@@ -286,7 +286,7 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
       info.diagnostics.push_back(info.error);
     } catch (...) {
     }
-    cleanupVulkanProvider(provider, info);
+    cleanupVulkanProvider(provider, info, loaderLoadAttempted);
     return info;
   } catch (const std::exception &exception) {
     info.status = VulkanRuntimeStatus::LoaderInitializationFailed;
@@ -295,12 +295,12 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
       info.diagnostics.push_back(info.error);
     } catch (...) {
     }
-    cleanupVulkanProvider(provider, info);
+    cleanupVulkanProvider(provider, info, loaderLoadAttempted);
     return info;
   } catch (...) {
     info.status = VulkanRuntimeStatus::LoaderInitializationFailed;
     info.error = "Unknown exception during Vulkan discovery";
-    cleanupVulkanProvider(provider, info);
+    cleanupVulkanProvider(provider, info, loaderLoadAttempted);
     return info;
   }
 }
