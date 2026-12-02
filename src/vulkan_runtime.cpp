@@ -145,10 +145,42 @@ void selectVulkanDevice(VulkanRuntimeInfo &info, const VulkanRuntimeOptions &opt
   // Sort independently of driver enumeration order. Device type is only a
   // preference; it is never inferred from the product name or used to claim
   // that an implementation is hardware accelerated.
-  std::stable_sort(info.devices.begin(), info.devices.end(),
-                   [](const VulkanDeviceInfo &left, const VulkanDeviceInfo &right) {
-    return std::make_tuple(deviceTypeRank(left.type), left.vendorId, left.deviceId, left.name) <
-           std::make_tuple(deviceTypeRank(right.type), right.vendorId, right.deviceId, right.name);
+  for (auto &device : info.devices)
+    std::sort(device.extensions.begin(), device.extensions.end());
+
+  std::sort(info.devices.begin(), info.devices.end(),
+            [](const VulkanDeviceInfo &left, const VulkanDeviceInfo &right) {
+    const auto leftIdentity =
+        std::make_tuple(deviceTypeRank(left.type), left.vendorId, left.deviceId, left.name);
+    const auto rightIdentity =
+        std::make_tuple(deviceTypeRank(right.type), right.vendorId, right.deviceId, right.name);
+    if (leftIdentity != rightIdentity)
+      return leftIdentity < rightIdentity;
+
+    // Prefer the newer API revision when otherwise-identical adapters are
+    // exposed by multiple ICDs. Remaining fields form a deterministic tie-break.
+    if (left.apiVersion.major != right.apiVersion.major)
+      return left.apiVersion.major > right.apiVersion.major;
+    if (left.apiVersion.minor != right.apiVersion.minor)
+      return left.apiVersion.minor > right.apiVersion.minor;
+    if (left.apiVersion.patch != right.apiVersion.patch)
+      return left.apiVersion.patch > right.apiVersion.patch;
+
+    const auto leftCapabilities = std::make_tuple(
+        left.suitable, left.hasGraphicsQueue, left.swapchainExtension,
+        left.features.geometryShader, left.features.tessellationShader,
+        left.features.samplerAnisotropy, left.features.independentBlend,
+        left.features.fillModeNonSolid, left.features.shaderInt64,
+        left.driverVersion, left.graphicsQueueFamilyIndex);
+    const auto rightCapabilities = std::make_tuple(
+        right.suitable, right.hasGraphicsQueue, right.swapchainExtension,
+        right.features.geometryShader, right.features.tessellationShader,
+        right.features.samplerAnisotropy, right.features.independentBlend,
+        right.features.fillModeNonSolid, right.features.shaderInt64,
+        right.driverVersion, right.graphicsQueueFamilyIndex);
+    if (leftCapabilities != rightCapabilities)
+      return leftCapabilities > rightCapabilities;
+    return left.extensions < right.extensions;
   });
 
   info.selectedDeviceIndex.reset();
