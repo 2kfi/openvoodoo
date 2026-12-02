@@ -215,8 +215,10 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
     info.instanceCreated = true;
     info.diagnostics.push_back("Vulkan instance created for device discovery");
 
-    if (provider.enumerateDevices(info.devices, info.error) != VulkanRuntimeStatus::Ok) {
-      info.status = VulkanRuntimeStatus::DeviceEnumerationFailed;
+    const VulkanRuntimeStatus enumerationStatus =
+        provider.enumerateDevices(info.devices, info.error);
+    if (enumerationStatus != VulkanRuntimeStatus::Ok) {
+      info.status = enumerationStatus;
       if (info.error.empty())
         info.error = "Physical-device enumeration failed";
       info.diagnostics.push_back("Device enumeration failed: " + info.error);
