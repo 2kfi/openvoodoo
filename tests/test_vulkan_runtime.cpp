@@ -141,6 +141,14 @@ void testMissingLoaderAndInitializationFailure() {
   CHECK(instanceFailure.status == ov::VulkanRuntimeStatus::IncompatibleImplementation);
   CHECK(incompatible.destroyCalls == 0);
   CHECK(incompatible.unloadCalls == 1);
+
+  FakeProvider oldLoader;
+  ov::VulkanRuntimeOptions newerApi;
+  newerApi.minimumApiVersion = {1, 4, 0};
+  const auto incompatibleLoader = ov::detail::discoverVulkan(oldLoader, newerApi);
+  CHECK(incompatibleLoader.status == ov::VulkanRuntimeStatus::IncompatibleImplementation);
+  CHECK(oldLoader.instanceCalls == 0);
+  CHECK(oldLoader.unloadCalls == 1);
 }
 
 void testEnumerationFailureAndPartialCleanup() {
