@@ -28,8 +28,19 @@ bool validSurfaceDimensions(int width, int height, PixelFormat format) {
 bool validRenderTargetDimensions(int width, int height, PixelFormat format) {
   if (!validSurfaceDimensions(width, height, format))
     return false;
+
+  const size_t maxSize = std::numeric_limits<size_t>::max();
   const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
-  return pixels <= std::numeric_limits<size_t>::max() / sizeof(float);
+  if (pixels > maxSize / sizeof(float))
+    return false;
+
+  // Initialization allocates a back surface, a front surface, and one float
+  // depth value per pixel. Check their combined addressable size, not just
+  // each individual allocation: individually representable allocations can
+  // still overflow the process-wide size_t budget when summed.
+  const size_t depthBytes = pixels * sizeof(float);
+  const size_t surfaceBytes = pixels * bytesPerPixel(format);
+  return surfaceBytes <= (maxSize - depthBytes) / 2;
 }
 
 bool isFullSurfaceRect(const Rect &rect, int width, int height) {
