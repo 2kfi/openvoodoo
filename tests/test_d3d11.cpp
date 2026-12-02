@@ -456,13 +456,18 @@ void testInjectedVulkanResourcesAndState() {
   assertVtable(rtv, 9);
   std::fprintf(stderr, "  d3d11: rtv vtable ok\n");
   assert(method<Query>(rtv, 0)(rtv, A::IID_ID3D11RenderTargetView, &other) == ov::S_OK);
-  assert(method<CreateView>(device, 7)(device, texture, nullptr, &srv) == ov::S_OK);
-  // (moved above)
+  std::fprintf(stderr, "  d3d11: rtv queried\n");
   assert(other == rtv);
   assert(method<Ref>(other, 2)(other) == 1);
+  std::fprintf(stderr, "  d3d11: rtv ref ok\n");
   assert(method<Query>(rtv, 0)(rtv, A::IID_ID3D11DepthStencilView, &other) == ov::E_NOINTERFACE);
+  std::fprintf(stderr, "  d3d11: rtv nointerface ok\n");
+  std::fprintf(stderr, "  d3d11: creating srv\n");
+  assert(method<CreateView>(device, 7)(device, texture, nullptr, &srv) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: srv created\n");
   assert(method<Query>(srv, 0)(srv, A::IID_ID3D11ShaderResourceView, &other) == ov::S_OK);
   assert(method<Ref>(other, 2)(other) == 1);
+  std::fprintf(stderr, "  d3d11: srv queried\n");
 
   A::Texture2DDesc depthDesc = textureDesc;
   depthDesc.bindFlags = 0x40; // D3D11_BIND_DEPTH_STENCIL
