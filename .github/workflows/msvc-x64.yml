@@ -180,3 +180,49 @@ jobs:
 
       - name: Evidence scope
         run: echo "Compile/link/test/export evidence only; no Windows runtime or GPU/WSI validation."
+  vulkan-enabled:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64
+            msvc_arch: x64
+          - name: x86
+            msvc_arch: x86
+    name: Vulkan enabled (${{ matrix.name }})
+    steps:
+      - name: Checkout OpenVoodoo
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned Khronos Vulkan-Headers
+        uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: v1.3.290
+          path: external/Vulkan-Headers
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc_arch }}
+
+      - name: Build and install pinned headers
+        shell: pwsh
+        run: |
+          cmake -S external/Vulkan-Headers -B build/vulkan-headers -DVULKAN_HEADERS_ENABLE_TESTS=OFF -DVULKAN_HEADERS_ENABLE_INSTALL=ON
+          cmake --install build/vulkan-headers --prefix "$env:GITHUB_WORKSPACE/vulkan-deps"
+
+      - name: Configure Vulkan-enabled OpenVoodoo
+        shell: pwsh
+        run: |
+          cmake -S . -B build-vulkan -G Ninja -DCMAKE_CXX_COMPILER=cl.exe -DCMAKE_BUILD_TYPE=Release -DOV_ENABLE_VULKAN=ON -DCMAKE_PREFIX_PATH="$env:GITHUB_WORKSPACE/vulkan-deps"
+
+      - name: Build
+        run: cmake --build build-vulkan --parallel
+
+      - name: Run GPU-independent Vulkan runtime tests
+        run: ctest --test-dir build-vulkan -R "^vulkan_runtime$" --no-tests=error --output-on-failure
+
+      - name: Evidence scope
+        run: echo "Compile and mocked discovery tests only; no Vulkan loader, ICD, GPU, WSI, rendering or presentation execution is claimed."
