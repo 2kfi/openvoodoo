@@ -164,6 +164,36 @@ bool isBlack(const ov::Color &color) {
   return color.r < 50 && color.g < 50 && color.b < 50;
 }
 
+class LegacyBackendStub final : public ov::Backend {
+public:
+  ov::BackendKind kind() const override { return ov::BackendKind::Software; }
+  ov::Status initialize(const ov::BackendDesc &) override { return ov::Status::Ok; }
+  bool available() const override { return true; }
+  const char *unavailableReason() const override { return nullptr; }
+  ov::Status createTexture(int, int, ov::PixelFormat, const void *, ov::u64 *) override {
+    return ov::Status::Unsupported;
+  }
+  ov::Status updateTexture(ov::u64, int, int, const void *) override {
+    return ov::Status::Unsupported;
+  }
+  ov::Status createBuffer(const void *, size_t, ov::u64 *) override {
+    return ov::Status::Unsupported;
+  }
+  ov::Status updateBuffer(ov::u64, const void *, size_t) override {
+    return ov::Status::Unsupported;
+  }
+  ov::Status destroyResource(ov::u64) override { return ov::Status::Unsupported; }
+  ov::Status saveState(ov::BackendState *) const override { return ov::Status::Unsupported; }
+  ov::Status restoreState(const ov::BackendState &) override { return ov::Status::Unsupported; }
+  ov::Status clear(const ov::Color &, float) override { return ov::Status::Unsupported; }
+  ov::Status draw(ov::BackendPrimitive, const ov::BackendVertex *, size_t, ov::u64,
+                  const ov::u32 *, size_t) override {
+    return ov::Status::Unsupported;
+  }
+  ov::Status present() override { return ov::Status::Ok; }
+  ov::Surface *frontSurface() override { return nullptr; }
+};
+
 void resetFrame(ov::Backend &backend) {
   CHECK(backend.clear(ov::makeColor(0xff000000), 1.0f) == ov::Status::Ok);
 }
@@ -212,6 +242,150 @@ void testFactory() {
   auto bestWithoutOutParams = ov::createBestBackend(nullptr, nullptr);
   CHECK(bestWithoutOutParams != nullptr);
   CHECK(bestWithoutOutParams->kind() == ov::BackendKind::Software);
+}
+
+void testBackendContractDefaults() {
+  LegacyBackendStub legacy;
+  const ov::BackendCapabilities caps = legacy.capabilities();
+  CHECK(!caps.hardwareAcceleration);
+  CHECK(!caps.windowPresentation);
+  CHECK(!caps.offscreenRendering);
+  CHECK(!caps.depthBuffer);
+  CHECK(!caps.stencilBuffer);
+  CHECK(!caps.textureSampling);
+  CHECK(!caps.renderTargets);
+  CHECK(!caps.readback);
+  CHECK(caps.maxTextureWidth == 0);
+  CHECK(caps.maxTextureHeight == 0);
+  CHECK(caps.maxSamples == 0);
+
+  const ov::BackendDesc desc{16, 16, ov::PixelFormat::ARGB8888};
+  CHECK(legacy.initialize(desc) == ov::Status::Ok);
+  ov::Backend &backend = legacy;
+  CHECK(backend.initialize(desc, ov::BackendWindowDesc{}, ov::BackendPresentationConfig{}) ==
+        ov::Status::Ok);
+  ov::BackendWindowDesc window;
+  window.nativeWindowHandle = 1;
+  CHECK(backend.initialize(desc, window, ov::BackendPresentationConfig{}) ==
+        ov::Status::Unsupported);
+  CHECK(backend.resize(32, 32) == ov::Status::Unsupported);
+
+  ov::u8 pixel[4]{};
+  ov::BackendReadbackDesc request;
+  request.rect = {0, 0, 1, 1};
+  request.destination = pixel;
+  request.destinationSize = sizeof(pixel);
+  CHECK(backend.readback(request) == ov::Status::Unsupported);
+}
+
+void testSoftwareCapabilitiesAndResize() {
+  auto backend = ov::createBackend(ov::BackendKind::Software);
+  CHECK(backend != nullptr);
+  if (!backend)
+    return;
+
+  const ov::BackendCapabilities caps = backend->capabilities();
+  CHECK(!caps.hardwareAcceleration);
+  CHECK(!caps.windowPresentation);
+  CHECK(caps.offscreenRendering);
+  CHECK(caps.depthBuffer);
+  CHECK(!caps.stencilBuffer);
+  CHECK(caps.textureSampling);
+  CHECK(!caps.renderTargets);
+  CHECK(caps.readback);
+  CHECK(caps.maxTextureWidth > 0);
+  CHECK(caps.maxTextureHeight > 0);
+  CHECK(caps.maxSamples == 1);
+
+  CHECK(backend->initialize({8, 6, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
+  ov::Surface *front = backend->frontSurface();
+  CHECK(front != nullptr);
+  if (!front)
+    return;
+  CHECK(front->width() == 8 && front->height() == 6);
+
+  CHECK(backend->resize(0, 6) == ov::Status::InvalidArgument);
+  CHECK(backend->resize(8, -1) == ov::Status::InvalidArgument);
+  CHECK(front->width() == 8 && front->height() == 6);
+
+  const ov::BackendVertex triangle[] = {makeVertex(-1, -1, 0, 0xff00ff00),
+                                        makeVertex(1, -1, 0, 0xff00ff00),
+                                        makeVertex(0, 1, 0, 0xff00ff00)};
+  ov::u64 texture = 0;
+  const ov::u32 texels[4] = {0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff};
+  CHECK(backend->createTexture(2, 2, ov::PixelFormat::ARGB8888, texels, &texture) ==
+        ov::Status::Ok);
+  ov::BackendState state = drawState();
+  state.viewport = {0, 0, 8, 6};
+  state.scissor = state.viewport;
+  state.texture = texture;
+  CHECK(backend->restoreState(state) == ov::Status::Ok);
+
+  CHECK(backend->resize(16, 12) == ov::Status::Ok);
+  CHECK(front->width() == 16 && front->height() == 12);
+  ov::BackendState resizedState{};
+  CHECK(backend->saveState(&resizedState) == ov::Status::Ok);
+  CHECK(sameRect(resizedState.viewport, {0, 0, 16, 12}));
+  CHECK(sameRect(resizedState.scissor, {0, 0, 16, 12}));
+  CHECK(backend->updateTexture(texture, 2, 2, texels) == ov::Status::Ok);
+
+  CHECK(backend->clear(ov::makeColor(0xff00ff00), 1.0f) == ov::Status::Ok);
+  CHECK(backend->draw(ov::BackendPrimitive::TriangleList, triangle, 3) == ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+  CHECK(isGreen(front->get(8, 6)));
+  CHECK(backend->resize(16, 12) == ov::Status::Ok); // No-op resize is valid.
+  CHECK(front->width() == 16 && front->height() == 12);
+  CHECK(backend->destroyResource(texture) == ov::Status::Ok);
+}
+
+void testSoftwareReadback() {
+  auto backend = ov::createBackend(ov::BackendKind::Software);
+  CHECK(backend != nullptr);
+  if (!backend)
+    return;
+  CHECK(backend->initialize({4, 4, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
+  CHECK(backend->clear(ov::makeColor(0xffff0000), 1.0f) == ov::Status::Ok);
+  CHECK(backend->present() == ov::Status::Ok);
+
+  ov::u8 pixels[16]{};
+  ov::BackendReadbackDesc request;
+  request.rect = {1, 1, 3, 3};
+  request.format = ov::PixelFormat::ARGB8888;
+  request.destination = pixels;
+  request.destinationSize = sizeof(pixels);
+  CHECK(backend->readback(request) == ov::Status::Ok);
+  for (size_t i = 0; i < sizeof(pixels); i += 4) {
+    CHECK(pixels[i] == 0);
+    CHECK(pixels[i + 1] == 0);
+    CHECK(pixels[i + 2] == 255);
+    CHECK(pixels[i + 3] == 255);
+  }
+
+  ov::u8 luminance[4]{};
+  request.format = ov::PixelFormat::L8;
+  request.destination = luminance;
+  request.destinationSize = sizeof(luminance);
+  CHECK(backend->readback(request) == ov::Status::Ok);
+  for (ov::u8 value : luminance)
+    CHECK(value == 54);
+
+  request.rect = {-1, 0, 1, 1};
+  CHECK(backend->readback(request) == ov::Status::InvalidArgument);
+  request.rect = {0, 0, 5, 1};
+  CHECK(backend->readback(request) == ov::Status::InvalidArgument);
+  request.rect = {2, 2, 2, 3};
+  CHECK(backend->readback(request) == ov::Status::InvalidArgument);
+  request.rect = {0, 0, 1, 1};
+  request.destination = nullptr;
+  CHECK(backend->readback(request) == ov::Status::InvalidArgument);
+  request.destination = luminance;
+  request.destinationSize = 0;
+  CHECK(backend->readback(request) == ov::Status::InvalidArgument);
+  request.destinationSize = sizeof(luminance);
+  request.format = static_cast<ov::PixelFormat>(99);
+  CHECK(backend->readback(request) == ov::Status::InvalidArgument);
+  request.format = ov::PixelFormat::PAL8;
+  CHECK(backend->readback(request) == ov::Status::Unsupported);
 }
 
 void testStateRoundTrip() {
@@ -574,6 +748,9 @@ void testDxvkOptionalNonRegularFile() {
 
 int main() {
   testFactory();
+  testBackendContractDefaults();
+  testSoftwareCapabilitiesAndResize();
+  testSoftwareReadback();
   testDxvkValidation();
   testDxvkOptionalNonRegularFile();
   testStateRoundTrip();
