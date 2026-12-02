@@ -102,8 +102,13 @@ public:
       return VulkanRuntimeStatus::LoaderMissing;
     }
 
+#if defined(_WIN32)
     getInstanceProcAddr_ = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-        getSymbol("vkGetInstanceProcAddr"));
+        module_ ? GetProcAddress(module_, "vkGetInstanceProcAddr") : nullptr);
+#else
+    getInstanceProcAddr_ = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+        module_ ? dlsym(module_, "vkGetInstanceProcAddr") : nullptr);
+#endif
     if (!getInstanceProcAddr_) {
       error = "Vulkan loader is missing vkGetInstanceProcAddr";
       unload();
@@ -333,14 +338,6 @@ public:
   }
 
 private:
-  void *getSymbol(const char *name) const noexcept {
-#if defined(_WIN32)
-    return module_ ? reinterpret_cast<void *>(GetProcAddress(module_, name)) : nullptr;
-#else
-    return module_ ? dlsym(module_, name) : nullptr;
-#endif
-  }
-
   template <typename T> T resolveInstance(const char *name) const noexcept {
     return instance_ && getInstanceProcAddr_
                ? reinterpret_cast<T>(getInstanceProcAddr_(instance_, name))
