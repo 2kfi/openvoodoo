@@ -431,6 +431,7 @@ void testInjectedVulkanResourcesAndState() {
   assert(readBack.byteWidth == bufferDesc.byteWidth);
   std::fprintf(stderr, "  d3d11: buffer created\n");
   assertVtable(vertexBuffer, 11);
+  std::fprintf(stderr, "  d3d11: buffer vtable ok\n");
 
   A::Texture2DDesc textureDesc{};
   textureDesc.width = 32;
@@ -441,7 +442,9 @@ void testInjectedVulkanResourcesAndState() {
   textureDesc.sampleDesc.count = 1;
   textureDesc.bindFlags = A::D3D11_BIND_RENDER_TARGET | A::D3D11_BIND_SHADER_RESOURCE;
   void *texture = nullptr;
+  std::fprintf(stderr, "  d3d11: creating texture\n");
   assert(method<CreateTexture>(device, 5)(device, &textureDesc, nullptr, &texture) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: texture created\n");
   assert(g_fake->createTextureCalls == 1);
   assertVtable(texture, 11);
   void *rtv = nullptr;
