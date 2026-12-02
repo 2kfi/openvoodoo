@@ -179,17 +179,37 @@ jobs:
             artifacts/CHECKSUMS.sha256
           name: OpenVoodoo ${{ github.ref_name }}
           body: |
-            ## OpenVoodoo ${{ github.ref_name }} — Initial Clean-Room Legacy Graphics Compatibility Release
-
-            OpenVoodoo is an open compatibility layer for legacy graphics APIs (DirectDraw 1-7, Direct3D 7/8/9, D3D10/11/12 output shims, Glide 2/3, C ABI, Rust wrapper, and Win32 panel).
-
-            ### Included Release Payloads
-            - **`openvoodoo-linux-x64.tar.gz`**: Linux shared library (`libopenvoodoo.so`) and static core library (`libov_core.a`).
-            - **`openvoodoo-windows-x64.zip`**: Windows MSVC x64 binaries and matching game-local API proxy DLL copies.
-            - **`openvoodoo-windows-x86.zip`**: Windows MSVC Win32 binaries and matching proxy DLL copies for 32-bit games. Match DLL bitness to the game executable, not the OS. See `docs/WINDOWS_INSTALL.md` for deployment limits.
-            - **`PROVENANCE.txt`**: Full source commit hash, workflow run ID, and build metadata.
-            - **`CHECKSUMS.sha256`**: SHA-256 integrity checksums for all release assets.
-
-            *Disclaimer: Not affiliated with or endorsed by dgVoodoo2. Provided under the MIT License.*
+            ## OpenVoodoo ${{ github.ref_name }} — Backend Foundation & Vulkan Discovery
+            
+            This release strengthens the shared renderer contract and introduces OpenVoodoo's first native Vulkan runtime foundation.
+            
+            ### Highlights
+            
+            - Adds optional backend capability reporting, window/presentation descriptors, resize, and readback contracts.
+            - Adds dynamic Vulkan loader integration, instance creation, physical-device enumeration, feature inspection, deterministic device selection, and diagnostics.
+            - Hardens software render-target allocation validation.
+            - Adds Vulkan-enabled x86/x64 build and mocked discovery test coverage.
+            
+            ### Compatibility and limitations
+            
+            - Software remains the only working, selectable rendering backend.
+            - Vulkan support is **device discovery only**: no logical device, window surface, swapchain, graphics pipeline, rendering, or frame presentation is implemented.
+            - DirectDraw, Direct3D, and Glide coverage remains partial. Consult the Feature Matrix for per-method status.
+            - Direct3D 10/11/12 are partial shims; D3D12 command/resource/synchronization objects are CPU-side representations.
+            - The OpenGL input translator is opt-in and requires a host-created compatibility-profile context.
+            - DXVK is a separate upstream project and is not loaded as an OpenVoodoo backend.
+            
+            ### Assets
+            
+            - `openvoodoo-linux-x64.tar.gz` — Linux x64 shared and static libraries.
+            - `openvoodoo-windows-x64.zip` — Windows x64 library, Control Panel, and game-local API DLL aliases.
+            - `openvoodoo-windows-x86.zip` — Windows Win32 library, Control Panel, and game-local API DLL aliases (this workflow omits `d3d12.dll` from the Win32 package).
+            - `PROVENANCE.txt` and `CHECKSUMS.sha256` — build provenance and SHA-256 checksums.
+            
+            Match DLL architecture to the game executable, back up existing game-local files, and never replace Windows system DLLs.
+            
+            See [Coverage](https://github.com/2kfi/openvoodoo/blob/master/docs/COVERAGE.md), [Feature Matrix](https://github.com/2kfi/openvoodoo/blob/master/docs/FEATURE_MATRIX.md), [Windows installation](https://github.com/2kfi/openvoodoo/blob/master/docs/WINDOWS_INSTALL.md), and [Vulkan runtime](https://github.com/2kfi/openvoodoo/blob/master/docs/VULKAN_RUNTIME.md).
+            
+            OpenVoodoo is not dgVoodoo2, makes no equivalence claim, and is not affiliated with or endorsed by it. Distributed under the MIT License.
           draft: false
           prerelease: false

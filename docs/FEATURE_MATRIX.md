@@ -1,5 +1,5 @@
 # Feature Matrix
-This matrix is a source-and-ABI inventory of the clean-room compatibility layer in this tree. It records what the tree actually implements, not parity with dgVoodoo2. Every vtable slot assigned by the source and every declared creation/Glide/C ABI/Rust entry point has one row. All shims are merged: DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, plus D3D10/11/12, Glide and the app corpus. The earlier Vulkan renderer prototype merged at `ae0236e` is not built; the optional runtime foundation added here performs physical-device discovery only. Rows were carried through those merges; placeholder getters and fixed-value methods were re-scored in this docs-only pass. Evidence entries such as `src/ddraw.cpp:209` `drawQuery` are approximate historical pointers from earlier snapshots, not exact or reproducible line numbers; use the function names and status notes, and check the current source before relying on a line.
+This matrix is a source-and-ABI inventory of the clean-room compatibility layer in this tree. It records what the tree actually implements, not parity with dgVoodoo2. Every vtable slot assigned by the source and every declared creation/Glide/C ABI/Rust entry point has one row. All shims are merged: DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, plus D3D10/11/12, Glide and the app corpus. The earlier Vulkan renderer prototype merged at `ae0236e` has been retired. The separate optional runtime added later performs physical-device discovery only; it does not provide rendering or presentation. Rows were carried through those merges; placeholder getters and fixed-value methods were re-scored in this docs-only pass. Evidence entries such as `src/ddraw.cpp:209` `drawQuery` are approximate historical pointers from earlier snapshots, not exact or reproducible line numbers; use the function names and status notes, and check the current source before relying on a line.
 Status meanings:
 | Status | Meaning |
 | --- | --- |
@@ -1649,7 +1649,7 @@ All 29 ov_* declarations in include/ov/ov.h are implemented in src/api.cpp.
 ### Exports
 | API/interface | Method/slot | Status | Evidence | Gap note |
 | --- | --- | --- | --- | --- |
-| C ABI | `ov_version` | Implemented | `src/api.cpp:58` `ov_version` | Returns static 0.1.0 version string |
+| C ABI | `ov_version` | Implemented | `src/api.cpp:58` `ov_version` | Returns static 0.2.0 version string |
 | C ABI | `ov_surface_create` | Implemented | `src/api.cpp:60` `ov_surface_create` | Creates a software surface for supported formats |
 | C ABI | `ov_surface_destroy` | Implemented | `src/api.cpp:69` `ov_surface_destroy` | Frees a shim surface |
 | C ABI | `ov_surface_width` | Implemented | `src/api.cpp:71` `ov_surface_width` | Returns stored width |

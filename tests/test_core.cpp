@@ -328,7 +328,7 @@ void testCapi() {
 }
 
 void testCapiBreadth() {
-  CHECK(std::strcmp(ov_version(), "0.1.0") == 0);
+  CHECK(std::strcmp(ov_version(), "0.2.0") == 0);
 
   OVSurface *sized = ov_surface_create(7, 5, OV_FORMAT_ARGB8888);
   CHECK(sized != nullptr);

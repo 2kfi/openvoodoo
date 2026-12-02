@@ -80,8 +80,10 @@ Additional interfaces created by this shim follow the same rule:
   It rejects software, unavailable and absent backends with `E_FAIL`, and an
   invalid surface with `E_INVALIDARG`. `Backend::present` is called only after
   initializing and uploading a texture to that backend. No swapchain, DXGI
-  surface or WSI target is created, and no GPU-timeline result is claimed;
-  the Vulkan backend's present is an offscreen image copy.
+  surface or WSI target is created, and no GPU-timeline result is claimed. The
+  production factory cannot supply a Vulkan backend; tests that exercise this
+  helper's Vulkan-kind routing inject a fake backend and do not render or present
+  through Vulkan.
 
 ## Explicitly unsupported
 
@@ -132,9 +134,10 @@ matrix).
 - Tests exercise the real factory directly. Backend state round-trip, resource
   upload/destroy and present routing use a `FakeBackend` constructed by the
   test: `presentSurface` accepts `Backend *`, so no factory override or source
-  injection hook is needed. Real Vulkan present is exercised only when a Vulkan
-  ICD is available; otherwise the test prints a skip reason. A software ICD
-  (SwiftShader) is not a hardware GPU.
+  injection hook is needed. The optional Vulkan runtime performs device
+  discovery only; even when a Vulkan ICD is installed, it does not create the
+  logical device or rendering backend required for a real Vulkan present. The
+  Vulkan-kind present test is fake-backend routing coverage, not GPU execution.
 
 ## Tests
 
@@ -144,8 +147,8 @@ draw, whole-resource copy and byte-range copy), backend state round-trip and
 texture/buffer upload/destroy through a directly constructed `FakeBackend`, real
 factory fallback, present path selection (software, unavailable and absent
 backends rejected with the reported kind corrected, invalid surface rejected,
-Vulkan accepted via direct injection, real Vulkan path conditional with a printed
-skip reason), device private-data slots 3-5 (byte copy, size query, short buffer,
+Vulkan-kind routing accepted only through direct fake-backend injection; the
+production factory returns no Vulkan backend), device private-data slots 3-5 (byte copy, size query, short buffer,
 clear, absent tag, invalid combinations, interface refcounts and release on
 device destruction) with slot 6 asserted to remain a stub, unmangled export
 lookup, SDK-derived root/wiring checks for

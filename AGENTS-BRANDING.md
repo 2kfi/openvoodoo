@@ -1,4 +1,4 @@
-# AGENTS-brand.md — OpenVoodoo Brand & Visual Identity
+# AGENTS-BRANDING.md — OpenVoodoo Brand & Visual Identity
 
 > Instructions for any AI or human agent designing, implementing, or updating the OpenVoodoo brand. Treat this file as the source of truth for brand work. Product behavior and technical documentation always take priority over visual storytelling.
 
@@ -16,7 +16,7 @@ The result should look credible on a GitHub repository, in technical documentati
 
 ## 2. Product truth — do not invent capabilities
 
-OpenVoodoo is a small, clean-room compatibility layer with an API surface that includes DirectDraw, Direct3D 7/8/9, D3D 10/11/12 output shims, and Glide 2.x/3.x. The repository describes a C++17 static/shared library, a stable C ABI, a Rust wrapper, a software reference backend, and a runtime-loaded Vulkan backend with software fallback. It also contains a Windows-first profile editor.
+OpenVoodoo is a small, clean-room compatibility layer with an API surface that includes DirectDraw, Direct3D 7/8/9, D3D 10/11/12 output shims, and a Glide 2.x-shaped interface. The repository describes a C++17 static/shared library, a stable C ABI, a Rust wrapper, a software reference backend, and an optional runtime-loaded Vulkan device-discovery layer. Vulkan rendering is not yet available. It also contains a Windows-first profile editor.
 
 These are **repository-level summaries**, not permission to imply that every API, feature, game, driver, or rendering path is fully implemented or validated. Before putting a technical claim in a logo lockup, website, README hero, screenshot, or promotional graphic, check the current source of truth:
 

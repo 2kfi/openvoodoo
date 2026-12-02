@@ -9,7 +9,7 @@ std::unique_ptr<Backend> createBackend(BackendKind kind) {
   case BackendKind::Software:
     return createSoftwareBackend();
   case BackendKind::Vulkan:
-    // Legacy enum value: the in-tree Vulkan runtime is no longer built.
+    // Device discovery is provided by VulkanRuntime; no Vulkan rendering backend is implemented.
     return nullptr;
   }
   return nullptr;

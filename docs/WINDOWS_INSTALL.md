@@ -34,7 +34,7 @@ The build directory and install prefix contain:
 | d3d11.dll | D3D11 device creation exports |
 | d3d12.dll | D3D12 device/debug creation exports (built for both architectures) |
 | glide2x.dll | Glide 2.x exports |
-| glide3x.dll | Glide 3.x exports |
+| glide3x.dll | Compatibility alias; same Glide 2.x-shaped export set |
 
 The aliases contain the same exported symbol set as openvoodoo.dll for the
 selected architecture. Win32 `d3d12.dll` compiles, links and exports like the

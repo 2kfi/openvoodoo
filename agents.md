@@ -1,90 +1,100 @@
-# What OpenVoodoo Misses for AI Agents
+# OpenVoodoo — agent context
 
-> This file documents known gaps, missing features, and areas where the current implementation is incomplete or untested. It is intended to help AI agents understand the project's current state and avoid making unverified claims.
+This file is a concise orientation for coding agents. It is not a substitute for the
+current source, feature matrix, or verification guide. If this summary conflicts
+with implementation or current documentation, the implementation and the linked
+source-of-truth documents win.
 
-## Project Overview
+## Project shape
 
-**OpenVoodoo** is a clean-room, dependency-free FOSS compatibility layer with the API surface of dgVoodoo2:
-- DirectDraw (1/2/3/4/5/7)
-- Direct3D 7/8/9
-- Glide 2.x/3.x
-- D3D10/11/12 output shims
+OpenVoodoo is an independent, clean-room compatibility layer for legacy Windows
+graphics interfaces. It brings DirectDraw 1–7, Direct3D 7/8/9/10/11/12 shims, and a
+Glide 2.x-shaped interface into one C++17 codebase. The project also provides a C
+API, a Rust 2021 wrapper, configuration support, and a native Win32 Control Panel.
 
-It builds as C++17 static and shared libraries with a Rust wrapper. Two backends are provided:
-1. **Software reference backend** — CPU-only reference implementation
-2. **Hardware-accelerated backend** using system graphics APIs only (Vulkan/D3D12 on Windows)
+This is not a claim of complete API compatibility or parity with dgVoodoo2.
+OpenVoodoo is not affiliated with dgVoodoo2, Microsoft, 3dfx, or graphics hardware
+vendors. Public specifications and headers may be used as ABI references; do not
+copy proprietary implementation code or assets.
 
-No upstream dgVoodoo2 or Wine implementation code is copied. Headers are ABI references only.
+## Current rendering and integration status
 
-## Known Gaps and Unimplemented Areas
+- **Software renderer:** the only working, selectable production backend. It is
+  the reference path for current surface, rasterizer, and shim development.
+- **Vulkan runtime:** optional native device discovery. It loads the system
+  loader, creates an instance, enumerates physical devices, and inspects
+  properties, queue families, extensions, and selected features. It does not
+  create a logical device, surface, swapchain, graphics pipeline, renderer, or
+  presentable frame. `BackendKind::Vulkan` is unavailable; automatic selection
+  remains Software.
+- **OpenGL input translator:** opt-in translation of supported legacy state and
+  vertex inputs into compatibility-profile calls. It is not a renderer backend
+  and is not connected to the backend factory or API shims.
+- **DXVK:** a separate upstream Direct3D-to-Vulkan project. The PowerShell helper
+  can download and stage upstream DXVK DLLs game-locally; the C++ validator and
+  Control Panel only inspect configured files. DXVK is not an OpenVoodoo backend.
+- **Control Panel:** native Win32 profile/configuration editor and status
+  inventory. It does not start rendering or control a GPU.
 
-### API Coverage (per `docs/FEATURE_MATRIX.md`)
+## Coverage snapshot
 
-| Status | Count | Notes |
-|--------|-------|-------|
-| Implemented | 705 | Passes defined compatibility tests |
-| Approximated | 283 | Software-only, fixed, zeroed, pass-through, or no-op |
-| Unsupported | 420 | Arity-correct stubs or explicit E_NOTIMPL; no useful behavior |
-| Hardware-only | 29 | Correct semantics need GPU/driver/WSI; still stubs/placeholders |
+The feature matrix currently contains 1,437 rows:
 
-### Specific API Gaps
+| Status | Count | Meaning |
+| --- | ---: | --- |
+| Implemented | 705 | Source performs the described shim operation |
+| Approximated | 283 | Simplified, software-only, fixed-value, or otherwise incomplete |
+| Unsupported | 420 | Stubbed or explicitly unsupported |
+| Hardware-only | 29 | Correct semantics require GPU, driver, or WSI support not implemented here |
 
-- **D3D12**: Root signature slot 33 is `E_NOTIMPL`; descriptor/dswapchain timeline not validated
-- **D3D11**: Opaque shader binding stores handle/size; no shader execution evidence
-- **D3D10**: `PSSetSamplers` relabeled `Unsupported → Approximated` with named test `tests/test_d3d10.cpp:906` `test_injected_vulkan_present`; mapping is CPU-mirror/fake-only
-- **D3D9**: `LockRect`/ `UnlockRect` have no named test; CPU-mirror/fake-only
-- **D3D8**: `LockRect`/ `UnlockRect` have no named test
-- **Glide**: Non-canonical status cells (`Partial → Approximated` except `grGet → Implemented`; `No-op`, `Synchronous no-op`, `Unsupported value`, `Tracked only → Approximated`; `Diagnostic → Implemented`)
-- **DDraw**: Some rows under-tested
+These counts are a source/ABI inventory, not a compatibility score or evidence
+that a particular game works. Consult `docs/FEATURE_MATRIX.md` and the
+API-specific matrices for the actual per-method status.
 
-### Verification Gaps
+## Known boundaries
 
-- No real Windows runtime, GPU, driver, WSI, or window-Present validation locally
-- CI proves compile/link/test/export only; no GPU/WSI validation
-- `scripts/verify.sh` covers GCC, Clang, ASan/UBSan, Rust fmt/clippy/test/release, C header compile, unmangled exports, `ldd -r`, `git diff --check`, MinGW PE export gate
-- Real MSVC x64 CI has run but results are not carried as verification claims without a fresh run
-- No SwiftShader/software ICD present-WSI validation
+- DirectDraw 5 shares the DirectDraw 4 vtable; DirectDraw 1–4 surface/palette
+  interfaces are not all represented as separate version-specific surfaces.
+- Direct3D 8 exact ABI parity remains unverified.
+- Direct3D 10 and 11 are partial shims; shader execution and real window-system
+  presentation are not implemented.
+- Direct3D 12 is a CPU-side output shim. It does not execute GPU command lists,
+  compile shaders, create a DXGI swapchain, or provide a GPU timeline.
+- Glide is shaped around the 2.x ABI and is not an exact Glide 3.x implementation.
+- No physical-GPU, driver, WSI, or game-compatibility validation is implied by
+  CI success. Fake backends prove routing/state translation only; SwiftShader is
+  a software ICD, not a physical GPU.
 
-### Claims the Project Does NOT Make
+## Verification facts
 
-- dgVoodoo2 equivalence, affiliation, universal compatibility, perfect emulation
-- Windows runtime or GPU/driver validation
-- WSI/window Present validation
-- 100% API coverage or guaranteed game support
-- Performance guarantees or real hardware acceleration
+The CMake project registers 15 CTest targets. The portable verification script
+runs the full suite alongside GCC/Clang, ASan/UBSan, Rust, C-header, export, and
+link checks. MSVC x64 CI runs all 15 CTest targets. MSVC Win32 CI runs 14 and
+explicitly excludes the `d3d12` runtime test. Vulkan-enabled x86/x64 CI builds
+the optional runtime and runs its GPU-independent mocked discovery tests.
 
-### AI Agent Guidance
+These checks establish build, test, ABI/export, and mocked discovery behaviour.
+They do not establish that a game launches or renders correctly on Windows.
 
-Before making any claim about OpenVoodoo:
+## Claims the project does not make
 
-1. **Check the feature matrix** at `docs/FEATURE_MATRIX.md` for exact status and counts
-2. **Read `docs/COVERAGE.md`** for implemented areas and explicit limits
-3. **Do not claim** universal compatibility, perfect emulation, hardware GPU validation, WSI validation, or unrun checks as passed
-4. **Reference local sources** (headers, source files) for any ABI/vtable/GUID/struct fact
-5. **Document remaining gaps** honestly rather than upgrading status labels without source work and named tests
-6. **Never call OpenVoodoo dgVoodoo2**, an official project, a fork, or an endorsed replacement
-7. **Check `AGENTS-BRANDING.md`** (see below) before putting any technical claim in a logo, website, or promotional graphic
+- dgVoodoo2 equivalence, affiliation, or endorsement.
+- Universal compatibility, complete API coverage, or guaranteed game support.
+- Perfect emulation or guaranteed performance.
+- Hardware acceleration, physical-GPU rendering, driver compatibility, or WSI
+  presentation validation.
+- Real Vulkan rendering or presentation in the current discovery-only runtime.
 
-### Referenced Brand Documentation
+## Agent workflow
 
-- `AGENTS-BRANDING.md` — source of truth for all brand and technical claims
-- `README.md` — project overview and build instructions
-- `docs/FEATURE_MATRIX.md` — per-API implementation status
-- `docs/COVERAGE.md` — implemented areas and explicit limits
-- `panel/README.md` — UI diagnostics and About section
-
-## Remaining Work (Post-Integration)
-
-The following items from the 13-agent plan are still outstanding:
-
-1. **AI-agent documentation** — This `agents.md` file (newly created)
-2. **CI verification** — Full gate run on integrated head (completed; see CI run `46534543751`)
-3. **CD dry-run plan** — `docs/CD.md` blocks external publish/deploy without explicit authorization (completed)
-
-## Evidence Snapshot
-
-- Integrated head: `123742d4f063cc93432c55f6e2eae935ee855fe2`
-- `git push origin HEAD:master` completed explicitly; no tag, PR, release, or deployment authorized
-- CI run `46534543751`: `portable-verify` passed all non-CTest checks; 2 CTest failures likely runner-environment differences
-- Local GCC/Clang builds of same commit pass all 14 CTest tests
-- Feature-matrix counts at `6bb62fb` baseline: `1437 / 705 / 283 / 420 / 29`
+1. Read `AGENTS.md` before making changes.
+2. Read `README.md`, `docs/COVERAGE.md`, `docs/FEATURE_MATRIX.md`, and
+   `docs/VERIFICATION.md` before making product or capability claims.
+3. Inspect the relevant source and tests. Documentation can lag implementation.
+4. Keep feature labels aligned with the four statuses in the feature matrix.
+5. Fake-backend tests prove only the paths they explicitly exercise; never
+   describe them as GPU or window-system validation.
+6. Check `AGENTS-BRANDING.md` before changing visual identity or promotional
+   copy.
+7. Report exactly which checks ran and which did not. Do not claim unrun checks
+   passed.

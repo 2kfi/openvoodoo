@@ -296,8 +296,9 @@ void testRequiredLimitations() {
       "not dgVoodoo2",
       "no equivalence claim",
       "Software rasterizer",
-      "in-tree Vulkan runtime has been removed",
-      "no binary is bundled, downloaded, loaded or executed here",
+      "optional Vulkan runtime provides device discovery only",
+      "Control Panel/core validator do not download, stage, load or execute DXVK DLLs",
+      "PowerShell installer downloads upstream DXVK releases and stages selected",
       "checks file presence and PE headers only",
       "Backend selection stays Software",
       "Hardware-only rows are gaps, not implementations",
@@ -326,8 +327,8 @@ void testRequiredLimitations() {
     CHECK(found);
   }
 
-  // README copy is owned by a parallel branch; assert only the stable subset
-  // here until that branch replaces its Vulkan-specific limitation lines.
+  // README is a product introduction; assert the stable limitation subset
+  // without coupling the panel test to the README's presentation wording.
   const char *const readmeRequired[] = {
       "not dgVoodoo2",           "no equivalence claim",     "Software rasterizer",
       "Hardware-only rows are gaps", "E_NOTIMPL",            "D3D8 is UNVERIFIED",
