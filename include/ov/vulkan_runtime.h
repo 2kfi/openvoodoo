@@ -63,6 +63,8 @@ struct VulkanDeviceInfo {
   std::uint32_t driverVersion = 0;
   bool hasGraphicsQueue = false;
   std::uint32_t graphicsQueueFamilyIndex = UINT32_MAX;
+  // Extension presence only; this does not prove that a window surface can be presented.
+  bool swapchainExtension = false;
   VulkanDeviceFeatures features{};
   std::vector<std::string> extensions;
   bool suitable = false;
