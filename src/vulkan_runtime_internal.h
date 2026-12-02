@@ -28,7 +28,8 @@ std::unique_ptr<VulkanProvider> createNativeVulkanProvider();
 
 VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
                                  const VulkanRuntimeOptions &options);
-void cleanupVulkanProvider(VulkanProvider &provider, VulkanRuntimeInfo &info) noexcept;
+void cleanupVulkanProvider(VulkanProvider &provider, VulkanRuntimeInfo &info,
+                           bool loaderLoadAttempted = false) noexcept;
 void selectVulkanDevice(VulkanRuntimeInfo &info, const VulkanRuntimeOptions &options);
 
 } // namespace ov::detail
