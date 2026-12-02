@@ -20,9 +20,10 @@ std::unique_ptr<Backend> createBestBackend(BackendKind *selected, const char **r
     *selected = BackendKind::Software;
   if (reason) {
     static const char *const explanation =
-        "Native Vulkan discovery is optional, but no Vulkan renderer is available yet. "
-        "DXVK is a separate user-managed Direct3D translation system and is never "
-        "loaded by OpenVoodoo; using the Software reference backend.";
+        "Vulkan backend: native device discovery is optional, but no Vulkan renderer "
+        "is available yet. DXVK prebuilt DLLs are user-supplied (OV_DXVK_DIR or "
+        "[dxvk] directory), remain a separate Direct3D translation system, and are "
+        "never loaded by OpenVoodoo; using the Software reference backend.";
     *reason = explanation;
   }
   return createBackend(BackendKind::Software);
