@@ -358,6 +358,7 @@ using GetTopology = void (*)(void *, u32 *);
 using GetViewports = void (*)(void *, u32 *, A::Viewport *);
 using GetScissors = void (*)(void *, u32 *, ov::Rect *);
 using ClearState = void (*)(void *);
+using Stub1 = ov::HRESULT (*)(void *, void *);
 using Stub2 = ov::HRESULT (*)(void *, void *, void *);
 using Stub3 = ov::HRESULT (*)(void *, void *, void *, void *);
 using SetPrivateData = ov::HRESULT (*)(void *, const ov::Guid &, u32, const void *);
@@ -517,7 +518,7 @@ void testInjectedVulkanResourcesAndState() {
   assertVtable(blendState, 8);
   assert(method<Query>(blendState, 0)(blendState, A::IID_ID3D11BlendState, &other) == ov::S_OK);
   assert(method<Ref>(other, 2)(other) == 1);
-  assert(method<Stub3>(blendState, 7)(blendState, nullptr, nullptr, nullptr) == ov::E_NOTIMPL);
+  assert(method<Stub1>(blendState, 7)(blendState, nullptr) == ov::E_NOTIMPL); // GetDesc has one argument.
 
   InputElementDesc elements[] = {{"POSITION", 0, 0, 0, 0, 0, 0}};
   void *layout = nullptr;
