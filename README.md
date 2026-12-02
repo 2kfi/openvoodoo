@@ -1,3 +1,5 @@
+<h1 align="center">OpenVoodoo</h1>
+
 <p align="center">
   <img src="assets/brand/logo-horizontal.svg" alt="OpenVoodoo" width="440">
 </p>
@@ -125,7 +127,7 @@ Windows builds stage the shared implementation under legacy API DLL names:
 
 These are deployment aliases of the same module, not separate API-specific renderers. Put only the matching architecture beside the target game executable: a 32-bit game needs Win32 DLLs even on 64-bit Windows.
 
-The current published Win32 release archive omits the `d3d12.dll` alias, and the Win32 CI test run excludes the D3D12 runtime test. The x64 archive includes the D3D12 alias.
+The v0.2.0 release workflow packages a Win32 archive without the `d3d12.dll` alias; the x64 archive includes it. The Win32 CI test run also excludes the D3D12 runtime test because that target is not supported in the current x86 validation path.
 
 Back up any existing game-local DLL before replacing it. Never overwrite DLLs in Windows system directories. See [Windows installation](docs/WINDOWS_INSTALL.md).
 
@@ -184,7 +186,7 @@ ctest --test-dir build-msvc-x64 -C Release --output-on-failure
 # 32-bit game
 cmake -S . -B build-msvc-x86 -G "Visual Studio 17 2022" -A Win32
 cmake --build build-msvc-x86 --config Release
-ctest --test-dir build-msvc-x86 -C Release --output-on-failure
+ctest --test-dir build-msvc-x86 -C Release --exclude-regex "^d3d12$" --output-on-failure
 ```
 
 For installation prefixes, DLL selection, and safe game-local deployment, follow [Windows installation](docs/WINDOWS_INSTALL.md).

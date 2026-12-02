@@ -69,9 +69,9 @@ const char *const kLimitations[] = {
     "Software rasterizer is the fallback, not hardware acceleration.",
     "No native Windows runtime validation in this tree; this UI has not been run on Windows here.",
     "No GPU or WSI rendering validation; the optional Vulkan runtime provides device discovery only and does not create a renderer.",
-    "DXVK DLLs are user-supplied and launched explicitly; for DXVK, no binary is bundled, "
-    "downloaded, loaded or executed here. Other system-library loading and the OpenGL loader "
-    "are separate.",
+    "The Control Panel/core validator do not download, stage, load or execute DXVK DLLs. "
+    "The separate PowerShell installer downloads upstream DXVK releases and stages selected "
+    "files game-locally; DXVK remains separate and is never an OpenVoodoo renderer.",
     "DXVK configuration (OV_DXVK_DIR or [dxvk] directory) checks file presence and PE headers "
     "only, not real DXVK behavior.",
     "Backend selection stays Software; DXVK settings do not change it and imply no equivalence.",

@@ -179,7 +179,7 @@ jobs:
             artifacts/CHECKSUMS.sha256
           name: OpenVoodoo ${{ github.ref_name }}
           body: |
-            ## OpenVoodoo v0.2.0 — Backend Foundation & Vulkan Discovery
+            ## OpenVoodoo ${{ github.ref_name }} — Backend Foundation & Vulkan Discovery
             
             This release strengthens the shared renderer contract and introduces OpenVoodoo's first native Vulkan runtime foundation.
             
@@ -203,7 +203,7 @@ jobs:
             
             - `openvoodoo-linux-x64.tar.gz` — Linux x64 shared and static libraries.
             - `openvoodoo-windows-x64.zip` — Windows x64 library, Control Panel, and game-local API DLL aliases.
-            - `openvoodoo-windows-x86.zip` — Windows Win32 library, Control Panel, and game-local API DLL aliases (the published archive omits `d3d12.dll`).
+            - `openvoodoo-windows-x86.zip` — Windows Win32 library, Control Panel, and game-local API DLL aliases (this workflow omits `d3d12.dll` from the Win32 package).
             - `PROVENANCE.txt` and `CHECKSUMS.sha256` — build provenance and SHA-256 checksums.
             
             Match DLL architecture to the game executable, back up existing game-local files, and never replace Windows system DLLs.

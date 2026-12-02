@@ -67,7 +67,7 @@ The UI states these limits directly in its Diagnostics status area and About too
 - Software rasterizer is the fallback, not hardware acceleration.
 - No native Windows runtime validation in this tree; this UI has not been run on Windows here.
 - No GPU or WSI rendering validation; the optional Vulkan runtime provides device discovery only and does not create a renderer.
-- DXVK DLLs are user-supplied; copying and launching are your actions outside this library. This tree does not bundle, download, copy, load or execute DXVK DLLs. Other system-library loading and the OpenGL loader are separate.
+- The Control Panel and its core validator do not download, stage, load, or execute DXVK DLLs. The separate PowerShell installer downloads upstream DXVK releases and stages selected files beside the game executable; DXVK remains a user-managed, separate project and is never an OpenVoodoo renderer.
 - DXVK configuration (OV_DXVK_DIR or [dxvk] directory) checks file presence and PE headers only, not real DXVK behavior.
 - Backend selection stays Software; DXVK settings do not change it and imply no equivalence.
 - Hardware-only rows are gaps, not implementations; unsupported/missing slots return E_NOTIMPL.

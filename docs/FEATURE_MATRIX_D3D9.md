@@ -48,11 +48,12 @@ Slot numbers are zero-based Wine `IDirect3DDevice9` vtable slots.
   named reason recorded by the D3D9 input mapping. A failed mapping returns
   `D3DERR_INVALIDCALL` and a reason string; the reason is cleared after a
   successful mapping/draw.
-- Host status: this environment has no default/hardware Vulkan ICD. Normal runs
-  select the software backend with a truthful reason string (`d3d9DeviceBackendReason`);
-  a host-provided SwiftShader software ICD (via `VK_ICD_FILENAMES`) enables the
-  Vulkan API/offscreen path but is not a hardware GPU. No hardware acceleration
-  is claimed here.
+- Host/runtime status: the production factory selects the software backend
+  and reports its selection/rejection reason through
+  `d3d9DeviceBackendReason`. Vulkan runtime support is device discovery only;
+  neither a hardware ICD nor SwiftShader (including via `VK_ICD_FILENAMES`)
+  enables a Vulkan rendering path. The injected counting backend reports a
+  Vulkan kind only to test routing; it does not create a Vulkan device.
 
 ## Input translation
 

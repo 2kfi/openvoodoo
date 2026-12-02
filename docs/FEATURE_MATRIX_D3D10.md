@@ -92,16 +92,17 @@ tearing, or a window-system surface.
 The reported path comes from that backend's `kind()`, not from a hardware
 assumption; `ov::Backend` exposes no device-type or WSI query.
 
-- **`backend:vulkan`**: a Vulkan backend initialized. This may be a software ICD
-  such as SwiftShader; the label names the backend kind only. If that backend
-  exposes a CPU `frontSurface()`, present copies it to the swapchain front
-  surface and to the backbuffer CPU mirror; otherwise no pixel copy is made.
-- **`software-fallback`**: the selected backend reports `BackendKind::Software`,
-  including a factory-selected software backend and the embedded local
-  `SoftwareBackend` used when Vulkan is unavailable or fails to initialize.
-  The factory rejection/initialization-failure reason is retained internally
-  and prefixed `Vulkan backend:`. CPU front-surface copy behavior is the same
-  as above and is driven by `frontSurface()`, not by the path label.
+- **`software-fallback`**: the production factory currently selects the
+  software backend; the shim also uses its embedded local `SoftwareBackend`
+  when backend creation or initialization fails. A Vulkan discovery result
+  does not create a rendering backend. The factory rejection/initialization
+  reason is retained internally and prefixed `Vulkan backend:`.
+- **`backend:vulkan`**: reserved for an injected test backend whose reported
+  kind is `BackendKind::Vulkan`. The production factory cannot currently
+  produce this path: `createBackend(BackendKind::Vulkan)` returns null.
+  SwiftShader or another Vulkan ICD does not change backend selection.
+  CPU front-surface copying is driven by the injected backend's
+  `frontSurface()`, not by the path label.
 - **Errors / uninitialized**: `"error-no-backend"` when Present is called with
   no backend, `"error-backend-present"` when `Backend::present()` fails, and
   `"none"` before any backend is initialized.
@@ -124,10 +125,11 @@ hardware GPU, WSI presentation, or driver execution.
 - D3D10 depth/stencil/blend equations and many enum values are approximated to
   `ov::BackendState` capabilities; unsupported combinations are documented by behavior,
   not silently fabricated as full D3D10 fidelity.
-- Hardware-GPU and WSI present are not verified here. This ICD-less host uses
-  `software-fallback`; a SwiftShader ICD can initialize a Vulkan backend but
-  still reports `backend:vulkan` (backend kind only), not hardware execution.
-  Injected-backend tests prove routing and CPU mirror behavior only; they do
+- Hardware-GPU and WSI present are not implemented or verified here. The
+  production factory selects Software; Vulkan discovery does not initialize a
+  rendering backend, and setting `VK_ICD_FILENAMES` to SwiftShader does not
+  change that. Injected-backend tests can exercise the `backend:vulkan`
+  diagnostic branch, but prove routing and CPU-mirror behavior only; they do
   not validate a GPU, driver, or window system. Pixel checks that need real
   backend output are conditional and print a skip reason when unavailable.
 - `ResolveSubresource`, `CopyResource`, `CopySubresourceRegion`, `GenerateMips`,
@@ -152,9 +154,10 @@ hardware GPU, WSI presentation, or driver execution.
 - Draw/clear output pixels through backend-routed draw/clear, including the CPU
   mirror after clear and the software front-surface copy after Present.
 - Present path selection/reporting (`D3D10GetSwapChainPresentPath`): null-pointer
-  error, truthful `software-fallback`, and `backend:vulkan` labels with no
-  hardware claim. Vulkan pixel validation is skipped with a printed reason when
-  no CPU front surface is exposed.
+  error and truthful production `software-fallback`. The `backend:vulkan`
+  branch is exercised only through an injected test backend; it makes no
+  hardware claim. Pixel validation is skipped with a printed reason when no
+  CPU front surface is exposed.
 - Injected backends (via `ov::d3d10::setBackendFactoryForTests`) prove Present
   routes to the selected backend, copies an exposed CPU mirror on both software
   and Vulkan labels, and skips the copy when no front surface is exposed.

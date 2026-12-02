@@ -31,23 +31,24 @@ window-system presentation.
 - `D3D_DRIVER_TYPE_SOFTWARE` still selects the in-shim `SoftwareBackend`, which
   implements `ov::Backend` on top of `Rasterizer`/`Surface`; diagnostics report
   `D3D_DRIVER_TYPE_SOFTWARE; using local software backend`.
-- On this ICD-less host the factory selects `BackendKind::Software` and reports
-  a Vulkan rejection reason. Tests assert the `Vulkan` substring and the
-  selected kind without hard-coding VkResult values. `BackendKind::Vulkan` is an
-  API kind: a SwiftShader software ICD can satisfy it and is never reported as
-  a hardware GPU. No hardware present path is claimed here.
+- The production factory currently selects `BackendKind::Software` and reports
+  a Vulkan discovery/availability reason. The optional runtime does not create
+  a rendering backend, so neither a hardware ICD nor SwiftShader can satisfy
+  `BackendKind::Vulkan` in production. Test selectors may inject a fake Vulkan-
+  kind backend solely to verify routing; that does not exercise Vulkan device
+  creation or GPU execution. No hardware present path is claimed here.
 - `ov::d3d11::setBackendSelectorForTests` remains the only test-only override.
   It does not redefine any `ov::*` factory. A null selector restores production
   behavior; a selector returning `nullptr` forces the in-shim fallback and
   reports a test-selector fallback reason.
 - `D3D11CreateDeviceAndSwapChain` re-calls `Backend::initialize` with the
   swapchain size and falls back to the in-shim backend if that call fails.
-- Backend-owned Vulkan path (`localPath == false`, `kind() == Vulkan`):
+- Injected Vulkan-kind test path (`localPath == false`, `kind() == Vulkan`):
   `IDXGISwapChain::Present` calls `Backend::present()` only. It does not call
   `frontSurface()`, swap `Surface` objects or copy pixels through `ov::Surface`.
-  Such a backend has no CPU memory in this tree; `Map(READ)` on the swapchain
-  backbuffer is not available on this path, including when the Vulkan ICD is
-  SwiftShader.
+  The production factory cannot currently supply this backend; the test double
+  exists only to verify routing. `Map(READ)` on the swapchain backbuffer is not
+  available on this injected path.
 - Backend-owned software path (a real factory software fallback or a real
   software backend injected by the test hook): `Present` calls
   `Backend::present()` first, then advances the CPU mirror. `Backend` exposes no
@@ -160,7 +161,8 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
   buffers; only buffer 0 is exposed through `GetBuffer`.
 - `Map(READ)` returns the CPU mirror only when the selected backend's
   `frontSurface()` is non-null. This is not GPU readback and may be stale;
-  Vulkan-kind backends return null, including SwiftShader ICD runs.
+  the injected Vulkan-kind test double returns null. The production factory
+  currently selects Software.
 - Blend factor, per-render-target blend masks, sampler border/LOD/anisotropy,
   fill mode, depth bias and format-specific texture formats are ignored.
 - The software backend is synchronous; `Flush` only re-applies backend state,
