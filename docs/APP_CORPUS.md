@@ -20,7 +20,7 @@ behavior of these shims.
   `Blt`, `Flip`, locked readback, clipped-lock behavior, and surface
   descriptors. The corpus checks pitch, surface dimensions, a sprite pixel, a
   background pixel, and a null pointer for a fully clipped lock.
-- **Glide 2.x/3.x-style frame**: `grGlideInit`/window open, viewport and clip
+- **Glide 2.x-shaped frame**: `grGlideInit`/window open, viewport and clip
   setup, buffer clear, point-sampled TMU0 texture download and binding, a
   textured triangle, LFB readback, double-buffer swap, `grGet` state queries,
   renderer/vendor strings, driver diagnostics, and an unsupported-call error.
