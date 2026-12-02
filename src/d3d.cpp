@@ -5802,6 +5802,11 @@ HRESULT OV_STDCALL devicePresent7(DeviceObject *device) {
   // pixel pointer and pitch via slot 22, so no Lock/Unlock vtable call is needed;
   // calling slot 26 as "Unlock" was wrong for DDraw surfaces (slot 26 is
   // ReleaseDC there) and unbalanced the Win32 stack.
+  // Preserve the historical refcount balance: presenting releases the render
+  // target once (matching the addRef in SetRenderTarget). Use the surface's
+  // Release slot instead of slot 26, which is ReleaseDC on DDraw surfaces and
+  // would leave the Win32 stack unbalanced.
+  releaseSurfaceFace7(surface);
   auto *bits = const_cast<u8 *>(view.bits);
   for (int y = 0; y < view.height; ++y) {
     u8 *row = bits + static_cast<size_t>(y) * view.pitch;
