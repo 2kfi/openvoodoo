@@ -505,10 +505,15 @@ void testInjectedVulkanResourcesAndState() {
   void *depthState = nullptr;
   void *rasterState = nullptr;
   void *samplerState = nullptr;
+  std::fprintf(stderr, "  d3d11: creating blend\n");
   assert(method<CreateBlend>(device, 20)(device, &blend, &blendState) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: blend created\n");
   assert(method<CreateDepth>(device, 21)(device, &depth, &depthState) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: depth created\n");
   assert(method<CreateRaster>(device, 22)(device, &raster, &rasterState) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: raster created\n");
   assert(method<CreateSampler>(device, 23)(device, &sampler, &samplerState) == ov::S_OK);
+  std::fprintf(stderr, "  d3d11: sampler created\n");
   assertVtable(blendState, 8);
   assert(method<Query>(blendState, 0)(blendState, A::IID_ID3D11BlendState, &other) == ov::S_OK);
   assert(method<Ref>(other, 2)(other) == 1);
