@@ -37,7 +37,7 @@ jobs:
       - name: Build and install pinned headers
         shell: pwsh
         run: |
-          cmake -S external/Vulkan-Headers -B build/vulkan-headers -DVULKAN_HEADERS_ENABLE_TESTS=OFF
+          cmake -S external/Vulkan-Headers -B build/vulkan-headers -DVULKAN_HEADERS_ENABLE_TESTS=OFF -DVULKAN_HEADERS_ENABLE_INSTALL=ON
           cmake --install build/vulkan-headers --prefix "$env:GITHUB_WORKSPACE/vulkan-deps"
 
       - name: Configure Vulkan-enabled OpenVoodoo
