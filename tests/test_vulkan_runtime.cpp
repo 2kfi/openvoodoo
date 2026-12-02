@@ -174,14 +174,7 @@ void testFeatureAndApiRejections() {
   CHECK(provider.unloadCalls == 1);
 }
 
-void testDisabledBuildKeepsSoftwareBackend() {
-  ov::VulkanRuntime runtime;
-  const auto status = runtime.initialize();
-  CHECK(status == ov::VulkanRuntimeStatus::Disabled);
-  CHECK(!runtime.discoveryAvailable());
-  CHECK(!runtime.info().rendererAvailable);
-  CHECK(runtime.info().error.find("OV_ENABLE_VULKAN=OFF") != std::string::npos);
-
+void testSoftwareFallbackRemainsFunctional() {
   ov::BackendKind selected = ov::BackendKind::Vulkan;
   const char *reason = nullptr;
   auto backend = ov::createBestBackend(&selected, &reason);
@@ -190,6 +183,19 @@ void testDisabledBuildKeepsSoftwareBackend() {
   CHECK(reason != nullptr);
   CHECK(backend && backend->kind() == ov::BackendKind::Software);
   CHECK(ov::createBackend(ov::BackendKind::Vulkan) == nullptr);
+  if (backend) {
+    CHECK(backend->initialize({8, 8, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
+    CHECK(backend->clear({0, 0, 0, 255}, 1.0f) == ov::Status::Ok);
+    CHECK(backend->present() == ov::Status::Ok);
+  }
+#if !OV_ENABLE_VULKAN
+  ov::VulkanRuntime runtime;
+  const auto status = runtime.initialize();
+  CHECK(status == ov::VulkanRuntimeStatus::Disabled);
+  CHECK(!runtime.discoveryAvailable());
+  CHECK(!runtime.info().rendererAvailable);
+  CHECK(runtime.info().error.find("OV_ENABLE_VULKAN=OFF") != std::string::npos);
+#endif
 }
 
 void testShutdownIsIdempotent() {
@@ -212,7 +218,7 @@ int main() {
   testMissingLoaderAndInitializationFailure();
   testEnumerationFailureAndPartialCleanup();
   testFeatureAndApiRejections();
-  testDisabledBuildKeepsSoftwareBackend();
+  testSoftwareFallbackRemainsFunctional();
   testShutdownIsIdempotent();
 
   if (failures != 0) {
