@@ -5796,20 +5796,15 @@ HRESULT OV_STDCALL devicePresent7(DeviceObject *device) {
     return S_OK;
   SurfaceView7 view{};
   if (!describeSurface7(surface, view) || view.width != device->target.width() ||
-      view.height != device->target.height())
+      view.height != device->target.height() || !view.bits || view.pitch <= 0)
     return S_OK;
-  using Lock = HRESULT (OV_STDCALL *)(void *, Rect *, abi::SurfaceDesc2 *, u32, void *);
-  using Unlock = HRESULT (OV_STDCALL *)(void *);
-  auto **table = reinterpret_cast<Fn **>(surface);
-  const auto lock = reinterpret_cast<Lock>((*table)[25]);
-  const auto unlock = reinterpret_cast<Unlock>((*table)[26]);
-  abi::SurfaceDesc2 desc{};
-  desc.size = sizeof(desc);
-  if (!lock || lock(surface, nullptr, &desc, 0, nullptr) != S_OK || !desc.surface)
-    return S_OK;
-  auto *bits = static_cast<u8 *>(desc.surface);
+  // describeSurface7 already resolved the (possibly DDraw or render-target-face)
+  // pixel pointer and pitch via slot 22, so no Lock/Unlock vtable call is needed;
+  // calling slot 26 as "Unlock" was wrong for DDraw surfaces (slot 26 is
+  // ReleaseDC there) and unbalanced the Win32 stack.
+  auto *bits = const_cast<u8 *>(view.bits);
   for (int y = 0; y < view.height; ++y) {
-    u8 *row = bits + static_cast<size_t>(y) * desc.pitch;
+    u8 *row = bits + static_cast<size_t>(y) * view.pitch;
     const u8 *source = device->target.row(y);
     for (int x = 0; x < view.width; ++x) {
       u32 value = 0;
@@ -5818,8 +5813,6 @@ HRESULT OV_STDCALL devicePresent7(DeviceObject *device) {
       std::memcpy(row + x * 4, &packed, sizeof(packed));
     }
   }
-  if (unlock)
-    unlock(surface);
   return S_OK;
 }
 
