@@ -3,6 +3,7 @@
 #include "vulkan_runtime_internal.h"
 
 #include <algorithm>
+#include <exception>
 #include <new>
 #include <tuple>
 #include <utility>
@@ -173,7 +174,6 @@ void selectVulkanDevice(VulkanRuntimeInfo &info, const VulkanRuntimeOptions &opt
 VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
                                  const VulkanRuntimeOptions &options) {
   VulkanRuntimeInfo info;
-  bool loadAttempted = true;
   try {
     info.loaderLoadAttempted = true;
     const VulkanRuntimeStatus loadStatus =
@@ -184,7 +184,6 @@ VulkanRuntimeInfo discoverVulkan(VulkanProvider &provider,
         info.error = "Vulkan loader initialization failed";
       info.diagnostics.push_back("Loader initialization failed: " + info.error);
       cleanupVulkanProvider(provider, info);
-      (void)loadAttempted;
       return info;
     }
 
