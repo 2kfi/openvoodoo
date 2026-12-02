@@ -9,12 +9,21 @@ fn main() {
     let mut sources: Vec<PathBuf> = fs::read_dir(&src)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("cpp"))
+        .filter(|path| {
+            path.extension().and_then(|ext| ext.to_str()) == Some("cpp")
+                // The Rust crate currently builds the software-only runtime.
+                // Native Vulkan is CMake-opt-in and needs the pinned Khronos
+                // headers; never pull it into a default cargo build by globbing.
+                && path.file_name().and_then(|name| name.to_str())
+                    != Some("vulkan_runtime_native.cpp")
+        })
         .collect();
     sources.sort();
 
     println!("cargo:rerun-if-env-changed=CXX");
     println!("cargo:rerun-if-env-changed=AR");
+    println!("cargo:rerun-if-changed=../src/vulkan_runtime_native.cpp");
+    println!("cargo:rerun-if-changed=../src/vulkan_runtime_disabled.cpp");
     let msvc = matches!(env::var("CARGO_CFG_TARGET_ENV").as_deref(), Ok("msvc"));
     let (default_cxx, default_ar) = if msvc {
         ("cl.exe", "lib.exe")
