@@ -1063,8 +1063,10 @@ void OV_STDCALL deviceIASetPrimitiveTopology(void *face, u32 topology) {
 void OV_STDCALL deviceIASetVertexBuffers(void *face, UINT startSlot, UINT numBuffers, void *const *buffers,
                                          const UINT *strides, const UINT *offsets) {
   DeviceObject *device = asDevice(face);
-  for (UINT i = 0; i < numBuffers && (startSlot + i) < 16; ++i) {
-    UINT slot = startSlot + i;
+  if (numBuffers == 0 || startSlot >= 16) return;
+  const UINT count = std::min(numBuffers, 16u - startSlot); // guards startSlot+i overflow
+  for (UINT i = 0; i < count; ++i) {
+    const UINT slot = startSlot + i;
     device->state.vertexBuffers[slot] = (buffers && buffers[i]) ? asBuffer(buffers[i])->keeper : nullptr;
     device->state.vertexStrides[slot] = strides ? strides[i] : 0;
     device->state.vertexOffsets[slot] = offsets ? offsets[i] : 0;
@@ -1072,9 +1074,10 @@ void OV_STDCALL deviceIASetVertexBuffers(void *face, UINT startSlot, UINT numBuf
 }
 void OV_STDCALL deviceIASetIndexBuffer(void *face, void *buffer, u32 format, UINT offset) {
   DeviceObject *device = asDevice(face);
+  if (buffer && format != 57u && format != 42u) return; // DXGI_FORMAT_R16_UINT, R32_UINT
   device->state.indexBuffer = buffer ? asBuffer(buffer)->keeper : nullptr;
-  device->state.indexFormat = format;
-  device->state.indexOffset = offset;
+  device->state.indexFormat = buffer ? format : 0;
+  device->state.indexOffset = buffer ? offset : 0;
 }
 void OV_STDCALL deviceIASetInputLayout(void *face, void *layout) { asDevice(face)->state.inputLayout = layout; }
 
@@ -1086,11 +1089,14 @@ bool buildVertices(DeviceObject *device, UINT start, UINT count, std::vector<Bac
   if (!vb) return false;
   const size_t expectedStride = sizeof(BackendVertex);
   if (stride != 0 && stride != expectedStride) return false; // unsupported layout; documented
-  const size_t off = static_cast<size_t>(device->state.vertexOffsets[0]) + static_cast<size_t>(start) * expectedStride;
-  const size_t need = static_cast<size_t>(count) * expectedStride;
-  if (off + need > vb->bytes.size()) return false;
+  const u64 off64 = static_cast<u64>(device->state.vertexOffsets[0]) +
+                    static_cast<u64>(start) * expectedStride;
+  const u64 need64 = static_cast<u64>(count) * expectedStride;
+  if (off64 > static_cast<u64>(vb->bytes.size()) ||
+      need64 > static_cast<u64>(vb->bytes.size()) - off64)
+    return false;
   out.resize(count);
-  std::memcpy(out.data(), vb->bytes.data() + off, need);
+  std::memcpy(out.data(), vb->bytes.data() + static_cast<size_t>(off64), static_cast<size_t>(need64));
   return true;
 }
 
@@ -1106,29 +1112,37 @@ void OV_STDCALL deviceDraw(void *face, UINT vertexCount, UINT startVertexLocatio
 
 void OV_STDCALL deviceDrawIndexed(void *face, UINT indexCount, UINT startIndexLocation, i32 baseVertexLocation) {
   DeviceObject *device = asDevice(face);
-  if (!device->backend) return;
+  if (indexCount == 0 || !device->backend) return;
   if (!device->state.rtvs[0] || !isBackBufferRTV(device->state.rtvs[0].get(), device)) return;
   BufferObject *ib = device->state.indexBuffer.get();
   BufferObject *vb = device->state.vertexBuffers[0].get();
   if (!ib || !vb) return;
   const UINT stride = device->state.vertexStrides[0];
   if (stride != 0 && stride != sizeof(BackendVertex)) return;
-  // Build index list
+  if (device->state.indexFormat != 42u && device->state.indexFormat != 57u) return;
+  const size_t idxSize = (device->state.indexFormat == 42u) ? 4u : 2u; // R32_UINT=42, R16_UINT=57
+  const u64 ibSize = static_cast<u64>(ib->bytes.size());
   std::vector<u32> indices(indexCount);
-  const size_t idxSize = (device->state.indexFormat == 42) ? 4u : 2u; // DXGI_FORMAT_R32_UINT=42, R16_UINT=57
   for (UINT i = 0; i < indexCount; ++i) {
-    const size_t idxOff = static_cast<size_t>(device->state.indexOffset) + static_cast<size_t>(startIndexLocation + i) * idxSize;
-    if (idxOff + idxSize > ib->bytes.size()) return;
+    const u64 idxOff = static_cast<u64>(device->state.indexOffset) +
+                       (static_cast<u64>(startIndexLocation) + static_cast<u64>(i)) * idxSize;
+    if (idxOff > ibSize || idxSize > ibSize - idxOff) return;
     u32 idx = 0;
-    if (idxSize == 2) { u16 v; std::memcpy(&v, ib->bytes.data() + idxOff, 2); idx = v; }
-    else { std::memcpy(&idx, ib->bytes.data() + idxOff, 4); }
-    const std::int64_t finalIdx = static_cast<std::int64_t>(idx) + static_cast<std::int64_t>(baseVertexLocation);
+    if (idxSize == 2) {
+      u16 v;
+      std::memcpy(&v, ib->bytes.data() + static_cast<size_t>(idxOff), 2);
+      idx = v;
+    } else {
+      std::memcpy(&idx, ib->bytes.data() + static_cast<size_t>(idxOff), 4);
+    }
+    const std::int64_t finalIdx =
+        static_cast<std::int64_t>(idx) + static_cast<std::int64_t>(baseVertexLocation);
     if (finalIdx < 0) return;
     indices[i] = static_cast<u32>(finalIdx);
   }
-  // Find max index to build vertex array
   u32 maxIdx = 0;
   for (u32 idx : indices) maxIdx = std::max(maxIdx, idx);
+  if (maxIdx == UINT_MAX) return; // maxIdx+1 overflows buildVertices count
   std::vector<BackendVertex> verts;
   if (!buildVertices(device, 0, maxIdx + 1, verts)) return;
   applyState(device);
@@ -1252,6 +1266,25 @@ HRESULT OV_STDCALL deviceCreateSamplerState(void *face, const void *desc, void *
   *out = &createState(asDevice(face), StateKind::Sampler, desc)->face;
   return S_OK;
 }
+HRESULT OV_STDCALL deviceCreateInputLayout(void * /*face*/, const void *elements, UINT numElements,
+                                           const void *shaderBytecode, size_t bytecodeLength, void **out) {
+  if (out) *out = nullptr;
+  if (!out || !elements || numElements == 0 || !shaderBytecode || bytecodeLength == 0)
+    return E_INVALIDARG;
+  return E_NOTIMPL; // shader/input-layout objects are not implemented
+}
+HRESULT OV_STDCALL deviceCreateVertexShader(void * /*face*/, const void *bytecode, size_t bytecodeLength,
+                                            void **out) {
+  if (out) *out = nullptr;
+  if (!out || !bytecode || bytecodeLength == 0) return E_INVALIDARG;
+  return E_NOTIMPL; // shader objects not implemented
+}
+HRESULT OV_STDCALL deviceCreatePixelShader(void * /*face*/, const void *bytecode, size_t bytecodeLength,
+                                           void **out) {
+  if (out) *out = nullptr;
+  if (!out || !bytecode || bytecodeLength == 0) return E_INVALIDARG;
+  return E_NOTIMPL; // shader objects not implemented
+}
 UINT OV_STDCALL deviceGetCreationFlags(void *) { return 0; }
 HRESULT OV_STDCALL deviceGetDeviceRemovedReason(void *) { return S_OK; }
 
@@ -1334,6 +1367,9 @@ void initVtables() {
   set<75>(DeviceObject::vtbl, deviceCreateShaderResourceView);
   set<76>(DeviceObject::vtbl, deviceCreateRenderTargetView);
   set<77>(DeviceObject::vtbl, deviceCreateDepthStencilView);
+  set<78>(DeviceObject::vtbl, deviceCreateInputLayout);
+  set<79>(DeviceObject::vtbl, deviceCreateVertexShader);
+  set<82>(DeviceObject::vtbl, deviceCreatePixelShader);
   set<83>(DeviceObject::vtbl, deviceCreateBlendState);
   set<84>(DeviceObject::vtbl, deviceCreateDepthStencilState);
   set<85>(DeviceObject::vtbl, deviceCreateRasterizerState);
