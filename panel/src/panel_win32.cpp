@@ -375,10 +375,10 @@ void populateBindings(AppState &state) {
   addChoice(state, 2, L"D3D9 back buffer", &s.d3d9BackBufferMirror,
             {L"Off", L"CPU-mirror snapshot"},
             L"GetBackBuffer returns a CPU-mirror snapshot; it is not WSI presentation.", 0);
-  setRow(8);
+  setRow(7);
   addBool(state, 2, L"D3D12 CPU heaps", &s.d3d12CpuDescriptorHeaps,
           L"Descriptor heaps are CPU token heaps; no GPU-visible descriptors.", 0);
-  setRow(9);
+  setRow(8);
 
   addStatic(state, 2, L"VRAM",
             L"No hardware VRAM; CPU-backed software surfaces", 1);
@@ -391,19 +391,19 @@ void populateBindings(AppState &state) {
   setRow(3);
   addChoice(state, 2, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
             L"Recorded preference; no scanout or present-timing validation is performed.", 1);
-  setRow(4);
+  setRow(8);
   addNumber(state, 2, L"MSAA samples", &s.msaa, 0, 4,
             L"Recorded only; the shims do not perform hardware multisampling.", 1);
-  setRow(6);
+  setRow(7);
   addNumber(state, 2, L"D3D12 increment", &s.d3d12DescriptorIncrement, 1, 255,
             L"Shim token stride only, not a driver descriptor increment.", 1);
-  setRow(9);
+  setRow(10);
   addStatic(state, 2, L"D3D11 exception",
             L"Zero-only; no flags accepted", 1);
-  setRow(10);
+  setRow(11);
   addStatic(state, 2, L"Source inventory",
             L"Per-API counts in docs/FEATURE_MATRIX.md", 1, statusMeaningTooltip());
-  setRow(11);
+  setRow(12);
 }
 
 void rebuildBrushes(AppState &state) {
@@ -664,7 +664,7 @@ void layoutControls(HWND window, AppState &state) {
       fieldOffset = scale(13, state.dpi);
       fieldHeight = scale(17, state.dpi);
     } else {
-      rowStep = scale(27, state.dpi);
+      rowStep = scale(24, state.dpi);
       labelY += binding.row * rowStep;
       fieldOffset = scale(13, state.dpi);
       fieldHeight = scale(16, state.dpi);
@@ -815,10 +815,9 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
   const int top = scale(166, state.dpi);
   const int bottom = client.bottom - scale(42, state.dpi);
   const int gap = scale(7, state.dpi);
-  const int leftWidth = (contentWidth - gap) *
-                        (state.activeTab == 0 ? 60 : 66) / 100;
+  const int leftPercent = state.activeTab == 0 ? 60 : 66;
+  const int leftWidth = (contentWidth - gap) * leftPercent / 100;
   const int rightX = margin + leftWidth + gap;
-  const int rightWidth = contentWidth - leftWidth - gap;
   struct Group { RECT rect; const wchar_t *title; };
   Group groups[7]{};
   int count = 0;
@@ -846,23 +845,19 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
     groups[5] = {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"};
     count = 6;
   } else {
-    const int videoBottom = top + scale(87, state.dpi);
-    const int texturingTop = top + scale(94, state.dpi);
-    const int texturingBottom = top + scale(220, state.dpi);
-    const int behaviorTop = top + scale(227, state.dpi);
-    const int resolutionTop = top + scale(81, state.dpi);
-    const int resolutionBottom = top + scale(181, state.dpi);
-    const int aaTop = top + scale(188, state.dpi);
-    const int aaBottom = top + scale(254, state.dpi);
-    const int miscTop = top + scale(261, state.dpi);
-    groups[0] = {{margin, top, margin + leftWidth, videoBottom}, L"Videocard"};
-    groups[1] = {{rightX, top, width - margin, top + scale(74, state.dpi)}, L"VRAM"};
-    groups[2] = {{margin, texturingTop, margin + leftWidth, texturingBottom}, L"Texturing"};
-    groups[3] = {{rightX, resolutionTop, width - margin, resolutionBottom}, L"Resolution"};
-    groups[4] = {{rightX, aaTop, width - margin, aaBottom}, L"Antialiasing (MSAA)"};
-    groups[5] = {{margin, behaviorTop, margin + leftWidth, bottom}, L"Behavior"};
-    groups[6] = {{rightX, miscTop, width - margin, bottom}, L"Miscellaneous"};
-    count = 7;
+    const int videoBottom = top + scale(74, state.dpi);
+    const int middleTop = top + scale(81, state.dpi);
+    const int middleBottom = top + scale(181, state.dpi);
+    const int lowerTop = top + scale(188, state.dpi);
+    const int lowerBottom = top + scale(261, state.dpi);
+    const int miscTop = top + scale(268, state.dpi);
+    groups[0] = {{margin, top, width - margin, videoBottom}, L"Videocard"};
+    groups[1] = {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"};
+    groups[2] = {{rightX, middleTop, width - margin, middleBottom}, L"Resolution"};
+    groups[3] = {{margin, lowerTop, margin + leftWidth, lowerBottom}, L"Behavior"};
+    groups[4] = {{rightX, lowerTop, width - margin, lowerBottom}, L"Antialiasing (MSAA)"};
+    groups[5] = {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"};
+    count = 6;
   }
 
   const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
@@ -878,8 +873,7 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
     GetTextExtentPoint32W(hdc, groups[i].title,
                           static_cast<int>(std::wcslen(groups[i].title)), &captionSize);
     RECT captionMask{title.left - scale(2, state.dpi), rect.top,
-                     title.left + captionSize.cx + scale(7, state.dpi),
-                     title.bottom};
+                     title.left + captionSize.cx + scale(7, state.dpi), title.bottom};
     if (captionMask.right > title.right)
       captionMask.right = title.right;
     FillRect(hdc, &captionMask, state.panelBrush);
@@ -888,7 +882,6 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
   SelectObject(hdc, oldPen);
   DeleteObject(pen);
 }
-
 
 void paint(HWND window, AppState &state) {
   PAINTSTRUCT paintInfo{};
