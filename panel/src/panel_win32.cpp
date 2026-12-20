@@ -82,7 +82,6 @@ struct Palette {
   COLORREF field;
   COLORREF border;
   COLORREF text;
-  COLORREF muted;
   COLORREF errorText;
 };
 
@@ -90,11 +89,10 @@ Palette palette(bool highContrast) {
   if (highContrast) {
     const COLORREF windowText = GetSysColor(COLOR_WINDOWTEXT);
     return {GetSysColor(COLOR_3DFACE), GetSysColor(COLOR_WINDOW),
-            GetSysColor(COLOR_3DSHADOW), windowText,
-            GetSysColor(COLOR_GRAYTEXT), windowText};
+            GetSysColor(COLOR_3DSHADOW), windowText, windowText};
   }
   return {RGB(240, 240, 240), RGB(255, 255, 255), RGB(128, 128, 128),
-          RGB(0, 0, 0), RGB(70, 70, 70), RGB(156, 0, 0)};
+          RGB(0, 0, 0), RGB(156, 0, 0)};
 }
 
 
@@ -538,6 +536,13 @@ void createControls(HWND window, AppState &state) {
                                           0, 0, 0, 0, window, nullptr, instance, nullptr);
         break;
       case BindingKind::Choice:
+        binding.control = CreateWindowExW(0, L"COMBOBOX", nullptr,
+                                          commonStyle | CBS_DROPDOWNLIST | CBS_HASSTRINGS,
+                                          0, 0, 0, 0, window, nullptr, instance, nullptr);
+        for (const std::wstring &choice : binding.choices)
+          SendMessageW(binding.control, CB_ADDSTRING, 0,
+                       reinterpret_cast<LPARAM>(choice.c_str()));
+        break;
       case BindingKind::Check:
         binding.control = CreateWindowExW(0, L"BUTTON", binding.label.c_str(),
                                           commonStyle | BS_AUTOCHECKBOX,
@@ -719,7 +724,9 @@ void layoutControls(HWND window, AppState &state) {
   if (!state.profileButtonWidths.empty())
     buttonsWidth += buttonGap * static_cast<int>(state.profileButtonWidths.size() - 1);
   const int profileGap = scale(4, state.dpi);
-  const int profileFieldWidth = contentWidth - buttonsWidth - profileGap;
+  const int profileInset = scale(4, state.dpi);
+  const int profileRowWidth = contentWidth - profileInset * 2;
+  const int profileFieldWidth = profileRowWidth - buttonsWidth - profileGap;
 
   for (const Binding &binding : state.bindings) {
     if (binding.tab != -1)
@@ -736,7 +743,7 @@ void layoutControls(HWND window, AppState &state) {
     ShowWindow(binding.control, SW_SHOW);
   }
 
-  int buttonX = margin + scale(4, state.dpi) + profileFieldWidth + profileGap;
+  int buttonX = margin + profileInset + profileFieldWidth + profileGap;
   for (size_t i = 0; i < state.profileButtons.size(); ++i) {
     const int buttonWidth = scale(state.profileButtonWidths[i], state.dpi);
     SetWindowPos(state.profileButtons[i], nullptr, buttonX, profileFieldY,
@@ -845,9 +852,12 @@ void layoutControls(HWND window, AppState &state) {
 
 
 
-std::vector<std::wstring> readControls(AppState &state, HWND *invalidControl = nullptr) {
+std::vector<std::wstring> readControls(AppState &state, HWND *invalidControl = nullptr,
+                                       int *invalidTab = nullptr) {
   if (invalidControl != nullptr)
     *invalidControl = nullptr;
+  if (invalidTab != nullptr)
+    *invalidTab = -1;
   std::vector<std::wstring> warnings;
   for (Binding &binding : state.bindings) {
     switch (binding.kind) {
@@ -867,8 +877,11 @@ std::vector<std::wstring> readControls(AppState &state, HWND *invalidControl = n
         warnings.push_back(binding.label + L": enter a value from " +
                            std::to_wstring(binding.minValue) + L" to " +
                            std::to_wstring(binding.maxValue) + L".");
-        if (invalidControl != nullptr && *invalidControl == nullptr)
+        if (invalidControl != nullptr && *invalidControl == nullptr) {
           *invalidControl = binding.control;
+          if (invalidTab != nullptr)
+            *invalidTab = binding.tab;
+        }
       } else {
         *binding.number = static_cast<int>(parsed);
       }
@@ -1098,10 +1111,13 @@ void paint(HWND window, AppState &state) {
 
 bool saveCurrentSettings(HWND window, AppState &state) {
   HWND invalidControl = nullptr;
-  state.notices = readControls(state, &invalidControl);
+  int invalidTab = -1;
+  state.notices = readControls(state, &invalidControl, &invalidTab);
   if (!state.notices.empty()) {
     setStatus(window, state, state.notices.front(), true);
     if (invalidControl != nullptr) {
+      if (invalidTab >= 0 && invalidTab != state.activeTab)
+        setActiveTab(window, state, invalidTab);
       SetFocus(invalidControl);
       SendMessageW(invalidControl, EM_SETSEL, 0, -1);
     }
@@ -1405,12 +1421,8 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (state != nullptr) {
       if (state->backgroundBrush != nullptr)
         DeleteObject(state->backgroundBrush);
-      if (state->panelBrush != nullptr)
-        DeleteObject(state->panelBrush);
       if (state->fieldBrush != nullptr)
         DeleteObject(state->fieldBrush);
-      if (state->buttonBrush != nullptr)
-        DeleteObject(state->buttonBrush);
       SetWindowLongPtrW(window, GWLP_USERDATA, 0);
     }
     return 0;

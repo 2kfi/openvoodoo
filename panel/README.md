@@ -20,7 +20,7 @@ MSVC builds x64 and Win32: configure with a Visual Studio generator and `-A x64`
 
 The native Control Panel follows the supplied reference's classic Windows dialog composition: a warm, original **OpenVoodoo** banner, a shared **Config folder / Running instance** selector with compact path actions, a native three-tab strip (**General**, **Glide**, and **DirectX**), thin etched group frames, standard light Win32 controls, and an **OK / Cancel / Apply / About** footer.
 
-The page structure follows the reference tab by tab. **General** uses full-width Rendering and Appearance groups above paired Color adjustments and Miscellaneous groups. **Glide** uses a full-width 3Dfx card row, paired Texturing / Resolution / Antialiasing groups, and a two-column Miscellaneous group. **DirectX** uses Videocard, paired Texturing / Resolution, paired Behavior / Antialiasing, and full-width Miscellaneous groups. Unsupported hardware controls are shown as status text rather than simulated settings. The banner uses original OpenVoodoo artwork and lettering; no dgVoodoo2 logo or artwork is copied. Selector actions browse or clear a target, open its location, load an INI configuration, and add the current target to the session list.
+The page structure follows the reference tab by tab. **General** uses full-width Rendering and Appearance groups above paired Color adjustments and Miscellaneous groups. **Glide** uses a full-width 3Dfx card row, paired Texturing / Resolution / Antialiasing groups, and a two-column Miscellaneous group. **DirectX** uses Videocard, paired Texturing / Resolution, paired Behavior / Antialiasing, and full-width Miscellaneous groups. Unsupported hardware controls are shown as status text rather than simulated settings. The banner uses original OpenVoodoo artwork and lettering; no dgVoodoo2 logo or artwork is copied. Profile actions use named buttons, the status line reports save/load/validation results, and Cancel asks before discarding unsaved changes.
 
 ## Config format
 
@@ -67,7 +67,7 @@ Save writes a sibling `.tmp` file through the public `ov_config_*` C ABI and the
 
 Status text is a snapshot of the `Counts` table in `docs/FEATURE_MATRIX.md` and uses exactly four labels: Implemented, Approximated, Unsupported, Hardware-only. It is a source/ABI inventory, not a runtime test or a parity score.
 
-The UI states these limits in the persistent footer and through contextual tooltips; the same canonical copy is exposed as `ov::panel::limitationText()` and asserted by the panel test:
+The About dialog and contextual tooltips expose these limits; save, load, and validation feedback appears in the status line. The same canonical limitation copy is exposed as `ov::panel::limitationText()` and asserted by the panel test:
 
 - This panel is not dgVoodoo2 and makes no equivalence claim.
 - Software rasterizer is the fallback, not hardware acceleration.
