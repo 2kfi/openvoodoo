@@ -457,7 +457,7 @@ static void test_vtable_arity_and_stubs() {
 
   const VTableSpec specs[] = {
     {"device",     *reinterpret_cast<Fn*const*>(device), device, 98, kDeviceSlotExpect,
-     {0,1,2,6,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,66,67,68,69,70,71,73,75,76,77,83,84,85,86,94}},
+     {0,1,2,6,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,66,67,68,69,70,71,73,75,76,77,78,79,82,83,84,85,86,94}},
     {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,3,4,5,7,8,9,12,13}},
     {"texture2d",  *reinterpret_cast<Fn*const*>(tex),    tex,    13, kTextureSlotExpect,  {0,1,2,3,4,5,6,10,11,12}},
     {"buffer",     *reinterpret_cast<Fn*const*>(buf),    buf,    13, kBufferSlotExpect,   {0,1,2,3,4,5,6,10,11,12}},
@@ -486,6 +486,63 @@ static void test_vtable_arity_and_stubs() {
   rel(ss); rel(rss); rel(dss); rel(bs);
   rel(srv); rel(dsv); rel(rtv); rel(buf); rel(tex); rel(sc); rel(device);
   std::printf("ok vtable arity/stubs\n");
+}
+
+static void test_unimplemented_shader_creation_validation() {
+  using namespace ov;
+  using namespace ov::abi10;
+
+  void *device = nullptr;
+  assert(D3D10CreateDevice(nullptr, D3D10_DRIVER_TYPE_UNKNOWN, nullptr, 0,
+                           D3D10_SDK_VERSION, &device) == S_OK);
+  assert(device != nullptr);
+
+  const u32 inputElement = 0;
+  const u8 bytecode = 0;
+  using CreateInputLayout =
+      HRESULT(OV_STDCALL *)(void *, const void *, UINT, const void *, size_t, void **);
+  const auto createInputLayout = m<CreateInputLayout>(device, 78);
+  const void *elements = &inputElement;
+  const void *code = &bytecode;
+  void *output = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
+
+  // The handler clears caller storage before rejecting invalid arguments.
+  assert(createInputLayout(device, nullptr, 1, code, 1, &output) == E_INVALIDARG);
+  assert(output == nullptr);
+  output = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
+  assert(createInputLayout(device, elements, 0, code, 1, &output) == E_INVALIDARG);
+  assert(output == nullptr);
+  output = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
+  assert(createInputLayout(device, elements, 1, nullptr, 1, &output) == E_INVALIDARG);
+  assert(output == nullptr);
+  output = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
+  assert(createInputLayout(device, elements, 1, code, 0, &output) == E_INVALIDARG);
+  assert(output == nullptr);
+  assert(createInputLayout(device, elements, 1, code, 1, nullptr) == E_INVALIDARG);
+  output = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
+  assert(createInputLayout(device, elements, 1, code, 1, &output) == E_NOTIMPL);
+  assert(output == nullptr);
+
+  using CreateShader = HRESULT(OV_STDCALL *)(void *, const void *, size_t, void **);
+  const auto checkShaderCreation = [&](size_t slot) {
+    const auto createShader = m<CreateShader>(device, slot);
+    void *shader = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
+    assert(createShader(device, nullptr, 1, &shader) == E_INVALIDARG);
+    assert(shader == nullptr);
+    shader = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
+    assert(createShader(device, code, 0, &shader) == E_INVALIDARG);
+    assert(shader == nullptr);
+    assert(createShader(device, code, 1, nullptr) == E_INVALIDARG);
+    shader = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
+    assert(createShader(device, code, 1, &shader) == E_NOTIMPL);
+    assert(shader == nullptr);
+  };
+
+  checkShaderCreation(79); // CreateVertexShader
+  checkShaderCreation(82); // CreatePixelShader
+
+  m<ULONG(OV_STDCALL *)(void *)>(device, 2)(device);
+  std::printf("ok shader creation validation\n");
 }
 
 static void test_resource_lifecycle_and_state() {
@@ -1399,6 +1456,7 @@ int main() {
   test_creation_validation();
   test_vtable_and_exports();
   test_vtable_arity_and_stubs();
+  test_unimplemented_shader_creation_validation();
   test_resource_lifecycle_and_state();
   test_private_data();
   test_device_lifetime_before_children();
