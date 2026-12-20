@@ -662,7 +662,8 @@ void testInjectedVulkanResourcesAndState() {
   assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
   assert(g_fake->drawCalls == 1 && g_fake->lastVertices.size() == 3);
   assert(g_fake->lastTarget != 0);
-  assert(g_fake->lastVertices[0].position.x == -1 && g_fake->lastVertexBuffer >= 100);
+  assert(g_fake->lastVertices[0].position.x == -1);
+  assert(g_fake->lastVertexBuffer == 0); // The shim passes its decoded vertex array.
   assert(g_fake->lastPrimitive == ov::BackendPrimitive::TriangleList);
 
   const int depthClearBefore = g_fake->clearCalls;
