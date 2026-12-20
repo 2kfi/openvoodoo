@@ -1835,8 +1835,12 @@ HRESULT OV_STDCALL swapPresent(void *face, u32 syncInterval, u32 flags) {
   }
   // The selected backend always presents. A software backend also advances the
   // local CPU mirror so legacy Map(READ) sees the previous front buffer.
+  if (flags == abi11::DXGI_PRESENT_TEST)
+    return S_OK;
+  if (!swap->back)
+    return abi11::DXGI_ERROR_INVALID_CALL;
   const HRESULT status = asHresult(swap->device->backend->presentRenderTarget(
-      swap->back ? swap->back->renderTargetHandle : 0));
+      swap->back->renderTargetHandle));
   if (status == S_OK && swap->back) {
     syncRenderTargetMirror(swap->back.get());
     Surface *front = swap->device->backend->frontSurface();
@@ -1871,6 +1875,57 @@ HRESULT OV_STDCALL swapGetDesc(void *face, abi11::SwapChainDesc *desc) {
   return S_OK;
 }
 
+HRESULT OV_STDCALL swapResizeBuffers(void *face, u32 bufferCount, u32 width, u32 height,
+                                     u32 newFormat, u32 flags) {
+  SwapChainObject *swap = asSwapChain(face);
+  if (!swap || !swap->device || !swap->device->backend)
+    return E_FAIL;
+  if ((bufferCount != 0 && bufferCount != 1) || flags != 0 ||
+      (newFormat != 0 && newFormat != swap->desc.bufferDesc.format))
+    return abi11::DXGI_ERROR_UNSUPPORTED;
+  const u32 newWidth = width ? width : swap->desc.bufferDesc.width;
+  const u32 newHeight = height ? height : swap->desc.bufferDesc.height;
+  if (!newWidth || !newHeight || newWidth > MaxTextureDimension ||
+      newHeight > MaxTextureDimension)
+    return E_INVALIDARG;
+  if (!swap->back || swap->back->refs != 1 || swap->back.use_count() != 2)
+    return abi11::DXGI_ERROR_INVALID_CALL;
+
+  std::unique_ptr<Surface> nextFront(new Surface());
+  if (!nextFront->create(static_cast<int>(newWidth), static_cast<int>(newHeight),
+                         PixelFormat::ARGB8888))
+    return E_OUTOFMEMORY;
+  const BackendRenderTargetDesc targetDesc{static_cast<int>(newWidth),
+                                            static_cast<int>(newHeight),
+                                            PixelFormat::ARGB8888};
+  Status status = swap->back->renderTargetHandle
+                      ? swap->device->backend->resizeRenderTarget(
+                            swap->back->renderTargetHandle, targetDesc)
+                      : swap->device->backend->resize(static_cast<int>(newWidth),
+                                                      static_cast<int>(newHeight));
+  if (status != Status::Ok)
+    return asHresult(status);
+  if (swap->back->owned && swap->back->owned->create(static_cast<int>(newWidth),
+                                                     static_cast<int>(newHeight),
+                                                     PixelFormat::ARGB8888))
+    swap->back->surface = swap->back->owned.get();
+  else if (swap->back->renderTargetHandle)
+    swap->back->surface =
+        swap->device->backend->renderTargetSurface(swap->back->renderTargetHandle);
+  swap->back->textureDesc.width = newWidth;
+  swap->back->textureDesc.height = newHeight;
+  swap->front = std::move(nextFront);
+  swap->desc.bufferDesc.width = newWidth;
+  swap->desc.bufferDesc.height = newHeight;
+  swap->device->width = static_cast<int>(newWidth);
+  swap->device->height = static_cast<int>(newHeight);
+  if (swap->device->context) {
+    swap->device->context->viewportCount = 0;
+    applyBackendState(swap->device->context);
+  }
+  return S_OK;
+}
+
 u32 selectLevel(const u32 *levels, u32 count) {
   if (!levels || count == 0)
     return abi11::D3D_FEATURE_LEVEL_11_0;
@@ -1882,8 +1937,10 @@ u32 selectLevel(const u32 *levels, u32 count) {
 }
 
 BackendSelection wrapForMirror(std::unique_ptr<Backend> backend, bool localPath) {
-  if (backend && !localPath && backend->kind() == BackendKind::Software)
-    backend.reset(new MirroringBackend(std::move(backend)));
+  // Software is already a CPU renderer with readable target surfaces. Do not
+  // wrap it in a second renderer or report it as a non-local presentation path.
+  if (backend && backend->kind() == BackendKind::Software)
+    localPath = true;
   return {std::move(backend), localPath};
 }
 
@@ -1894,7 +1951,7 @@ BackendSelection selectBackend(u32 driverType) {
     if (!backend) {
       g_lastSelectedKind = BackendKind::Software;
       g_lastReason = "test selector returned null; using local software backend";
-      return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
+      return {ov::createBackend(BackendKind::Software), true};
     }
     g_lastSelectedKind = backend->kind();
     g_lastReason = nullptr;
@@ -1915,9 +1972,11 @@ BackendSelection selectBackend(u32 driverType) {
   return wrapForMirror(std::move(backend), false);
 }
 
-Status initOneBackend(DeviceObject *device, int width, int height) {
+Status initOneBackend(DeviceObject *device, int width, int height,
+                      const BackendWindowDesc &window = {}) {
   const BackendDesc desc{width, height, PixelFormat::ARGB8888};
-  Status status = device->backend->initialize(desc);
+  const BackendPresentationConfig presentation{};
+  Status status = device->backend->initialize(desc, window, presentation);
   if (status != Status::Ok)
     return status;
   status = device->backend->saveState(&device->initialState);
@@ -1926,17 +1985,18 @@ Status initOneBackend(DeviceObject *device, int width, int height) {
   return Status::Ok;
 }
 
-Status initializeDevice(DeviceObject *device, int width, int height) {
-  const Status status = initOneBackend(device, width, height);
+Status initializeDevice(DeviceObject *device, int width, int height,
+                        const BackendWindowDesc &window = {}) {
+  const Status status = initOneBackend(device, width, height, window);
   if (status == Status::Ok || device->localBackend)
     return status;
   // A selected backend that cannot initialize is the only production fallback;
-  // report the fallback kind rather than the backend that failed to initialize.
-  device->backend.reset(new SoftwareBackend());
+  // the software path receives the same native destination descriptor.
+  device->backend = ov::createBackend(BackendKind::Software);
   device->localBackend = true;
   g_lastSelectedKind = BackendKind::Software;
   g_lastReason = "Backend::initialize failed; using local software backend";
-  return initOneBackend(device, width, height);
+  return device->backend ? initOneBackend(device, width, height, window) : Status::NoDevice;
 }
 
 // Slot counts and arities transcribed from Wine's d3d11.idl/dxgi.idl and checked
@@ -2089,6 +2149,7 @@ void initVtables() {
   set<9>(SwapChainObject::vtbl, swapGetBuffer);
   set<12>(SwapChainObject::vtbl, swapGetDesc);
   set<13>(SwapChainObject::vtbl, swapResizeBuffers);
+  set<13>(SwapChainObject::vtbl, swapResizeBuffers);
 
   initResourceVtbl(ResourceObject::bufferVtbl);
   initResourceVtbl(ResourceObject::textureVtbl);
@@ -2216,7 +2277,9 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   const int height = static_cast<int>(swapChainDesc->bufferDesc.height);
   owner->width = width;
   owner->height = height;
-  if (d3d11::initializeDevice(owner, width, height) != Status::Ok) {
+  d3d11::BackendWindowDesc window{};
+  window.nativeWindowHandle = reinterpret_cast<uintptr_t>(swapChainDesc->outputWindow);
+  if (d3d11::initializeDevice(owner, width, height, window) != Status::Ok) {
     d3d11::destroyFresh(owner,
                         static_cast<d3d11::ContextObject *>(
                             static_cast<d3d11::Face *>(*immediateContext)->object));
@@ -2238,6 +2301,20 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   auto front = std::unique_ptr<Surface>(new Surface(width, height, PixelFormat::ARGB8888));
   front->clear(makeColor(0xff000000));
   auto *back = d3d11::makeResource<d3d11::ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D);
+  back->device = owner;
+  d3d11::deviceAddRef(&owner->face);
+  back->isBackBuffer = true;
+  const BackendRenderTargetDesc targetDesc{width, height, PixelFormat::ARGB8888};
+  const Status targetStatus = owner->backend->createRenderTarget(targetDesc,
+                                                                   &back->renderTargetHandle);
+  if (targetStatus != Status::Ok && targetStatus != Status::Unsupported) {
+    owner->backend->destroyResource(handle);
+    d3d11::resourceRelease(&back->face);
+    d3d11::destroyFresh(owner, context);
+    *device = nullptr;
+    *immediateContext = nullptr;
+    return d3d11::asHresult(targetStatus);
+  }
   back->textureDesc.width = static_cast<u32>(width);
   back->textureDesc.height = static_cast<u32>(height);
   back->textureDesc.mipLevels = 1;
@@ -2247,9 +2324,9 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   back->textureDesc.usage = abi11::D3D11_USAGE_DEFAULT;
   back->textureDesc.bindFlags = abi11::D3D11_BIND_RENDER_TARGET;
   back->backendHandle = handle;
-  // Keep a CPU mirror surface for legacy Map(READ). MirroringBackend exposes
-  // the software mirror even when the selected backend kind is Vulkan.
-  back->surface = owner->backend->frontSurface();
+  back->surface = back->renderTargetHandle
+                      ? owner->backend->renderTargetSurface(back->renderTargetHandle)
+                      : owner->backend->frontSurface();
   auto *swap = new d3d11::SwapChainObject(owner, *swapChainDesc, std::move(front), back->keeper);
   swap->face = {&d3d11::SwapChainObject::vtbl, swap};
   owner->refs++; // swapchain holds a device reference
