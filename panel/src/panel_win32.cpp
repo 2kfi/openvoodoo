@@ -830,17 +830,15 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
   } else if (state.activeTab == 1) {
     const int topCardBottom = top + scale(77, state.dpi);
     const int middleTop = top + scale(84, state.dpi);
-    const int middleBottom = top + scale(245, state.dpi);
-    const int miscTop = top + scale(252, state.dpi);
+    const int middleBottom = top + scale(183, state.dpi);
+    const int miscTop = top + scale(190, state.dpi);
     groups[0] = {{margin, top, margin + leftWidth, topCardBottom}, L"3Dfx card"};
     groups[1] = {{rightX, top, width - margin, topCardBottom}, L"Onboard RAM"};
     groups[2] = {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"};
-    groups[3] = {{rightX, middleTop, width - margin, top + scale(160, state.dpi)},
+    groups[3] = {{rightX, middleTop, width - margin, middleBottom},
                  L"Resolution"};
-    groups[4] = {{rightX, top + scale(167, state.dpi), width - margin, middleBottom},
-                 L"Antialiasing"};
-    groups[5] = {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"};
-    count = 6;
+    groups[4] = {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"};
+    count = 5;
   } else {
     const int videoBottom = top + scale(74, state.dpi);
     const int middleTop = top + scale(81, state.dpi);
