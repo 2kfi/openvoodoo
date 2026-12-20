@@ -307,16 +307,16 @@ void populateBindings(AppState &state) {
   addChoice(state, 0, L"Logging level", &settings.logLevel,
             {L"Off", L"Info", L"Warn", L"Verbose"}, L"Recorded logging preference.", 0);
   place(3, 0);
-  addText(state, 0, L"Wrapper DLL path", &settings.dllPath,
+  addText(state, 0, L"DLL path", &settings.dllPath,
           L"Directory containing the wrapper DLLs. This panel does not inject them.", 0);
   place(3, 1);
-  addText(state, 0, L"Profile path", &settings.profilePath,
+  addText(state, 0, L"Profile", &settings.profilePath,
           L"Per-game profile location. No files are created here unless you save.", 0);
   place(3, 2);
   addText(state, 0, L"Config file", &settings.configPath,
           L"INI file used by Apply and OK through the public C ABI.", 0);
   place(3, 3);
-  addText(state, 0, L"DXVK DLL directory", &settings.dxvkDirectory,
+  addText(state, 0, L"DXVK path", &settings.dxvkDirectory,
           L"User-supplied prebuilt DXVK DLLs. They are never loaded or launched by this panel.", 0);
   place(3, 4);
 
@@ -417,20 +417,7 @@ void rebuildBrushes(AppState &state) {
   state.buttonBrush = CreateSolidBrush(colors.button);
 }
 
-using SetWindowThemeFn = HRESULT(WINAPI *)(HWND, LPCWSTR, LPCWSTR);
 
-void applyLightControlTheme(HWND control) {
-  if (control == nullptr)
-    return;
-  HMODULE themeLibrary = LoadLibraryW(L"uxtheme.dll");
-  if (themeLibrary == nullptr)
-    return;
-  const auto setWindowTheme =
-      castProc<SetWindowThemeFn>(GetProcAddress(themeLibrary, "SetWindowTheme"));
-  if (setWindowTheme != nullptr)
-    setWindowTheme(control, L"", L"");
-  FreeLibrary(themeLibrary);
-}
 
 void refreshTheme(HWND window, AppState &state) {
   state.settings.theme = 0;
@@ -512,7 +499,6 @@ void createControls(HWND window, AppState &state) {
       0, 0, 0, 0, window,
       reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdTabBase)),
       instance, nullptr);
-  applyLightControlTheme(state.tabControl);
   for (int i = 0; i < kTabCount; ++i) {
     TCITEMW item{};
     item.mask = TCIF_TEXT;
@@ -522,7 +508,8 @@ void createControls(HWND window, AppState &state) {
   TabCtrl_SetCurSel(state.tabControl, state.activeTab);
 
   for (Binding &binding : state.bindings) {
-    if (binding.kind != BindingKind::Check && binding.kind != BindingKind::Radio) {
+    if (binding.tab != -1 && binding.kind != BindingKind::Check &&
+        binding.kind != BindingKind::Radio) {
       const DWORD labelStyle = WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS;
       binding.labelWindow = CreateWindowExW(0, L"STATIC", binding.label.c_str(), labelStyle,
                                             0, 0, 0, 0, window, nullptr, instance, nullptr);
@@ -580,9 +567,6 @@ void createControls(HWND window, AppState &state) {
       }
     }
 
-    if (binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool ||
-        (binding.tab == -1 && binding.kind == BindingKind::Text))
-      applyLightControlTheme(binding.control);
     if (binding.kind == BindingKind::Radio) {
       for (HWND control : binding.extraControls)
         addTooltip(window, state.tooltip, control, binding.tooltip);
@@ -687,7 +671,7 @@ std::vector<PanelGroup> panelGroups(HWND window, const AppState &state) {
 
 bool splitGroup(const AppState &state, int group) {
   if (state.activeTab == 0)
-    return group == 0 || group == 1 || group == 3;
+    return group == 0 || group == 1;
   if (state.activeTab == 1)
     return group == 0 || group == 4;
   return group == 0 || group == 5;
@@ -782,7 +766,27 @@ void layoutControls(HWND window, AppState &state) {
     const int rowStep = groupRowStep(state, binding.group);
     const int topPad = scale(21, state.dpi);
     const int y = group.top + topPad + binding.row * rowStep;
-    if (binding.kind == BindingKind::Check) {
+    if (state.activeTab == 0 && binding.group == 3) {
+      // Single-line entries keep the profile paths readable in the narrow
+      // right-hand Miscellaneous group without overflowing its lower edge.
+      const int rowY = group.top + scale(18, state.dpi) +
+                       binding.row * scale(23, state.dpi);
+      const int labelWidth = scale(66, state.dpi);
+      const int controlX = x + labelWidth + scale(4, state.dpi);
+      const int controlWidth = fieldWidth - labelWidth - scale(4, state.dpi);
+      if (binding.labelWindow != nullptr) {
+        SetWindowPos(binding.labelWindow, nullptr, x, rowY,
+                     labelWidth, scale(18, state.dpi),
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(binding.labelWindow, visible);
+      }
+      const int controlHeight =
+          binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool
+              ? scale(126, state.dpi)
+              : scale(18, state.dpi);
+      SetWindowPos(binding.control, nullptr, controlX, rowY,
+                   controlWidth, controlHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+    } else if (binding.kind == BindingKind::Check) {
       SetWindowPos(binding.control, nullptr, x, y, fieldWidth,
                    scale(18, state.dpi), SWP_NOZORDER | SWP_NOACTIVATE);
     } else if (binding.kind == BindingKind::Radio) {
@@ -1287,7 +1291,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
   case WM_GETMINMAXINFO:
     if (state != nullptr) {
       auto *limits = reinterpret_cast<MINMAXINFO *>(lParam);
-      RECT minimumClient{0, 0, scale(462, state->dpi), scale(585, state->dpi)};
+      RECT minimumClient{0, 0, scale(446, state->dpi), scale(565, state->dpi)};
       const DWORD windowStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
       const DWORD extendedStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE));
       AdjustWindowRectEx(&minimumClient, windowStyle, FALSE, extendedStyle);
@@ -1368,7 +1372,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCommand) {
   auto state = std::make_unique<AppState>();
   const DWORD style = WS_OVERLAPPEDWINDOW;
   const DWORD extendedStyle = WS_EX_CONTROLPARENT | WS_EX_CLIENTEDGE;
-  RECT desiredClient{0, 0, 462, 585};
+  RECT desiredClient{0, 0, 446, 565};
   AdjustWindowRectEx(&desiredClient, style, FALSE, extendedStyle);
   const std::wstring title =
       std::wstring(L"OpenVoodoo ") + widen(ov_version()) + L" - Control Panel";
@@ -1381,7 +1385,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCommand) {
     return 1;
 
   state->dpi = static_cast<int>(queryDpi(window));
-  RECT scaledClient{0, 0, scale(462, state->dpi), scale(585, state->dpi)};
+  RECT scaledClient{0, 0, scale(446, state->dpi), scale(565, state->dpi)};
   AdjustWindowRectEx(&scaledClient, style, FALSE, extendedStyle);
   SetWindowPos(window, nullptr, 80, 80,
                scaledClient.right - scaledClient.left,
