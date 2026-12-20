@@ -717,9 +717,20 @@ static void test_offscreen_render_target_selection() {
   textureDesc.bindFlags = 0x20; // D3D10_BIND_RENDER_TARGET
   using CreateTexture = HRESULT(OV_STDCALL *)(void *, const D3D10_TEXTURE2D_DESC *,
                                                const D3D10_SUBRESOURCE_DATA *, void **);
+  std::vector<u8> initialPixels(16 * 16 * 4);
+  for (size_t i = 0; i < initialPixels.size(); i += 4) {
+    initialPixels[i + 0] = 0x12;
+    initialPixels[i + 1] = 0x34;
+    initialPixels[i + 2] = 0x56;
+    initialPixels[i + 3] = 0xff;
+  }
+  D3D10_SUBRESOURCE_DATA initialData{};
+  initialData.sysMem = initialPixels.data();
+  initialData.sysMemPitch = 16 * 4;
+
   void *textureA = nullptr;
   void *textureB = nullptr;
-  assert(m<CreateTexture>(device, 73)(device, &textureDesc, nullptr, &textureA) == S_OK);
+  assert(m<CreateTexture>(device, 73)(device, &textureDesc, &initialData, &textureA) == S_OK);
   assert(m<CreateTexture>(device, 73)(device, &textureDesc, nullptr, &textureB) == S_OK);
 
   using CreateView = HRESULT(OV_STDCALL *)(void *, void *, void *, void **);
@@ -737,6 +748,16 @@ static void test_offscreen_render_target_selection() {
   using UnmapTexture = void(OV_STDCALL *)(void *, UINT);
   const float red[4] = {1, 0, 0, 1};
   const float blue[4] = {0, 0, 1, 1};
+
+  // Initialized Texture2D render targets must expose their supplied contents
+  // through Map(READ), even before the first clear or draw.
+  D3D10_MAPPED_TEXTURE2D initialized{};
+  assert(m<MapTexture>(textureA, 10)(textureA, 0, 1, 0, &initialized) == S_OK);
+  const u8 *initialPixel = static_cast<const u8 *>(initialized.data) +
+                           8 * initialized.rowPitch + 8 * 4;
+  assert(initialPixel[0] == 0x12 && initialPixel[1] == 0x34 &&
+         initialPixel[2] == 0x56 && initialPixel[3] == 0xff);
+  m<UnmapTexture>(textureA, 11)(textureA, 0);
 
   void *targetA[] = {rtvA};
   m<OMSetTargets>(device, 24)(device, 1, targetA, nullptr);
