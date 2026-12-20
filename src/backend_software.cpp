@@ -1,5 +1,11 @@
 #include "ov/backend.h"
 #include <cstring>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <map>
 #include <new>
 #include <limits>
@@ -84,6 +90,11 @@ struct Resource {
   std::vector<u8> bytes;
 };
 
+struct SoftwareRenderTarget {
+  Surface surface;
+  std::unique_ptr<Rasterizer> rasterizer;
+};
+
 class SoftwareBackend final : public Backend {
 public:
   BackendKind kind() const override { return BackendKind::Software; }
@@ -105,6 +116,9 @@ public:
     }
 
     resources_.clear();
+    renderTargets_.clear();
+    window_ = {};
+    presentation_ = {};
     initialized_ = true;
     state_ = BackendState{};
     state_.viewport = {0, 0, desc.width, desc.height};
@@ -115,9 +129,31 @@ public:
   bool available() const override { return true; }
   const char *unavailableReason() const override { return nullptr; }
 
+  Status initialize(const BackendDesc &desc, const BackendWindowDesc &window,
+                    const BackendPresentationConfig &presentation) override {
+    Status status = initialize(desc);
+    if (status != Status::Ok)
+      return status;
+    if (window.nativeWindowHandle != 0 || window.nativeInstanceHandle != 0) {
+#ifdef _WIN32
+      HWND hwnd = reinterpret_cast<HWND>(window.nativeWindowHandle);
+      if (!hwnd || !IsWindow(hwnd))
+        return Status::NoDevice;
+#else
+      return Status::Unsupported;
+#endif
+    }
+    window_ = window;
+    presentation_ = presentation;
+    return Status::Ok;
+  }
+
   BackendCapabilities capabilities() const override {
     BackendCapabilities result;
     result.offscreenRendering = true;
+#ifdef _WIN32
+    result.windowPresentation = true;
+#endif
     result.depthBuffer = true;
     result.textureSampling = true;
     result.readback = true;
@@ -252,37 +288,13 @@ public:
     if (status != Status::Ok)
       return status;
 
-    const Surface *texture = nullptr;
     if (state.texture != 0) {
       Resource *resource = find(state.texture);
       if (!resource || resource->type != Resource::Type::Texture)
         return Status::InvalidArgument;
-      texture = &resource->texture;
     }
-
-    rasterizer_->setTransform(TransformState::World, state.world);
-    rasterizer_->setTransform(TransformState::View, state.view);
-    rasterizer_->setTransform(TransformState::Projection, state.projection);
-    rasterizer_->setViewport(state.viewport);
-    rasterizer_->setScissor(state.scissor);
-    rasterizer_->setCullMode(state.cull);
-    rasterizer_->setBlendMode(state.blend);
-    rasterizer_->setTextureFilter(state.filter);
-    rasterizer_->setWrapMode(state.wrap);
-    rasterizer_->setDepthTest(state.depthTest);
-    rasterizer_->setDepthWrite(state.depthWrite);
-    rasterizer_->setAlphaTest(state.alphaTest);
-    rasterizer_->setFog(state.fogEnabled, state.fogColor, state.fogStart, state.fogEnd);
-    rasterizer_->setMaterial(state.material);
-    rasterizer_->setAmbientLight(state.ambient);
-    for (size_t i = 0; i < state.lights.size(); ++i) {
-      if (state.lightEnabled[i])
-        rasterizer_->setLight(static_cast<int>(i), state.lights[i]);
-      else
-        rasterizer_->disableLight(static_cast<int>(i));
-    }
-    rasterizer_->setTexture(texture);
     state_ = state;
+    applyStateTo(*rasterizer_, state_);
     return Status::Ok;
   }
 
@@ -300,74 +312,127 @@ public:
     Status status = ready();
     if (status != Status::Ok)
       return status;
-    if (count == 0 || (indices != nullptr && indexCount == 0) ||
-        (indices == nullptr && indexCount != 0))
-      return Status::InvalidArgument;
+    return drawTo(*rasterizer_, primitive, vertices, count, vertexBuffer, indices, indexCount);
+  }
 
-    const u8 *raw = nullptr;
-    if (vertexBuffer != 0) {
-      Resource *resource = find(vertexBuffer);
-      if (!resource || resource->type != Resource::Type::Buffer ||
-          count > resource->bytes.size() / sizeof(BackendVertex))
-        return Status::InvalidArgument;
-      raw = resource->bytes.data();
-    } else if (!vertices) {
+  Status createRenderTarget(const BackendRenderTargetDesc &desc, u64 *handle) override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    if (!handle || !validRenderTargetDimensions(desc.width, desc.height, desc.format))
       return Status::InvalidArgument;
-    }
-
-    std::vector<Vertex> converted;
-    bool validIndex = true;
     try {
-      const size_t total = indices ? indexCount : count;
-      converted.reserve(total);
-      auto append = [&](size_t index) {
-        if (index >= count) {
-          validIndex = false;
-          return;
-        }
-        BackendVertex vertex{};
-        if (raw)
-          std::memcpy(&vertex, raw + index * sizeof(BackendVertex), sizeof(vertex));
-        else
-          vertex = vertices[index];
-        converted.push_back(
-            {vertex.position, vertex.normal, vertex.diffuse, vertex.u, vertex.v});
-      };
-      for (size_t i = 0; i < total; ++i)
-        append(indices ? indices[i] : i);
+      auto target = std::make_unique<SoftwareRenderTarget>();
+      if (!target->surface.create(desc.width, desc.height, desc.format))
+        return Status::OutOfMemory;
+      target->rasterizer = std::make_unique<Rasterizer>(target->surface);
+      const u64 id = nextHandle_++;
+      if (!renderTargets_.emplace(id, std::move(target)).second)
+        return Status::RuntimeError;
+      *handle = id;
     } catch (const std::bad_alloc &) {
       return Status::OutOfMemory;
-    }
-    if (!validIndex)
-      return Status::InvalidArgument;
-
-    switch (primitive) {
-    case BackendPrimitive::PointList:
-      rasterizer_->drawPoints(converted.data(), converted.size());
-      break;
-    case BackendPrimitive::LineList:
-      rasterizer_->drawLines(converted.data(), converted.size());
-      break;
-    case BackendPrimitive::TriangleList:
-      rasterizer_->drawTriangles(converted.data(), converted.size());
-      break;
-    case BackendPrimitive::TriangleStrip:
-      for (size_t i = 0; i + 2 < converted.size(); ++i) {
-        if ((i & 1) == 0)
-          rasterizer_->drawTriangle(converted[i], converted[i + 1], converted[i + 2]);
-        else
-          rasterizer_->drawTriangle(converted[i + 1], converted[i], converted[i + 2]);
-      }
-      break;
-    case BackendPrimitive::TriangleFan:
-      for (size_t i = 1; i + 1 < converted.size(); ++i)
-        rasterizer_->drawTriangle(converted[0], converted[i], converted[i + 1]);
-      break;
-    default:
+    } catch (const std::length_error &) {
       return Status::InvalidArgument;
     }
-    rasterizer_->flush();
     return Status::Ok;
+  }
+
+  Status destroyRenderTarget(u64 target) override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    if (target == 0 || renderTargets_.erase(target) == 0)
+      return Status::InvalidArgument;
+    return Status::Ok;
+  }
+
+  Status clearRenderTarget(u64 target, const Color &color, float depth) override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    if (target == 0)
+      return clear(color, depth);
+    auto it = renderTargets_.find(target);
+    if (it == renderTargets_.end())
+      return Status::InvalidArgument;
+    applyStateTo(*it->second->rasterizer, state_);
+    it->second->rasterizer->clear(color, depth);
+    return Status::Ok;
+  }
+
+  Status drawRenderTarget(u64 target, BackendPrimitive primitive,
+                          const BackendVertex *vertices, size_t count, u64 vertexBuffer,
+                          const u32 *indices, size_t indexCount) override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    if (target == 0)
+      return draw(primitive, vertices, count, vertexBuffer, indices, indexCount);
+    auto it = renderTargets_.find(target);
+    if (it == renderTargets_.end())
+      return Status::InvalidArgument;
+    return drawTo(*it->second->rasterizer, primitive, vertices, count, vertexBuffer, indices,
+                  indexCount);
+  }
+
+  Surface *renderTargetSurface(u64 target) override {
+    if (!initialized_)
+      return nullptr;
+    if (target == 0)
+      return &back_;
+    auto it = renderTargets_.find(target);
+    return it == renderTargets_.end() ? nullptr : &it->second->surface;
+  }
+
+  Status resizeRenderTarget(u64 target, const BackendRenderTargetDesc &desc) override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    if (target == 0 || !validRenderTargetDimensions(desc.width, desc.height, desc.format))
+      return Status::InvalidArgument;
+    auto it = renderTargets_.find(target);
+    if (it == renderTargets_.end())
+      return Status::InvalidArgument;
+    Surface next;
+    try {
+      if (!next.create(desc.width, desc.height, desc.format))
+        return Status::OutOfMemory;
+      it->second->surface = std::move(next);
+      it->second->rasterizer->resize();
+      applyStateTo(*it->second->rasterizer, state_);
+    } catch (const std::bad_alloc &) {
+      return Status::OutOfMemory;
+    } catch (const std::length_error &) {
+      return Status::InvalidArgument;
+    }
+    return Status::Ok;
+  }
+
+  Status presentRenderTarget(u64 target) override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    auto it = renderTargets_.find(target);
+    if (target == 0 || it == renderTargets_.end())
+      return target == 0 ? present() : Status::InvalidArgument;
+    const Surface &source = it->second->surface;
+    if (front_.width() != source.width() || front_.height() != source.height() ||
+        front_.format() != source.format()) {
+      Surface next;
+      try {
+        if (!next.create(source.width(), source.height(), source.format()))
+          return Status::OutOfMemory;
+      } catch (const std::bad_alloc &) {
+        return Status::OutOfMemory;
+      }
+      front_ = std::move(next);
+    }
+    BlitFlags flags;
+    if (!front_.blit(source, {0, 0, source.width(), source.height()},
+                     {0, 0, source.width(), source.height()}, flags))
+      return Status::RuntimeError;
+    return presentNative(front_);
   }
 
   Status present() override {
@@ -376,7 +441,8 @@ public:
       return status;
     std::swap(back_, front_);
     rasterizer_->resize();
-    return restoreState(state_);
+    status = restoreState(state_);
+    return status == Status::Ok ? presentNative(front_) : status;
   }
 
   Surface *frontSurface() override { return initialized_ ? &front_ : nullptr; }
@@ -491,6 +557,136 @@ public:
   }
 
 private:
+  void applyStateTo(Rasterizer &rasterizer, const BackendState &state) {
+    const Surface *texture = nullptr;
+    if (state.texture != 0) {
+      auto it = resources_.find(state.texture);
+      if (it != resources_.end() && it->second.type == Resource::Type::Texture)
+        texture = &it->second.texture;
+    }
+    rasterizer.setTransform(TransformState::World, state.world);
+    rasterizer.setTransform(TransformState::View, state.view);
+    rasterizer.setTransform(TransformState::Projection, state.projection);
+    rasterizer.setViewport(state.viewport);
+    rasterizer.setScissor(state.scissor);
+    rasterizer.setCullMode(state.cull);
+    rasterizer.setBlendMode(state.blend);
+    rasterizer.setTextureFilter(state.filter);
+    rasterizer.setWrapMode(state.wrap);
+    rasterizer.setDepthTest(state.depthTest);
+    rasterizer.setDepthWrite(state.depthWrite);
+    rasterizer.setAlphaTest(state.alphaTest);
+    rasterizer.setFog(state.fogEnabled, state.fogColor, state.fogStart, state.fogEnd);
+    rasterizer.setMaterial(state.material);
+    rasterizer.setAmbientLight(state.ambient);
+    for (size_t i = 0; i < state.lights.size(); ++i) {
+      if (state.lightEnabled[i])
+        rasterizer.setLight(static_cast<int>(i), state.lights[i]);
+      else
+        rasterizer.disableLight(static_cast<int>(i));
+    }
+    rasterizer.setTexture(texture);
+  }
+
+  Status drawTo(Rasterizer &target, BackendPrimitive primitive, const BackendVertex *vertices,
+                size_t count, u64 vertexBuffer, const u32 *indices, size_t indexCount) {
+    if (count == 0 || (indices != nullptr && indexCount == 0) ||
+        (indices == nullptr && indexCount != 0))
+      return Status::InvalidArgument;
+    const u8 *raw = nullptr;
+    if (vertexBuffer != 0) {
+      Resource *resource = find(vertexBuffer);
+      if (!resource || resource->type != Resource::Type::Buffer ||
+          count > resource->bytes.size() / sizeof(BackendVertex))
+        return Status::InvalidArgument;
+      raw = resource->bytes.data();
+    } else if (!vertices) {
+      return Status::InvalidArgument;
+    }
+    std::vector<Vertex> converted;
+    bool validIndex = true;
+    try {
+      const size_t total = indices ? indexCount : count;
+      converted.reserve(total);
+      auto append = [&](size_t index) {
+        if (index >= count) {
+          validIndex = false;
+          return;
+        }
+        BackendVertex vertex{};
+        if (raw)
+          std::memcpy(&vertex, raw + index * sizeof(BackendVertex), sizeof(vertex));
+        else
+          vertex = vertices[index];
+        converted.push_back({vertex.position, vertex.normal, vertex.diffuse, vertex.u, vertex.v});
+      };
+      for (size_t i = 0; i < total; ++i)
+        append(indices ? indices[i] : i);
+    } catch (const std::bad_alloc &) {
+      return Status::OutOfMemory;
+    }
+    if (!validIndex)
+      return Status::InvalidArgument;
+    applyStateTo(target, state_);
+    switch (primitive) {
+    case BackendPrimitive::PointList: target.drawPoints(converted.data(), converted.size()); break;
+    case BackendPrimitive::LineList: target.drawLines(converted.data(), converted.size()); break;
+    case BackendPrimitive::TriangleList: target.drawTriangles(converted.data(), converted.size()); break;
+    case BackendPrimitive::TriangleStrip:
+      for (size_t i = 0; i + 2 < converted.size(); ++i) {
+        if ((i & 1) == 0)
+          target.drawTriangle(converted[i], converted[i + 1], converted[i + 2]);
+        else
+          target.drawTriangle(converted[i + 1], converted[i], converted[i + 2]);
+      }
+      break;
+    case BackendPrimitive::TriangleFan:
+      for (size_t i = 1; i + 1 < converted.size(); ++i)
+        target.drawTriangle(converted[0], converted[i], converted[i + 1]);
+      break;
+    default:
+      return Status::InvalidArgument;
+    }
+    target.flush();
+    return Status::Ok;
+  }
+
+  Status presentNative(const Surface &surface) {
+    if (window_.nativeWindowHandle == 0)
+      return Status::Ok;
+#ifdef _WIN32
+    HWND hwnd = reinterpret_cast<HWND>(window_.nativeWindowHandle);
+    if (!hwnd || !IsWindow(hwnd))
+      return Status::NoDevice;
+    RECT client{};
+    if (!GetClientRect(hwnd, &client))
+      return Status::RuntimeError;
+    const int width = client.right - client.left;
+    const int height = client.bottom - client.top;
+    if (width <= 0 || height <= 0)
+      return Status::Ok;
+    HDC dc = GetDC(hwnd);
+    if (!dc)
+      return Status::NoDevice;
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap.bmiHeader.biWidth = surface.width();
+    bitmap.bmiHeader.biHeight = -surface.height();
+    bitmap.bmiHeader.biPlanes = 1;
+    bitmap.bmiHeader.biBitCount = 32;
+    bitmap.bmiHeader.biCompression = BI_RGB;
+    const int copied = StretchDIBits(dc, 0, 0, width, height, 0, 0, surface.width(),
+                                     surface.height(), surface.pixels(), &bitmap,
+                                     DIB_RGB_COLORS, SRCCOPY);
+    const BOOL flushed = GdiFlush();
+    ReleaseDC(hwnd, dc);
+    return copied == GDI_ERROR || !flushed ? Status::RuntimeError : Status::Ok;
+#else
+    (void)surface;
+    return Status::Unsupported;
+#endif
+  }
+
   Resource *find(u64 handle) {
     auto it = resources_.find(handle);
     return it == resources_.end() ? nullptr : &it->second;
@@ -504,6 +700,9 @@ private:
   std::unique_ptr<Rasterizer> rasterizer_;
   BackendState state_;
   std::map<u64, Resource> resources_;
+  std::map<u64, std::unique_ptr<SoftwareRenderTarget>> renderTargets_;
+  BackendWindowDesc window_{};
+  BackendPresentationConfig presentation_{};
   u64 nextHandle_ = 1;
 };
 
