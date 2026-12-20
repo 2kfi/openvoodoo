@@ -281,89 +281,138 @@ void addStatic(AppState &state, int tab, const std::wstring &label, const std::w
 
 void populateBindings(AppState &state) {
   ov::panel::Settings &s = state.settings;
+  const auto setRow = [&state](int value) {
+    if (!state.bindings.empty())
+      state.bindings.back().row = value;
+  };
 
-  // Shared selector stays visible as tabs change.
+  // Shared profile selector stays visible on every tab.
   addText(state, -1, L"Config folder / Running instance", &s.targetExecutable,
           L"Target executable associated with this profile. The panel does not launch or inject it.",
           0, 300);
 
-  // General: actual editable profile settings only.
-  addText(state, 0, L"Wrapper DLL path", &s.dllPath,
-          L"Directory containing the wrapper DLLs. This panel does not inject them.", 0, 230);
-  addText(state, 0, L"Profile path", &s.profilePath,
-          L"Per-game profile location. No files are created here unless you save.", 0, 230);
-  addText(state, 0, L"Config file", &s.configPath,
-          L"INI file used by Apply and OK through the public C ABI.", 0, 230);
-  addText(state, 0, L"DXVK DLL directory", &s.dxvkDirectory,
-          L"Your own prebuilt DXVK DLLs. The panel never loads, copies or launches them; "
-          L"OV_DXVK_DIR overrides this value.", 0, 230);
-
-  addChoice(state, 0, L"Logging level", &s.logLevel,
-            {L"Off", L"Info", L"Warn", L"Verbose"}, L"Recorded logging preference.", 1);
+  // General tab mirrors the reference categories: Rendering, Appearance,
+  // Color adjustments and Miscellaneous. Only settings that OpenVoodoo stores
+  // are editable; unsupported categories are explanatory text, not fake controls.
   addChoice(state, 0, L"Renderer", &s.renderer,
             {L"Software", L"Legacy (no runtime effect)"},
-            L"Software is the only working renderer. Vulkan currently provides device discovery only.", 1);
-  addNumber(state, 0, L"Scaling (%)", &s.scaling, 50, 400, L"Allowed range: 50-400 percent.", 1);
+            L"Software is the only working renderer. Vulkan currently provides device discovery only.", 0);
+  setRow(0);
+  addNumber(state, 0, L"Scaling (%)", &s.scaling, 50, 400,
+            L"Allowed range: 50-400 percent.", 0);
+  setRow(1);
   addChoice(state, 0, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
-            L"Profile preference only; this UI does not change a display mode.", 1);
+            L"Profile preference only; this UI does not change a display mode.", 0);
+  setRow(2);
+  addChoice(state, 0, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
+            L"Recorded preference; no scanout or present-timing validation is performed.", 0);
+  setRow(3);
+  addStatic(state, 0, L"Output boundary",
+            L"Software output only; no hardware presentation path", 0);
+  setRow(4);
+
   addChoice(state, 0, L"Theme", &s.theme, {L"Light", L"Dark", L"Follow OS"},
             L"Follow OS uses the Windows light/dark preference and high-contrast setting.", 1);
-  addChoice(state, 0, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
-            L"Recorded preference; no scanout or present-timing validation is performed.", 1);
-  addStatic(state, 0, L"Panel version", widen(ov_version()), 1);
-  addStatic(state, 0, L"Runtime", L"Profile editor only; no game or backend is started", 1);
+  setRow(0);
+  addStatic(state, 0, L"Color adjustments",
+            L"Not exposed by the current profile schema", 1);
+  setRow(2);
+  addChoice(state, 0, L"Logging level", &s.logLevel,
+            {L"Off", L"Info", L"Warn", L"Verbose"}, L"Recorded logging preference.", 1);
+  setRow(4);
+  addText(state, 0, L"Wrapper DLL path", &s.dllPath,
+          L"Directory containing the wrapper DLLs. This panel does not inject them.", 1, 145);
+  setRow(5);
+  addText(state, 0, L"Profile path", &s.profilePath,
+          L"Per-game profile location. No files are created here unless you save.", 1, 145);
+  setRow(6);
+  addText(state, 0, L"Config file", &s.configPath,
+          L"INI file used by Apply and OK through the public C ABI.", 1, 145);
+  setRow(7);
+  addText(state, 0, L"DXVK DLL directory", &s.dxvkDirectory,
+          L"Your own prebuilt DXVK DLLs. The panel never loads, copies or launches them; "
+          L"OV_DXVK_DIR overrides this value.", 1, 145);
+  setRow(8);
 
-  // Glide: show only controls and capabilities that exist in this project.
+  // Glide tab follows the same compact categories as the reference while
+  // showing the actual 2.x-shaped software interface, not fictitious hardware.
   addStatic(state, 1, L"Glide ABI", L"2.x-shaped signatures", 0);
+  setRow(0);
+  addStatic(state, 1, L"Texture path",
+            L"Software path; no physical TMU selection", 0);
+  setRow(2);
+  addStatic(state, 1, L"Source status",
+            statusLine(*std::find_if(ov::panel::statusMatrix().begin(),
+                                     ov::panel::statusMatrix().end(),
+                                     [](const ov::panel::StatusCounts &r) {
+                                       return std::string(r.area) == "Glide";
+                                     })), 0, statusMeaningTooltip());
+  setRow(3);
+
+  addStatic(state, 1, L"Onboard RAM",
+            L"No hardware RAM; CPU-backed mirror only", 1);
+  setRow(0);
+  addStatic(state, 1, L"Resolution",
+            L"No Glide display-mode selector", 1);
+  setRow(2);
+  addStatic(state, 1, L"Antialiasing",
+            L"No hardware MSAA path", 1);
+  setRow(4);
+
   addBool(state, 1, L"LFB mirror", &s.glideLfbMirror,
           L"CPU mirror only; front/back reads alias the current target.", 0);
-  for (const ov::panel::StatusCounts &row : ov::panel::statusMatrix()) {
-    if (std::string(row.area) == "Glide")
-      addStatic(state, 1, L"Source status", statusLine(row), 0, statusMeaningTooltip());
-  }
-  addStatic(state, 1, L"Frame buffer", L"No hardware-visible LFB", 1);
-  addStatic(state, 1, L"Readback", L"ARGB8888 rows from the CPU mirror only", 1);
-  addStatic(state, 1, L"Presentation", L"No WSI or retrace path", 1);
-  addStatic(state, 1, L"ABI boundary", L"Not an exact Glide 3.x ABI", 1);
+  setRow(8);
+  addStatic(state, 1, L"Readback",
+            L"ARGB8888 rows from the CPU mirror only", 1);
+  setRow(8);
+  addStatic(state, 1, L"Presentation",
+            L"No WSI or retrace path", 1);
+  setRow(9);
 
-  // DirectX: separate DirectDraw, D3D7/8/9 and D3D10/11/12 columns.
-  addStatic(state, 2, L"Surface path", L"Software mirror; blits are CPU-side", 0);
-  addStatic(state, 2, L"Display modes", L"Fixed 640x480 / 800x600 / 1024x768", 0);
-  addStatic(state, 2, L"Monitor", L"No GDI surface, scanout or monitor handle", 0);
-  addStatic(state, 2, L"Overlays", L"State tracked; not composited", 0);
-  for (const ov::panel::StatusCounts &row : ov::panel::statusMatrix()) {
-    if (std::string(row.area) == "DirectDraw")
-      addStatic(state, 2, L"Source status", statusLine(row), 0, statusMeaningTooltip());
-  }
-
+  // DirectX tab follows the Video card / VRAM / Texturing / Resolution /
+  // Antialiasing / Behavior / Miscellaneous grouping from the reference.
+  addChoice(state, 2, L"Renderer", &s.renderer,
+            {L"Software", L"Legacy (no runtime effect)"},
+            L"Software is the only working renderer; there is no hardware card selector.", 0);
+  setRow(0);
   addChoice(state, 2, L"Texture filter", &s.textureFilter, {L"Nearest", L"Bilinear"},
-            L"Software rasterizer filter recorded in the profile.", 1);
+            L"Software rasterizer filter recorded in the profile.", 0);
+  setRow(3);
   addNumber(state, 2, L"Anisotropy", &s.anisotropy, 1, 16,
-            L"Recorded only; no hardware sampler validation.", 1);
-  addNumber(state, 2, L"MSAA samples", &s.msaa, 0, 4,
-            L"Recorded only; the shims do not perform hardware multisampling.", 1);
+            L"Recorded only; no hardware sampler validation.", 0);
+  setRow(4);
   addChoice(state, 2, L"D3D9 back buffer", &s.d3d9BackBufferMirror,
             {L"Off", L"CPU-mirror snapshot"},
-            L"GetBackBuffer returns a CPU-mirror snapshot; it is not WSI presentation.", 1);
-  for (const ov::panel::StatusCounts &row : ov::panel::statusMatrix()) {
-    const std::string area(row.area);
-    if (area == "Direct3D 7" || area == "Direct3D 8" || area == "Direct3D 9")
-      addStatic(state, 2, widen(area), statusLine(row), 1, statusMeaningTooltip());
-  }
-
-  addStatic(state, 2, L"D3D11 exception", L"0 (zero-only); no flags accepted", 2);
-  addNumber(state, 2, L"D3D12 increment", &s.d3d12DescriptorIncrement, 1, 255,
-            L"Shim token stride only, not a driver descriptor increment.", 2);
+            L"GetBackBuffer returns a CPU-mirror snapshot; it is not WSI presentation.", 0);
+  setRow(8);
   addBool(state, 2, L"D3D12 CPU heaps", &s.d3d12CpuDescriptorHeaps,
-          L"Descriptor heaps are CPU token heaps; no GPU-visible descriptors.", 2);
-  addStatic(state, 2, L"Output shims", L"D3D10-D3D12 are software/CPU shims", 2);
-  addStatic(state, 2, L"SetName", L"Stub on D3D12 objects", 2);
-  addStatic(state, 2, L"Descriptor handles", L"Shim values, not driver handles", 2);
-  for (const ov::panel::StatusCounts &row : ov::panel::statusMatrix()) {
-    const std::string area(row.area);
-    if (area == "Direct3D 10" || area == "Direct3D 11" || area == "Direct3D 12")
-      addStatic(state, 2, widen(area), statusLine(row), 2, statusMeaningTooltip());
-  }
+          L"Descriptor heaps are CPU token heaps; no GPU-visible descriptors.", 0);
+  setRow(9);
+
+  addStatic(state, 2, L"VRAM",
+            L"No hardware VRAM; CPU-backed software surfaces", 1);
+  setRow(0);
+  addNumber(state, 2, L"Scaling (%)", &s.scaling, 50, 400,
+            L"Allowed range: 50-400 percent.", 1);
+  setRow(2);
+  addChoice(state, 2, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
+            L"Profile preference only; this UI does not change a display mode.", 1);
+  setRow(3);
+  addChoice(state, 2, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
+            L"Recorded preference; no scanout or present-timing validation is performed.", 1);
+  setRow(4);
+  addNumber(state, 2, L"MSAA samples", &s.msaa, 0, 4,
+            L"Recorded only; the shims do not perform hardware multisampling.", 1);
+  setRow(6);
+  addNumber(state, 2, L"D3D12 increment", &s.d3d12DescriptorIncrement, 1, 255,
+            L"Shim token stride only, not a driver descriptor increment.", 1);
+  setRow(9);
+  addStatic(state, 2, L"D3D11 exception",
+            L"Zero-only; no flags accepted", 1);
+  setRow(10);
+  addStatic(state, 2, L"Source inventory",
+            L"Per-API counts in docs/FEATURE_MATRIX.md", 1, statusMeaningTooltip());
+  setRow(11);
 }
 
 void rebuildBrushes(AppState &state) {
@@ -547,6 +596,7 @@ void layoutControls(HWND window, AppState &state) {
   const int margin = scale(8, state.dpi);
   const int contentWidth = clientWidth - margin * 2;
 
+  // Blank banner band ends at y=71; selector row follows it.
   const int profileLabelY = scale(77, state.dpi);
   const int profileFieldY = scale(96, state.dpi);
   const int profileHeight = scale(23, state.dpi);
@@ -585,78 +635,81 @@ void layoutControls(HWND window, AppState &state) {
   }
 
   const int groupTop = scale(169, state.dpi);
-  const int footerY = clientHeight - scale(34, state.dpi);
-  const int groupBottom = footerY - scale(8, state.dpi);
-  const int groupGap = scale(7, state.dpi);
+  const int groupBottom = clientHeight - scale(42, state.dpi);
+  const int contentHeight = groupBottom - groupTop;
+  const int gap = scale(7, state.dpi);
   int groupX[3] = {margin, margin, margin};
   int groupWidth[3] = {contentWidth, contentWidth, contentWidth};
-  if (state.activeTab == 0) {
-    const int leftWidth = (contentWidth - groupGap) * 60 / 100;
+
+  if (state.activeTab == 0 || state.activeTab == 2) {
+    const int leftWidth = (contentWidth - gap) * 60 / 100;
     groupWidth[0] = leftWidth;
-    groupX[1] = margin + leftWidth + groupGap;
-    groupWidth[1] = contentWidth - leftWidth - groupGap;
-  } else if (state.activeTab == 1) {
-    const int leftWidth = (contentWidth - groupGap) / 2;
-    groupWidth[0] = leftWidth;
-    groupX[1] = margin + leftWidth + groupGap;
-    groupWidth[1] = contentWidth - leftWidth - groupGap;
+    groupX[1] = margin + leftWidth + gap;
+    groupWidth[1] = contentWidth - leftWidth - gap;
   } else {
-    const int columnWidth = (contentWidth - groupGap * 2) / 3;
-    groupWidth[0] = columnWidth;
-    groupX[1] = margin + columnWidth + groupGap;
-    groupWidth[1] = columnWidth;
-    groupX[2] = margin + (columnWidth + groupGap) * 2;
-    groupWidth[2] = clientWidth - margin - groupX[2];
+    const int leftWidth = (contentWidth - gap) * 60 / 100;
+    groupWidth[0] = leftWidth;
+    groupX[1] = margin + leftWidth + gap;
+    groupWidth[1] = contentWidth - leftWidth - gap;
   }
 
   for (const Binding &binding : state.bindings) {
     if (binding.tab < 0)
       continue;
     const int col = binding.col < 0 ? 0 : (binding.col > 2 ? 2 : binding.col);
-    const int groupXPos = groupX[col];
-    const int groupW = groupWidth[col];
+    const int x = groupX[col] + scale(8, state.dpi);
+    const int fieldWidth = groupWidth[col] - scale(16, state.dpi);
+    int labelY = groupTop + scale(27, state.dpi);
     int rowStep = scale(36, state.dpi);
-    int labelY = groupTop + scale(27, state.dpi) + binding.row * rowStep;
-    int fieldY = labelY + scale(14, state.dpi);
+    int fieldOffset = scale(14, state.dpi);
     int fieldHeight = scale(18, state.dpi);
-    if (binding.tab == 0 && binding.col == 0) {
-      rowStep = scale(48, state.dpi);
-      labelY = groupTop + scale(29, state.dpi) + binding.row * rowStep;
-      fieldY = labelY + scale(15, state.dpi);
-      fieldHeight = scale(21, state.dpi);
-    } else if (binding.tab == 0 && binding.col == 1) {
-      rowStep = scale(36, state.dpi);
-      labelY = groupTop + scale(27, state.dpi) + binding.row * rowStep;
-      fieldY = labelY + scale(14, state.dpi);
-      fieldHeight = scale(18, state.dpi);
+
+    if (binding.tab == 0) {
+      if (binding.col == 0) {
+        rowStep = scale(48, state.dpi);
+        labelY += binding.row * rowStep + scale(2, state.dpi);
+        fieldOffset = scale(15, state.dpi);
+        fieldHeight = scale(21, state.dpi);
+      } else {
+        labelY += binding.row * rowStep;
+      }
+    } else if (binding.tab == 1) {
+      rowStep = scale(30, state.dpi);
+      labelY += binding.row * rowStep;
+      fieldOffset = scale(13, state.dpi);
+      fieldHeight = scale(17, state.dpi);
+    } else {
+      rowStep = scale(27, state.dpi);
+      labelY += binding.row * rowStep;
+      fieldOffset = scale(13, state.dpi);
+      fieldHeight = scale(16, state.dpi);
     }
-    const int x = groupXPos + scale(8, state.dpi);
-    const int fieldWidth = groupW - scale(16, state.dpi);
+
     SetWindowPos(binding.labelWindow, nullptr, x, labelY, fieldWidth,
                  scale(14, state.dpi), SWP_NOZORDER | SWP_NOACTIVATE);
     const int controlHeight =
         binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool
             ? scale(126, state.dpi)
             : fieldHeight;
-    SetWindowPos(binding.control, nullptr, x, fieldY, fieldWidth,
+    SetWindowPos(binding.control, nullptr, x, labelY + fieldOffset, fieldWidth,
                  controlHeight, SWP_NOZORDER | SWP_NOACTIVATE);
     const BOOL visible = binding.tab == state.activeTab ? TRUE : FALSE;
     ShowWindow(binding.labelWindow, visible);
     ShowWindow(binding.control, visible);
   }
 
-  const int footerButtonY = clientHeight - scale(31, state.dpi);
+  // The reference's four action buttons sit along the bottom edge.
+  const int footerY = clientHeight - scale(31, state.dpi);
   const int footerHeight = scale(25, state.dpi);
   const int footerWidth = scale(86, state.dpi);
   const int footerPositions[4] = {
-      scale(18, state.dpi),
-      scale(116, state.dpi),
-      scale(233, state.dpi),
-      clientWidth - scale(107, state.dpi)};
+      scale(18, state.dpi), scale(116, state.dpi),
+      scale(233, state.dpi), clientWidth - scale(107, state.dpi)};
   for (size_t i = 0; i < state.footerButtons.size(); ++i) {
-    SetWindowPos(state.footerButtons[i], nullptr, footerPositions[i], footerButtonY,
+    SetWindowPos(state.footerButtons[i], nullptr, footerPositions[i], footerY,
                  footerWidth, footerHeight, SWP_NOZORDER | SWP_NOACTIVATE);
   }
+  (void)contentHeight;
   InvalidateRect(window, nullptr, TRUE);
 }
 
@@ -777,30 +830,58 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
   const int top = scale(169, state.dpi);
   const int bottom = client.bottom - scale(42, state.dpi);
   const int gap = scale(7, state.dpi);
+  const int leftWidth = (contentWidth - gap) * 60 / 100;
+  const int rightX = margin + leftWidth + gap;
+  const int rightWidth = contentWidth - leftWidth - gap;
   struct Group { RECT rect; const wchar_t *title; };
-  Group groups[3]{};
+  Group groups[7]{};
+  int count = 0;
+
   if (state.activeTab == 0) {
-    const int leftWidth = (contentWidth - gap) * 60 / 100;
-    groups[0] = {{margin, top, margin + leftWidth, bottom}, L"Configuration paths"};
-    groups[1] = {{margin + leftWidth + gap, top, width - margin, bottom},
-                 L"Preferences and runtime"};
+    groups[0] = {{margin, top, margin + leftWidth, bottom}, L"Rendering"};
+    groups[1] = {{rightX, top, width - margin, top + scale(72, state.dpi)}, L"Appearance"};
+    groups[2] = {{rightX, top + scale(79, state.dpi), width - margin,
+                  top + scale(151, state.dpi)}, L"Color adjustments"};
+    groups[3] = {{rightX, top + scale(158, state.dpi), width - margin, bottom},
+                 L"Miscellaneous"};
+    count = 4;
   } else if (state.activeTab == 1) {
-    const int leftWidth = (contentWidth - gap) / 2;
-    groups[0] = {{margin, top, margin + leftWidth, bottom}, L"Glide configuration"};
-    groups[1] = {{margin + leftWidth + gap, top, width - margin, bottom},
-                 L"Frame buffer and interface notes"};
+    const int topCardBottom = top + scale(77, state.dpi);
+    const int middleTop = top + scale(84, state.dpi);
+    const int middleBottom = top + scale(245, state.dpi);
+    const int miscTop = top + scale(252, state.dpi);
+    groups[0] = {{margin, top, margin + leftWidth, topCardBottom}, L"3dfx card"};
+    groups[1] = {{rightX, top, width - margin, topCardBottom}, L"Onboard RAM"};
+    groups[2] = {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"};
+    groups[3] = {{rightX, middleTop, width - margin, top + scale(160, state.dpi)},
+                 L"Resolution"};
+    groups[4] = {{rightX, top + scale(167, state.dpi), width - margin, middleBottom},
+                 L"Antialiasing"};
+    groups[5] = {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"};
+    count = 6;
   } else {
-    const int columnWidth = (contentWidth - gap * 2) / 3;
-    groups[0] = {{margin, top, margin + columnWidth, bottom}, L"DirectDraw"};
-    groups[1] = {{margin + columnWidth + gap, top,
-                  margin + columnWidth * 2 + gap, bottom}, L"Direct3D 7 / 8 / 9"};
-    groups[2] = {{margin + (columnWidth + gap) * 2, top, width - margin, bottom},
-                 L"Direct3D 10 / 11 / 12"};
+    const int videoBottom = top + scale(87, state.dpi);
+    const int texturingTop = top + scale(94, state.dpi);
+    const int texturingBottom = top + scale(220, state.dpi);
+    const int behaviorTop = top + scale(227, state.dpi);
+    const int resolutionTop = top + scale(81, state.dpi);
+    const int resolutionBottom = top + scale(181, state.dpi);
+    const int aaTop = top + scale(188, state.dpi);
+    const int aaBottom = top + scale(254, state.dpi);
+    const int miscTop = top + scale(261, state.dpi);
+    groups[0] = {{margin, top, margin + leftWidth, videoBottom}, L"Videocard"};
+    groups[1] = {{rightX, top, width - margin, top + scale(74, state.dpi)}, L"VRAM"};
+    groups[2] = {{margin, texturingTop, margin + leftWidth, texturingBottom}, L"Texturing"};
+    groups[3] = {{rightX, resolutionTop, width - margin, resolutionBottom}, L"Resolution"};
+    groups[4] = {{rightX, aaTop, width - margin, aaBottom}, L"Antialiasing (MSAA)"};
+    groups[5] = {{margin, behaviorTop, margin + leftWidth, bottom}, L"Behavior"};
+    groups[6] = {{rightX, miscTop, width - margin, bottom}, L"Miscellaneous"};
+    count = 7;
   }
+
   const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
   HPEN pen = CreatePen(PS_SOLID, 1, colors.border);
   const HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
-  const int count = state.activeTab == 2 ? 3 : 2;
   for (int i = 0; i < count; ++i) {
     RECT rect = groups[i].rect;
     FillRect(hdc, &rect, state.panelBrush);
