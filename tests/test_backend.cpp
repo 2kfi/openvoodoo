@@ -9,6 +9,12 @@
 #include <limits>
 #include <string>
 #include <system_error>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -292,7 +298,7 @@ void testSoftwareCapabilitiesAndResize() {
   CHECK(caps.depthBuffer);
   CHECK(!caps.stencilBuffer);
   CHECK(caps.textureSampling);
-  CHECK(!caps.renderTargets);
+  CHECK(caps.renderTargets);
   CHECK(caps.readback);
   CHECK(caps.maxTextureWidth > 0);
   CHECK(caps.maxTextureHeight > 0);
@@ -342,6 +348,127 @@ void testSoftwareCapabilitiesAndResize() {
   CHECK(front->width() == 16 && front->height() == 12);
   CHECK(backend->destroyResource(texture) == ov::Status::Ok);
 }
+
+void testSoftwareExplicitRenderTargets() {
+  auto backend = ov::createBackend(ov::BackendKind::Software);
+  CHECK(backend != nullptr);
+  if (!backend)
+    return;
+  CHECK(backend->initialize({32, 32, ov::PixelFormat::ARGB8888}) == ov::Status::Ok);
+
+  const ov::BackendRenderTargetDesc desc{32, 32, ov::PixelFormat::ARGB8888};
+  ov::u64 first = 0;
+  ov::u64 second = 0;
+  CHECK(backend->createRenderTarget(desc, &first) == ov::Status::Ok);
+  CHECK(backend->createRenderTarget(desc, &second) == ov::Status::Ok);
+  CHECK(first != 0 && second != 0 && first != second);
+
+  ov::Surface *firstSurface = backend->renderTargetSurface(first);
+  ov::Surface *secondSurface = backend->renderTargetSurface(second);
+  CHECK(firstSurface != nullptr && secondSurface != nullptr && firstSurface != secondSurface);
+  if (!firstSurface || !secondSurface)
+    return;
+
+  CHECK(backend->clearRenderTarget(first, ov::makeColor(0xffff0000), 1.0f) ==
+        ov::Status::Ok);
+  CHECK(backend->clearRenderTarget(second, ov::makeColor(0xff0000ff), 1.0f) ==
+        ov::Status::Ok);
+  CHECK(isRed(firstSurface->get(16, 16)));
+  CHECK(isBlue(secondSurface->get(16, 16)));
+
+  CHECK(backend->restoreState(drawState()) == ov::Status::Ok);
+  const ov::BackendVertex triangle[] = {makeVertex(-1, -1, 0, 0xff00ff00),
+                                        makeVertex(1, -1, 0, 0xff00ff00),
+                                        makeVertex(0, 1, 0, 0xff00ff00)};
+  CHECK(backend->drawRenderTarget(second, ov::BackendPrimitive::TriangleList, triangle, 3) ==
+        ov::Status::Ok);
+  CHECK(isRed(firstSurface->get(16, 16)));
+  CHECK(isGreen(secondSurface->get(16, 16)));
+
+  const ov::u64 multiple[] = {first, second};
+  CHECK(backend->drawRenderTargets(multiple, 2, ov::BackendPrimitive::TriangleList,
+                                   triangle, 3) == ov::Status::Unsupported);
+  CHECK(backend->drawRenderTargets(nullptr, 1, ov::BackendPrimitive::TriangleList,
+                                   triangle, 3) == ov::Status::InvalidArgument);
+
+  CHECK(backend->presentRenderTarget(second) == ov::Status::Ok);
+  ov::Surface *front = backend->frontSurface();
+  CHECK(front != nullptr);
+  if (front)
+    CHECK(isGreen(front->get(16, 16)));
+
+  const ov::BackendRenderTargetDesc resized{16, 16, ov::PixelFormat::ARGB8888};
+  CHECK(backend->resizeRenderTarget(second, resized) == ov::Status::Ok);
+  secondSurface = backend->renderTargetSurface(second);
+  CHECK(secondSurface != nullptr);
+  if (secondSurface) {
+    CHECK(secondSurface->width() == 16 && secondSurface->height() == 16);
+    CHECK(backend->clearRenderTarget(second, ov::makeColor(0xff00ff00), 1.0f) ==
+          ov::Status::Ok);
+    CHECK(isGreen(secondSurface->get(8, 8)));
+    CHECK(backend->presentRenderTarget(second) == ov::Status::Ok);
+    CHECK(front->width() == 16 && front->height() == 16);
+    CHECK(isGreen(front->get(8, 8)));
+  }
+
+  CHECK(backend->clearRenderTarget(9999, ov::makeColor(0xffff0000), 1.0f) ==
+        ov::Status::InvalidArgument);
+  CHECK(backend->presentRenderTarget(9999) == ov::Status::InvalidArgument);
+  CHECK(backend->resizeRenderTarget(9999, resized) == ov::Status::InvalidArgument);
+  CHECK(backend->destroyRenderTarget(first) == ov::Status::Ok);
+  CHECK(backend->renderTargetSurface(first) == nullptr);
+  CHECK(backend->clearRenderTarget(first, ov::makeColor(0xffff0000), 1.0f) ==
+        ov::Status::InvalidArgument);
+  CHECK(backend->drawRenderTarget(first, ov::BackendPrimitive::TriangleList, triangle, 3) ==
+        ov::Status::InvalidArgument);
+  CHECK(backend->destroyRenderTarget(second) == ov::Status::Ok);
+}
+
+#ifdef _WIN32
+void testSoftwareNativeWindowPresentation() {
+  const wchar_t *className = L"OpenVoodooSoftwarePresentationTest";
+  WNDCLASSW windowClass{};
+  windowClass.lpfnWndProc = DefWindowProcW;
+  windowClass.hInstance = GetModuleHandleW(nullptr);
+  windowClass.lpszClassName = className;
+  const ATOM atom = RegisterClassW(&windowClass);
+  CHECK(atom != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS);
+  HWND window = CreateWindowExW(0, className, L"OpenVoodoo presentation test", WS_POPUP,
+                                0, 0, 64, 64, nullptr, nullptr,
+                                windowClass.hInstance, nullptr);
+  CHECK(window != nullptr);
+  if (!window)
+    return;
+
+  auto backend = ov::createBackend(ov::BackendKind::Software);
+  CHECK(backend != nullptr);
+  if (backend) {
+    ov::BackendWindowDesc windowDesc{};
+    windowDesc.nativeWindowHandle = reinterpret_cast<std::uintptr_t>(window);
+    ov::BackendPresentationConfig presentation{};
+    CHECK(backend->initialize({32, 32, ov::PixelFormat::ARGB8888}, windowDesc,
+                              presentation) == ov::Status::Ok);
+    const ov::BackendCapabilities caps = backend->capabilities();
+    CHECK(caps.windowPresentation);
+    ov::u64 target = 0;
+    CHECK(backend->createRenderTarget({32, 32, ov::PixelFormat::ARGB8888}, &target) ==
+          ov::Status::Ok);
+    CHECK(backend->clearRenderTarget(target, ov::makeColor(0xffff0000), 1.0f) ==
+          ov::Status::Ok);
+    CHECK(backend->presentRenderTarget(target) == ov::Status::Ok);
+    HDC dc = GetDC(window);
+    CHECK(dc != nullptr);
+    if (dc) {
+      const COLORREF pixel = GetPixel(dc, 32, 32);
+      CHECK(GetRValue(pixel) > 200 && GetGValue(pixel) < 50 && GetBValue(pixel) < 50);
+      ReleaseDC(window, dc);
+    }
+    CHECK(backend->destroyRenderTarget(target) == ov::Status::Ok);
+  }
+  DestroyWindow(window);
+  UnregisterClassW(className, windowClass.hInstance);
+}
+#endif
 
 void testSoftwareReadback() {
   auto backend = ov::createBackend(ov::BackendKind::Software);
@@ -759,6 +886,10 @@ int main() {
   testFactory();
   testBackendContractDefaults();
   testSoftwareCapabilitiesAndResize();
+  testSoftwareExplicitRenderTargets();
+#ifdef _WIN32
+  testSoftwareNativeWindowPresentation();
+#endif
   testSoftwareReadback();
   testDxvkValidation();
   testDxvkOptionalNonRegularFile();
