@@ -1097,14 +1097,7 @@ void OV_STDCALL deviceClearRenderTargetView(void *face, void *rtvFace, const flo
   const Status status = device->backend->clearRenderTarget(resource->renderTargetHandle, c, 1.0f);
   if (status != Status::Ok)
     return;
-  Surface *target = mappedSurface(resource);
-  if (target && target != &resource->surface && resource->surface.valid()) {
-    BlitFlags flags;
-    resource->surface.blit(*target, {0, 0, target->width(), target->height()},
-                           {0, 0, resource->surface.width(), resource->surface.height()}, flags);
-  } else if (resource->surface.valid()) {
-    resource->surface.clear(c);
-  }
+  syncTextureMirror(resource);
 }
 
 void OV_STDCALL deviceClearDepthStencilView(void *face, void *dsvFace, UINT clearFlags, float depth, u8 stencil) {
