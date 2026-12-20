@@ -60,7 +60,6 @@ struct AppState {
   HBRUSH backgroundBrush = nullptr;
   HBRUSH panelBrush = nullptr;
   HBRUSH fieldBrush = nullptr;
-  HBRUSH warningBrush = nullptr;
   int effectiveTheme = 1;
   bool highContrast = false;
 };
@@ -373,13 +372,10 @@ void rebuildBrushes(AppState &state) {
     DeleteObject(state.panelBrush);
   if (state.fieldBrush != nullptr)
     DeleteObject(state.fieldBrush);
-  if (state.warningBrush != nullptr)
-    DeleteObject(state.warningBrush);
   const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
   state.backgroundBrush = CreateSolidBrush(colors.background);
   state.panelBrush = CreateSolidBrush(colors.panel);
   state.fieldBrush = CreateSolidBrush(colors.field);
-  state.warningBrush = CreateSolidBrush(colors.warning);
 }
 
 void refreshTheme(HWND window, AppState &state) {
@@ -678,7 +674,6 @@ void paint(HWND window, AppState &state) {
   LineTo(hdc, scale(1148, state.dpi), scale(78, state.dpi));
   SelectObject(hdc, oldDivider);
   DeleteObject(divider);
-  drawGroups(hdc, state);
   drawWarnings(hdc, state);
   EndPaint(window, &paintInfo);
 }
@@ -788,9 +783,16 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (state != nullptr)
       drawTab(*reinterpret_cast<DRAWITEMSTRUCT *>(lParam), *state);
     return TRUE;
+  case WM_CTLCOLORLISTBOX:
+    if (state == nullptr)
+      break;
+    SetTextColor(reinterpret_cast<HDC>(wParam),
+                 palette(state->effectiveTheme == 1, state->highContrast).text);
+    SetBkColor(reinterpret_cast<HDC>(wParam),
+               palette(state->effectiveTheme == 1, state->highContrast).field);
+    return reinterpret_cast<LRESULT>(state->fieldBrush);
   case WM_CTLCOLORSTATIC:
   case WM_CTLCOLORBTN:
-  case WM_CTLCOLORLISTBOX:
     if (state == nullptr)
       break;
     SetTextColor(reinterpret_cast<HDC>(wParam),
@@ -832,8 +834,6 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         DeleteObject(state->panelBrush);
       if (state->fieldBrush != nullptr)
         DeleteObject(state->fieldBrush);
-      if (state->warningBrush != nullptr)
-        DeleteObject(state->warningBrush);
       SetWindowLongPtrW(window, GWLP_USERDATA, 0);
     }
     return 0;
@@ -876,7 +876,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int showCommand) {
   if (window == nullptr)
     return 1;
   state->dpi = static_cast<int>(queryDpi(window));
-  SetWindowPos(window, nullptr, 80, 80, scale(1160, state->dpi), scale(850, state->dpi),
+  SetWindowPos(window, nullptr, 80, 80, scale(1180, state->dpi), scale(900, state->dpi),
                SWP_NOZORDER | SWP_NOACTIVATE);
 
   ACCEL accelerators[] = {
