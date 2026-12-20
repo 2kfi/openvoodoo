@@ -144,10 +144,12 @@ public:
                       size_t indexCount = 0) = 0;
   virtual Status present() = 0;
 
-  // Explicit target operations. A target handle is owned by this Backend and
-  // remains valid until destroyRenderTarget or a successful resize. The zero
-  // handle denotes the legacy implicit target. Defaults preserve existing
-  // backends: only target zero is routed through the original pure-virtual API.
+  // Explicit target operations. A nonzero handle is owned by this Backend and
+  // remains valid until destroyRenderTarget. A successful resizeRenderTarget
+  // preserves the handle but replaces its storage; reacquire any Surface pointer
+  // with renderTargetSurface after resizing. The zero handle denotes the legacy
+  // implicit target. Defaults preserve existing backends: only target zero is
+  // routed through the original pure-virtual API.
   virtual Status createRenderTarget(const BackendRenderTargetDesc &, u64 *handle) {
     if (handle) *handle = 0;
     return Status::Unsupported;
