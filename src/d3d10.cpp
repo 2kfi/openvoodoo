@@ -1284,8 +1284,18 @@ HRESULT OV_STDCALL swapChainPresent(void *face, UINT syncInterval, UINT flags) {
     sc->front.blit(*front, {0, 0, front->width(), front->height()},
                    {0, 0, front->width(), front->height()}, flags);
   }
-  if (sc->backBuffer)
-    syncTextureMirror(sc->backBuffer.get());
+  if (sc->backBuffer) {
+    if (sc->backBuffer->renderTargetHandle != 0) {
+      syncTextureMirror(sc->backBuffer.get());
+    } else if (front && front->valid() && sc->backBuffer->surface.valid()) {
+      // Legacy backends expose only their implicit target/front surface. Preserve
+      // the old CPU mirror readback path while routing explicit targets directly.
+      ov::BlitFlags flags;
+      sc->backBuffer->surface.blit(*front, {0, 0, front->width(), front->height()},
+                                   {0, 0, sc->backBuffer->surface.width(),
+                                    sc->backBuffer->surface.height()}, flags);
+    }
+  }
   return S_OK;
 }
 
