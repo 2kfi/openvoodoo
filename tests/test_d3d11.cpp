@@ -1157,9 +1157,9 @@ void testSoftwareFallbackPixels() {
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
 
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+  // DXGI_SWAP_EFFECT_DISCARD allows the contents to change after Present.
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
-  pixels = static_cast<u8 *>(mapped.data);
-  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+  assert(mapped.data != nullptr && mapped.rowPitch >= 64u * 4u);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
 
   assert(method<Ref>(vb, 2)(vb) == 0);
@@ -1349,9 +1349,9 @@ void testInitializeFailureFallback() {
   assert(pixels[0] == 0 && pixels[2] == 0xff && pixels[3] == 0xff);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+  // DXGI_SWAP_EFFECT_DISCARD allows the contents to change after Present.
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
-  pixels = static_cast<u8 *>(mapped.data);
-  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+  assert(mapped.data != nullptr && mapped.rowPitch >= 64u * 4u);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
 
   assert(method<Ref>(rtv, 2)(rtv) == 0);
