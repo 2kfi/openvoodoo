@@ -376,6 +376,24 @@ public:
                   indexCount);
   }
 
+  Status drawRenderTargets(const u64 *targets, size_t targetCount,
+                           BackendPrimitive primitive, const BackendVertex *vertices,
+                           size_t count, u64 vertexBuffer, const u32 *indices,
+                           size_t indexCount) override {
+    Status status = ready();
+    if (status != Status::Ok)
+      return status;
+    if (!targets || targetCount == 0)
+      return Status::InvalidArgument;
+    for (size_t i = 0; i < targetCount; ++i) {
+      status = drawRenderTarget(targets[i], primitive, vertices, count, vertexBuffer,
+                                indices, indexCount);
+      if (status != Status::Ok)
+        return status;
+    }
+    return Status::Ok;
+  }
+
   Surface *renderTargetSurface(u64 target) override {
     if (!initialized_)
       return nullptr;
