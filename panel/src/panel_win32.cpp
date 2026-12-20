@@ -645,7 +645,7 @@ void layoutControls(HWND window, AppState &state) {
     ShowWindow(binding.control, visible);
   }
 
-  const int footerY = clientHeight - scale(31, state.dpi);
+  const int footerButtonY = clientHeight - scale(31, state.dpi);
   const int footerHeight = scale(25, state.dpi);
   const int footerWidth = scale(86, state.dpi);
   const int footerPositions[4] = {
@@ -654,7 +654,7 @@ void layoutControls(HWND window, AppState &state) {
       scale(233, state.dpi),
       clientWidth - scale(107, state.dpi)};
   for (size_t i = 0; i < state.footerButtons.size(); ++i) {
-    SetWindowPos(state.footerButtons[i], nullptr, footerPositions[i], footerY,
+    SetWindowPos(state.footerButtons[i], nullptr, footerPositions[i], footerButtonY,
                  footerWidth, footerHeight, SWP_NOZORDER | SWP_NOACTIVATE);
   }
   InvalidateRect(window, nullptr, TRUE);
