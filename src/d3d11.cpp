@@ -1175,16 +1175,23 @@ Surface *resourceRenderSurface(ResourceObject *resource) {
 
 void syncRenderTargetMirror(ResourceObject *resource) {
   if (!resource || !resource->device || !resource->device->backend ||
-      !resource->renderTargetHandle || !resource->surface)
+      !resource->renderTargetHandle)
     return;
   Surface *target = resourceRenderSurface(resource);
-  if (target && target != resource->surface && target->valid() &&
-      resource->surface->valid() && target->width() == resource->surface->width() &&
+  if (!target || !target->valid())
+    return;
+  if (resource->surface && target != resource->surface && resource->surface->valid() &&
+      target->width() == resource->surface->width() &&
       target->height() == resource->surface->height()) {
     BlitFlags flags;
     resource->surface->blit(*target, {0, 0, target->width(), target->height()},
                             {0, 0, resource->surface->width(), resource->surface->height()}, flags);
   }
+  // Keep the texture object synchronized when the same resource is later bound
+  // as an SRV. The render-target surface and texture sampling handle are distinct.
+  if (resource->backendHandle)
+    resource->device->backend->updateTexture(resource->backendHandle, target->width(),
+                                              target->height(), target->pixels());
 }
 
 void applyBackendState(ContextObject *context) {
@@ -1493,14 +1500,15 @@ HRESULT OV_STDCALL contextUpdateSubresource(void *face, void *resourceFace, u32,
     syncResource(context, object);
     return S_OK;
   }
-  if (!object->surface)
-    return E_INVALIDARG;
-  const size_t rowBytes = static_cast<size_t>(object->surface->width()) * 4;
+  Surface *surface = resourceRenderSurface(object);
+  if (!surface || !surface->valid())
+    return E_NOTIMPL;
+  const size_t rowBytes = static_cast<size_t>(surface->width()) * 4;
   if (rowPitch < rowBytes)
     return E_INVALIDARG;
   const u8 *src = static_cast<const u8 *>(data);
-  for (int y = 0; y < object->surface->height(); ++y)
-    std::memcpy(object->surface->row(y), src + static_cast<size_t>(y) * rowPitch, rowBytes);
+  for (int y = 0; y < surface->height(); ++y)
+    std::memcpy(surface->row(y), src + static_cast<size_t>(y) * rowPitch, rowBytes);
   syncResource(context, object);
   return S_OK;
 }
@@ -1523,21 +1531,20 @@ HRESULT drawVertices(ContextObject *context, u32 vertexCount, u32 startVertex, c
     std::memcpy(&vertex, base + static_cast<size_t>(i) * stride, sizeof(vertex));
     vertices.push_back(vertex);
   }
-  std::vector<u64> targets;
-  targets.reserve(context->renderTargets.size());
-  for (const auto &view : context->renderTargets)
-    if (view && view->resource)
-      targets.push_back(view->resource->renderTargetHandle);
-  if (targets.empty())
+  if (context->renderTargets.empty() || !context->renderTargets[0] ||
+      !context->renderTargets[0]->resource)
     return abi11::DXGI_ERROR_INVALID_CALL;
+  for (size_t i = 1; i < context->renderTargets.size(); ++i)
+    if (context->renderTargets[i])
+      return abi11::DXGI_ERROR_UNSUPPORTED; // Shader MRT outputs are not implemented.
+  ResourceObject *target = context->renderTargets[0]->resource.get();
+  const u64 targetHandle = target->renderTargetHandle;
   applyBackendState(context);
-  const HRESULT status = asHresult(context->device->backend->drawRenderTargets(
-      targets.data(), targets.size(), toPrimitive(context->topology), vertices.data(),
-      vertices.size(), context->vertexBuffer->backendHandle, indices, indexCount));
+  const HRESULT status = asHresult(context->device->backend->drawRenderTarget(
+      targetHandle, toPrimitive(context->topology), vertices.data(), vertices.size(),
+      context->vertexBuffer->backendHandle, indices, indexCount));
   if (status == S_OK)
-    for (const auto &view : context->renderTargets)
-      if (view && view->resource)
-        syncRenderTargetMirror(view->resource.get());
+    syncRenderTargetMirror(target);
   return status;
 }
 
@@ -1687,9 +1694,12 @@ HRESULT OV_STDCALL resourceGetType(void *face, u32 *dimension) {
 }
 
 void OV_STDCALL resourceGetDevice(void *face, void **result) {
-  (void)face;
-  if (result)
-    *result = nullptr;
+  if (!result)
+    return;
+  ResourceObject *resource = asResource(face);
+  *result = resource->device ? &resource->device->face : nullptr;
+  if (*result)
+    deviceAddRef(*result);
 }
 
 HRESULT OV_STDCALL bufferGetDesc(void *face, abi11::BufferDesc *desc) {
@@ -1826,8 +1836,6 @@ HRESULT OV_STDCALL swapPresent(void *face, u32 syncInterval, u32 flags) {
   SwapChainObject *swap = asSwapChain(face);
   if (!swap->device || !swap->device->backend)
     return E_FAIL;
-  if (flags == abi11::DXGI_PRESENT_TEST)
-    return S_OK;
   if (!swap->back)
     return abi11::DXGI_ERROR_INVALID_CALL;
   const HRESULT status = asHresult(swap->device->backend->presentRenderTarget(
