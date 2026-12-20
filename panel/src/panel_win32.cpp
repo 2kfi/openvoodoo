@@ -927,7 +927,7 @@ void drawButton(const DRAWITEMSTRUCT &item, const AppState &state) {
   DeleteObject(border);
 
   const int length = GetWindowTextLengthW(item.hwndItem);
-  std::wstring caption(static_cast<size_t>(length > 0 ? length : 0) + 1, L'\\0');
+  std::wstring caption(static_cast<size_t>(length > 0 ? length : 0) + 1, L'\0');
   const int copied = GetWindowTextW(item.hwndItem, &caption[0],
                                     static_cast<int>(caption.size()));
   caption.resize(static_cast<size_t>(copied > 0 ? copied : 0));
@@ -1153,10 +1153,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       break;
     const HWND control = reinterpret_cast<HWND>(lParam);
     wchar_t className[32]{};
-    GetClassNameW(control, className, static_cast<int>(std::size(className)));
+    GetClassNameW(control, className, static_cast<int>(sizeof(className) / sizeof(className[0])));
     SetTextColor(reinterpret_cast<HDC>(wParam),
                  palette(state->effectiveTheme == 1, state->highContrast).text);
-    if (_wcsicmp(className, L"ComboBox") == 0) {
+    if (lstrcmpiW(className, L"ComboBox") == 0) {
       SetBkMode(reinterpret_cast<HDC>(wParam), OPAQUE);
       SetBkColor(reinterpret_cast<HDC>(wParam),
                  palette(state->effectiveTheme == 1, state->highContrast).field);
