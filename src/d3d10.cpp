@@ -1215,7 +1215,7 @@ void OV_STDCALL deviceDraw(void *face, UINT vertexCount, UINT startVertexLocatio
   if (!target->renderTargetHandle && !target->isBackBuffer) return;
   // This shim has no D3D10 shader execution or per-slot pixel outputs. Do not
   // silently approximate a multi-target draw by writing only RTV[0].
-  for (size_t i = 1; i < device->state.rtvs.size(); ++i)
+  for (size_t i = 1; i < (sizeof(device->state.rtvs) / sizeof(device->state.rtvs[0])); ++i)
     if (device->state.rtvs[i]) return;
   std::vector<BackendVertex> verts;
   if (!buildVertices(device, startVertexLocation, vertexCount, verts)) return;
@@ -1235,7 +1235,7 @@ void OV_STDCALL deviceDrawIndexed(void *face, UINT indexCount, UINT startIndexLo
   if (!target->renderTargetHandle && !target->isBackBuffer) return;
   // Multi-RTV shader outputs cannot be reconstructed without D3D10 shader
   // execution; keep the output deterministic instead of dropping later RTVs.
-  for (size_t i = 1; i < device->state.rtvs.size(); ++i)
+  for (size_t i = 1; i < (sizeof(device->state.rtvs) / sizeof(device->state.rtvs[0])); ++i)
     if (device->state.rtvs[i]) return;
   BufferObject *ib = device->state.indexBuffer.get();
   BufferObject *vb = device->state.vertexBuffers[0].get();
