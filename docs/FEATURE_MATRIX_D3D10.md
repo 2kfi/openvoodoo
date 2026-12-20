@@ -35,7 +35,13 @@ creation input, not backend state.
 - Resources: `CreateBuffer`, `CreateTexture2D` with CPU mirror storage;
   `Map`/`Unmap` for textures/buffers; `GetDesc` for resources/views/states.
   Backend buffer/texture handles are created when a backend is available and
-  destroyed on final release.
+  destroyed on final release. Vertex/index binding and draw input ranges use
+  widened arithmetic and format validation to reject overflow/out-of-range
+  buffers before reading them.
+- Creation validation: `CreateInputLayout`, `CreateVertexShader`, and
+  `CreatePixelShader` clear output pointers and validate required pointers,
+  element counts, and bytecode lengths before returning `E_NOTIMPL` for valid
+  requests. No layout or shader object is created or executed.
 - Private data: `SetPrivateData`/`GetPrivateData`/`SetPrivateDataInterface`
   are real GUID-keyed CPU-side shim storage on the device, resources, views,
   states, and swapchain. Binary data is copied; interface data is AddRef'd and
