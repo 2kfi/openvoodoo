@@ -71,6 +71,7 @@ struct AppState {
   HBRUSH backgroundBrush = nullptr;
   HBRUSH panelBrush = nullptr;
   HBRUSH fieldBrush = nullptr;
+  HBRUSH buttonBrush = nullptr;
   int effectiveTheme = 1;
   bool highContrast = false;
 };
@@ -79,6 +80,7 @@ struct Palette {
   COLORREF background;
   COLORREF panel;
   COLORREF field;
+  COLORREF button;
   COLORREF border;
   COLORREF text;
   COLORREF muted;
@@ -90,22 +92,24 @@ struct Palette {
 
 Palette palette(bool dark, bool highContrast) {
   if (highContrast) {
-    return {GetSysColor(COLOR_WINDOW),        GetSysColor(COLOR_3DFACE),
-            GetSysColor(COLOR_WINDOW),        GetSysColor(COLOR_WINDOWFRAME),
-            GetSysColor(COLOR_WINDOWTEXT),    GetSysColor(COLOR_GRAYTEXT),
-            GetSysColor(COLOR_HIGHLIGHT),     GetSysColor(COLOR_HIGHLIGHTTEXT),
-            GetSysColor(COLOR_3DFACE),        GetSysColor(COLOR_WINDOWTEXT)};
+    return {GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_3DFACE),
+            GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_3DFACE),
+            GetSysColor(COLOR_WINDOWFRAME), GetSysColor(COLOR_WINDOWTEXT),
+            GetSysColor(COLOR_GRAYTEXT), GetSysColor(COLOR_HIGHLIGHT),
+            GetSysColor(COLOR_HIGHLIGHTTEXT), GetSysColor(COLOR_3DFACE),
+            GetSysColor(COLOR_WINDOWTEXT)};
   }
   if (dark) {
-    return {RGB(11, 16, 24),  RGB(20, 29, 42),  RGB(27, 40, 56), RGB(42, 57, 75),
-            RGB(237, 243, 250), RGB(166, 180, 197), RGB(89, 214, 245), RGB(11, 16, 24),
-            RGB(56, 42, 25), RGB(242, 184, 102)};
+    // Keep the canvas, group panels, fields and buttons at distinct luminance levels.
+    return {RGB(12, 17, 24), RGB(22, 30, 41), RGB(31, 43, 58), RGB(42, 56, 73),
+            RGB(91, 109, 130), RGB(242, 246, 251), RGB(194, 205, 218),
+            RGB(95, 174, 226), RGB(8, 16, 25), RGB(64, 48, 29), RGB(255, 220, 167)};
   }
-  return {RGB(241, 243, 246), RGB(255, 255, 255), RGB(251, 252, 253), RGB(145, 156, 169),
-          RGB(28, 36, 46),   RGB(86, 97, 110),  RGB(32, 96, 166),  RGB(255, 255, 255),
-          RGB(255, 246, 220), RGB(94, 64, 18)};
+  return {RGB(239, 242, 246), RGB(255, 255, 255), RGB(255, 255, 255),
+          RGB(246, 248, 251), RGB(119, 132, 148), RGB(24, 31, 40),
+          RGB(74, 86, 101), RGB(31, 100, 171), RGB(255, 255, 255),
+          RGB(255, 246, 221), RGB(94, 64, 18)};
 }
-
 using SetDpiAwarenessFn = BOOL(WINAPI *)(void *);
 using GetDpiForWindowFn = UINT(WINAPI *)(HWND);
 
@@ -410,10 +414,13 @@ void rebuildBrushes(AppState &state) {
     DeleteObject(state.panelBrush);
   if (state.fieldBrush != nullptr)
     DeleteObject(state.fieldBrush);
+  if (state.buttonBrush != nullptr)
+    DeleteObject(state.buttonBrush);
   const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
   state.backgroundBrush = CreateSolidBrush(colors.background);
   state.panelBrush = CreateSolidBrush(colors.panel);
   state.fieldBrush = CreateSolidBrush(colors.field);
+  state.buttonBrush = CreateSolidBrush(colors.button);
 }
 
 void refreshTheme(HWND window, AppState &state) {
@@ -423,7 +430,8 @@ void refreshTheme(HWND window, AppState &state) {
   state.effectiveTheme = dark ? 1 : 0;
   rebuildBrushes(state);
   if (window != nullptr)
-    InvalidateRect(window, nullptr, TRUE);
+    RedrawWindow(window, nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 void addTooltip(HWND owner, HWND tooltip, HWND control, const std::wstring &text) {
@@ -546,7 +554,7 @@ void createControls(HWND window, AppState &state) {
   };
   for (const auto &spec : profileButtons) {
     HWND button = CreateWindowExW(0, L"BUTTON", spec.label,
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                   0, 0, 0, 0, window,
                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(spec.id)),
                                   instance, nullptr);
@@ -562,7 +570,7 @@ void createControls(HWND window, AppState &state) {
   };
   for (const auto &spec : footerButtons) {
     HWND button = CreateWindowExW(0, L"BUTTON", spec.label,
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
                                   0, 0, 0, 0, window,
                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(spec.id)),
                                   instance, nullptr);
@@ -889,11 +897,53 @@ void paint(HWND window, AppState &state) {
   HPEN divider = CreatePen(PS_SOLID, 1, palette(state.effectiveTheme == 1, state.highContrast).border);
   HPEN oldDivider = static_cast<HPEN>(SelectObject(hdc, divider));
   MoveToEx(hdc, scale(8, state.dpi), scale(75, state.dpi), nullptr);
-  LineTo(hdc, scale(438, state.dpi), scale(71, state.dpi));
+  LineTo(hdc, scale(438, state.dpi), scale(75, state.dpi));
   SelectObject(hdc, oldDivider);
   DeleteObject(divider);
 
   EndPaint(window, &paintInfo);
+}
+
+void drawButton(const DRAWITEMSTRUCT &item, const AppState &state) {
+  const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
+  const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+  const bool disabled = (item.itemState & ODS_DISABLED) != 0;
+  const COLORREF fillColor = pressed ? colors.accent
+                                     : (disabled ? colors.panel : colors.button);
+  const COLORREF textColor = pressed ? colors.accentText
+                                     : (disabled ? colors.muted : colors.text);
+
+  RECT rect = item.rcItem;
+  HBRUSH fill = CreateSolidBrush(fillColor);
+  FillRect(item.hDC, &rect, fill);
+  DeleteObject(fill);
+
+  HPEN border = CreatePen(PS_SOLID, 1, colors.border);
+  const HPEN oldPen = static_cast<HPEN>(SelectObject(item.hDC, border));
+  const HGDIOBJ oldBrush = SelectObject(item.hDC, GetStockObject(NULL_BRUSH));
+  Rectangle(item.hDC, rect.left, rect.top, rect.right, rect.bottom);
+  SelectObject(item.hDC, oldBrush);
+  SelectObject(item.hDC, oldPen);
+  DeleteObject(border);
+
+  const int length = GetWindowTextLengthW(item.hwndItem);
+  std::wstring caption(static_cast<size_t>(length > 0 ? length : 0) + 1, L'\\0');
+  const int copied = GetWindowTextW(item.hwndItem, &caption[0],
+                                    static_cast<int>(caption.size()));
+  caption.resize(static_cast<size_t>(copied > 0 ? copied : 0));
+
+  RECT textRect = rect;
+  InflateRect(&textRect, -scale(4, state.dpi), -scale(2, state.dpi));
+  SetTextColor(item.hDC, textColor);
+  SetBkMode(item.hDC, TRANSPARENT);
+  DrawTextW(item.hDC, caption.c_str(), static_cast<int>(caption.size()), &textRect,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+  if ((item.itemState & ODS_FOCUS) != 0) {
+    RECT focus = rect;
+    InflateRect(&focus, -scale(4, state.dpi), -scale(4, state.dpi));
+    DrawFocusRect(item.hDC, &focus);
+  }
 }
 
 void drawTab(const DRAWITEMSTRUCT &item, const AppState &state) {
@@ -1080,25 +1130,50 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     break;
   }
   case WM_DRAWITEM:
-    if (state != nullptr)
-      drawTab(*reinterpret_cast<DRAWITEMSTRUCT *>(lParam), *state);
+    if (state != nullptr && lParam != 0) {
+      const auto &item = *reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
+      const int controlId = static_cast<int>(item.CtlID);
+      if (controlId >= kIdTabBase && controlId < kIdTabBase + kTabCount)
+        drawTab(item, *state);
+      else
+        drawButton(item, *state);
+    }
     return TRUE;
   case WM_CTLCOLORLISTBOX:
     if (state == nullptr)
       break;
     SetTextColor(reinterpret_cast<HDC>(wParam),
                  palette(state->effectiveTheme == 1, state->highContrast).text);
+    SetBkMode(reinterpret_cast<HDC>(wParam), OPAQUE);
     SetBkColor(reinterpret_cast<HDC>(wParam),
                palette(state->effectiveTheme == 1, state->highContrast).field);
     return reinterpret_cast<LRESULT>(state->fieldBrush);
-  case WM_CTLCOLORSTATIC:
+  case WM_CTLCOLORSTATIC: {
+    if (state == nullptr)
+      break;
+    const HWND control = reinterpret_cast<HWND>(lParam);
+    wchar_t className[32]{};
+    GetClassNameW(control, className, static_cast<int>(std::size(className)));
+    SetTextColor(reinterpret_cast<HDC>(wParam),
+                 palette(state->effectiveTheme == 1, state->highContrast).text);
+    if (_wcsicmp(className, L"ComboBox") == 0) {
+      SetBkMode(reinterpret_cast<HDC>(wParam), OPAQUE);
+      SetBkColor(reinterpret_cast<HDC>(wParam),
+                 palette(state->effectiveTheme == 1, state->highContrast).field);
+      return reinterpret_cast<LRESULT>(state->fieldBrush);
+    }
+    SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
+    return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
+  }
   case WM_CTLCOLORBTN:
     if (state == nullptr)
       break;
     SetTextColor(reinterpret_cast<HDC>(wParam),
                  palette(state->effectiveTheme == 1, state->highContrast).text);
-    SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
-    return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
+    SetBkMode(reinterpret_cast<HDC>(wParam), OPAQUE);
+    SetBkColor(reinterpret_cast<HDC>(wParam),
+               palette(state->effectiveTheme == 1, state->highContrast).button);
+    return reinterpret_cast<LRESULT>(state->buttonBrush);
   case WM_CTLCOLOREDIT:
     if (state == nullptr)
       break;
@@ -1130,6 +1205,14 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         layoutControls(window, *state);
     }
     return 0;
+  case WM_ERASEBKGND:
+    if (state != nullptr) {
+      RECT client{};
+      GetClientRect(window, &client);
+      FillRect(reinterpret_cast<HDC>(wParam), &client, state->backgroundBrush);
+      return 1;
+    }
+    break;
   case WM_PAINT:
     if (state != nullptr)
       paint(window, *state);
@@ -1145,6 +1228,8 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         DeleteObject(state->panelBrush);
       if (state->fieldBrush != nullptr)
         DeleteObject(state->fieldBrush);
+      if (state->buttonBrush != nullptr)
+        DeleteObject(state->buttonBrush);
       SetWindowLongPtrW(window, GWLP_USERDATA, 0);
     }
     return 0;
