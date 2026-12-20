@@ -142,6 +142,13 @@ UINT queryDpi(HWND window) {
   return 96;
 }
 
+bool osHighContrast() {
+  HIGHCONTRASTW contrast{};
+  contrast.cbSize = sizeof(contrast);
+  return SystemParametersInfoW(SPI_GETHIGHCONTRAST, 0, &contrast, 0) != 0 &&
+         (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
+}
+
 int scale(int value, int dpi) { return MulDiv(value, dpi, 96); }
 
 
