@@ -341,13 +341,13 @@ void populateBindings(AppState &state) {
   addStatic(state, 1, L"Texture path",
             L"Software path; no physical TMU selection", 0);
   setRow(2);
-  addStatic(state, 1, L"Source status",
-            statusLine(*std::find_if(ov::panel::statusMatrix().begin(),
-                                     ov::panel::statusMatrix().end(),
-                                     [](const ov::panel::StatusCounts &r) {
-                                       return std::string(r.area) == "Glide";
-                                     })), 0, statusMeaningTooltip());
-  setRow(3);
+  for (const ov::panel::StatusCounts &row : ov::panel::statusMatrix()) {
+    if (std::string(row.area) == "Glide") {
+      addStatic(state, 1, L"Source status", statusLine(row), 0, statusMeaningTooltip());
+      setRow(3);
+      break;
+    }
+  }
 
   addStatic(state, 1, L"Onboard RAM",
             L"No hardware RAM; CPU-backed mirror only", 1);
@@ -357,7 +357,7 @@ void populateBindings(AppState &state) {
   setRow(2);
   addStatic(state, 1, L"Antialiasing",
             L"No hardware MSAA path", 1);
-  setRow(4);
+  setRow(5);
 
   addBool(state, 1, L"LFB mirror", &s.glideLfbMirror,
           L"CPU mirror only; front/back reads alias the current target.", 0);
@@ -641,17 +641,11 @@ void layoutControls(HWND window, AppState &state) {
   int groupX[3] = {margin, margin, margin};
   int groupWidth[3] = {contentWidth, contentWidth, contentWidth};
 
-  if (state.activeTab == 0 || state.activeTab == 2) {
-    const int leftWidth = (contentWidth - gap) * 60 / 100;
-    groupWidth[0] = leftWidth;
-    groupX[1] = margin + leftWidth + gap;
-    groupWidth[1] = contentWidth - leftWidth - gap;
-  } else {
-    const int leftWidth = (contentWidth - gap) * 60 / 100;
-    groupWidth[0] = leftWidth;
-    groupX[1] = margin + leftWidth + gap;
-    groupWidth[1] = contentWidth - leftWidth - gap;
-  }
+  const int leftWidth = (contentWidth - gap) *
+                        (state.activeTab == 0 ? 60 : 66) / 100;
+  groupWidth[0] = leftWidth;
+  groupX[1] = margin + leftWidth + gap;
+  groupWidth[1] = contentWidth - leftWidth - gap;
 
   for (const Binding &binding : state.bindings) {
     if (binding.tab < 0)
@@ -830,7 +824,8 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
   const int top = scale(169, state.dpi);
   const int bottom = client.bottom - scale(42, state.dpi);
   const int gap = scale(7, state.dpi);
-  const int leftWidth = (contentWidth - gap) * 60 / 100;
+  const int leftWidth = (contentWidth - gap) *
+                        (state.activeTab == 0 ? 60 : 66) / 100;
   const int rightX = margin + leftWidth + gap;
   const int rightWidth = contentWidth - leftWidth - gap;
   struct Group { RECT rect; const wchar_t *title; };
