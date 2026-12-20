@@ -1842,11 +1842,13 @@ HRESULT OV_STDCALL swapPresent(void *face, u32 syncInterval, u32 flags) {
       swap->back->renderTargetHandle));
   if (status == S_OK && swap->back) {
     syncRenderTargetMirror(swap->back.get());
-    Surface *front = swap->device->backend->frontSurface();
-    if (front && front->valid() && swap->front && swap->front->valid()) {
-      BlitFlags flags;
-      swap->front->blit(*front, {0, 0, front->width(), front->height()},
-                        {0, 0, swap->front->width(), swap->front->height()}, flags);
+    if (swap->device->localBackend) {
+      Surface *front = swap->device->backend->frontSurface();
+      if (front && front->valid() && swap->front && swap->front->valid()) {
+        BlitFlags flags;
+        swap->front->blit(*front, {0, 0, front->width(), front->height()},
+                          {0, 0, swap->front->width(), swap->front->height()}, flags);
+      }
     }
   }
   return status;
