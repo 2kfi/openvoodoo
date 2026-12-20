@@ -53,7 +53,6 @@ void testRoundTrip() {
   settings.profilePath = "C:\\Wrapper\\profiles\\legacy.ini";
   settings.configPath = path;
   settings.dxvkDirectory = "C:\\DXVK\\prebuilt";
-  settings.theme = 0;
   settings.logLevel = 3;
   settings.renderer = 1;
   settings.scaling = 175;
@@ -84,7 +83,6 @@ void testRoundTrip() {
   CHECK(loaded.profilePath == settings.profilePath);
   CHECK(loaded.configPath == path);
   CHECK(loaded.dxvkDirectory == settings.dxvkDirectory);
-  CHECK(loaded.theme == settings.theme);
   CHECK(loaded.logLevel == settings.logLevel);
   CHECK(loaded.renderer == settings.renderer);
   CHECK(loaded.scaling == settings.scaling);
@@ -112,7 +110,6 @@ void testExposedKeys() {
   settings.profilePath = "keys.profile";
   settings.configPath = path;
   settings.dxvkDirectory = "/tmp/user-dxvk";
-  settings.theme = 2;
   settings.logLevel = 2;
   settings.renderer = 1;
   settings.scaling = 123;
@@ -141,6 +138,7 @@ void testExposedKeys() {
       "[glide]",   "lfbmirror=",        "abishape=", "[dxvk]", "directory="};
   for (const char *key : keys)
     CHECK(contains(text, key));
+  CHECK(contains(text, "theme=0"));
 
   ov::panel::Settings loaded;
   std::vector<std::string> warnings;
@@ -151,7 +149,6 @@ void testExposedKeys() {
   CHECK(loaded.profilePath == settings.profilePath);
   CHECK(loaded.configPath == settings.configPath);
   CHECK(loaded.dxvkDirectory == settings.dxvkDirectory);
-  CHECK(loaded.theme == 2);
   CHECK(loaded.logLevel == settings.logLevel);
   CHECK(loaded.renderer == settings.renderer);
   CHECK(loaded.scaling == settings.scaling);
@@ -212,7 +209,7 @@ void testInvalidInput() {
   const std::string path = tempTestPath("ov_panel_invalid").string() + ".ini";
   std::ofstream file(path.c_str());
   file << "[general]\n"
-          "theme=7\n"
+          "theme=1\n"
           "renderer=9\n"
           "scaling=9000\n"
           "loglevel=-2\n"
@@ -231,8 +228,9 @@ void testInvalidInput() {
   ov::panel::Settings loaded;
   std::vector<std::string> warnings;
   CHECK(ov::panel::loadSettings(path, &loaded, &warnings));
-  CHECK(warnings.size() >= 10);
-  CHECK(loaded.theme == ov::panel::defaultSettings().theme);
+  CHECK(warnings.size() >= 9);
+  for (const std::string &warning : warnings)
+    CHECK(!contains(warning, "theme"));
   CHECK(loaded.renderer == ov::panel::defaultSettings().renderer);
   CHECK(loaded.scaling == ov::panel::defaultSettings().scaling);
   CHECK(loaded.logLevel == ov::panel::defaultSettings().logLevel);

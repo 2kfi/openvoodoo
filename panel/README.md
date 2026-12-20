@@ -59,7 +59,7 @@ lfbmirror=true
 abishape=2
 ```
 
-`renderer=0` selects Software; `renderer=1` is a legacy recorded value with no runtime effect. `dxvk.directory` (or `OV_DXVK_DIR`) points to user-supplied prebuilt DXVK DLLs that are never loaded or launched by this tree; see `docs/DXVK.md`. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `theme` is written as `0` by this light-only Control Panel. Older values `1` and `2` are still accepted by the profile core, but the GUI forces light mode whenever a profile is opened or saved. Windows high-contrast colors remain system-controlled. `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
+`renderer=0` selects Software; `renderer=1` is a legacy recorded value with no runtime effect. `dxvk.directory` (or `OV_DXVK_DIR`) points to user-supplied prebuilt DXVK DLLs that are never loaded or launched by this tree; see `docs/DXVK.md`. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `general.theme` is no longer a user setting. Older values (including `1` and `2`) are ignored when loading; saving normalizes the key to `0` as a compatibility marker for older builds. Windows high-contrast accessibility colors remain system-controlled. `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
 
 Save writes a sibling `.tmp` file through the public `ov_config_*` C ABI and then atomically replaces the target with `ReplaceFileW`/`MoveFileExW` on Windows or `rename` elsewhere. The original is preserved and the temp is removed if any step fails; the detailed `Save failed:` message is shown in the status area. Load never truncates the file.
 
@@ -86,7 +86,7 @@ The UI states these limits in the persistent footer and through contextual toolt
 - D3D12 SetName is a stub; descriptor handles/increments are shim values.
 - D3D11 exception mode is zero-only; GetBackBuffer returns a CPU-mirror snapshot.
 
-The Windows export gate is PE inspection only. `Hardware-only` is a gap requiring GPU/driver/WSI, not an implementation; status-label meanings are available as tooltips on every source-status line. The panel uses a fixed light Windows palette and standard light Win32 controls. High-contrast mode remains system-controlled, and the panel handles `WM_SETTINGCHANGE` and `WM_THEMECHANGED` so system accessibility colors can be applied.
+The Windows export gate is PE inspection only. `Hardware-only` is a gap requiring GPU/driver/WSI, not an implementation; status-label meanings are available as tooltips on every source-status line. The panel has one light Windows appearance; there is no dark-theme setting or theme selector. High-contrast mode remains system-controlled, and the panel handles `WM_SETTINGCHANGE` and `WM_THEMECHANGED` so system accessibility colors can be applied.
 
 ## Why Win32 and not Qt
 

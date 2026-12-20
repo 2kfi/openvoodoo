@@ -32,7 +32,7 @@ constexpr UINT kWmThemeChanged = 0x031a;
 
 const wchar_t *const kTabLabels[kTabCount] = {L"General", L"Glide", L"DirectX"};
 
-enum class BindingKind { Text, Number, Choice, Bool, Check, Radio, Static };
+enum class BindingKind { Text, Number, Choice, Check, Radio, Static };
 
 struct Binding {
   int tab = 0;
@@ -40,12 +40,10 @@ struct Binding {
   int row = 0;
   int col = 0;
   int group = 0;
-  int width = 215;
   std::wstring label;
   std::wstring tooltip;
   std::string *text = nullptr;
   int *number = nullptr;
-  bool *flag = nullptr;
   int minValue = 0;
   int maxValue = 0;
   std::vector<std::wstring> choices;
@@ -61,53 +59,44 @@ struct AppState {
   std::vector<Binding> bindings;
   HWND tabControl = nullptr;
   std::vector<HWND> profileButtons;
+  std::vector<int> profileButtonWidths;
   std::vector<HWND> footerButtons;
   HWND profileCombo = nullptr;
+  HWND statusLabel = nullptr;
   HWND tooltip = nullptr;
   int activeTab = 0;
   int dpi = 96;
   int nextRow[kTabCount][3] = {};
   std::wstring status;
   std::vector<std::wstring> notices;
+  bool statusIsError = false;
+  bool statusTooltipRegistered = false;
+  bool dirty = false;
   HBRUSH backgroundBrush = nullptr;
-  HBRUSH panelBrush = nullptr;
   HBRUSH fieldBrush = nullptr;
-  HBRUSH buttonBrush = nullptr;
-  int effectiveTheme = 0;
   bool highContrast = false;
 };
 
 struct Palette {
   COLORREF background;
-  COLORREF panel;
   COLORREF field;
-  COLORREF button;
   COLORREF border;
   COLORREF text;
   COLORREF muted;
-  COLORREF accent;
-  COLORREF accentText;
-  COLORREF warning;
-  COLORREF warningText;
+  COLORREF errorText;
 };
 
-Palette palette(bool dark, bool highContrast) {
-  (void)dark;
+Palette palette(bool highContrast) {
   if (highContrast) {
-    return {GetSysColor(COLOR_3DFACE), GetSysColor(COLOR_3DFACE),
-            GetSysColor(COLOR_WINDOW), GetSysColor(COLOR_3DFACE),
-            GetSysColor(COLOR_3DSHADOW), GetSysColor(COLOR_WINDOWTEXT),
-            GetSysColor(COLOR_GRAYTEXT), GetSysColor(COLOR_HIGHLIGHT),
-            GetSysColor(COLOR_HIGHLIGHTTEXT), GetSysColor(COLOR_3DFACE),
-            GetSysColor(COLOR_WINDOWTEXT)};
+    const COLORREF windowText = GetSysColor(COLOR_WINDOWTEXT);
+    return {GetSysColor(COLOR_3DFACE), GetSysColor(COLOR_WINDOW),
+            GetSysColor(COLOR_3DSHADOW), windowText,
+            GetSysColor(COLOR_GRAYTEXT), windowText};
   }
-  // Classic Windows dialog surfaces: gray page, white edit fields, black text,
-  // thin gray group borders and restrained blue selection/focus accents.
-  return {RGB(240, 240, 240), RGB(240, 240, 240), RGB(255, 255, 255),
-          RGB(240, 240, 240), RGB(128, 128, 128), RGB(0, 0, 0),
-          RGB(70, 70, 70), RGB(0, 120, 215), RGB(255, 255, 255),
-          RGB(255, 246, 220), RGB(94, 64, 18)};
+  return {RGB(240, 240, 240), RGB(255, 255, 255), RGB(128, 128, 128),
+          RGB(0, 0, 0), RGB(70, 70, 70), RGB(156, 0, 0)};
 }
+
 
 
 using SetDpiAwarenessFn = BOOL(WINAPI *)(void *);
@@ -215,10 +204,9 @@ Binding &addBinding(AppState &state, int tab, int col, BindingKind kind, const w
 }
 
 void addText(AppState &state, int tab, const wchar_t *label, std::string *value,
-             const wchar_t *tooltip, int col = 0, int width = 215) {
+             const wchar_t *tooltip, int col = 0) {
   Binding &binding = addBinding(state, tab, col, BindingKind::Text, label, tooltip);
   binding.text = value;
-  binding.width = width;
 }
 
 void addNumber(AppState &state, int tab, const wchar_t *label, int *value, int min, int max,
@@ -271,7 +259,7 @@ void populateBindings(AppState &state) {
 
   addText(state, -1, L"Config folder / Running instance", &settings.targetExecutable,
           L"Target executable associated with this profile. The panel does not launch or inject it.",
-          0, 300);
+          0);
 
   // General tab: full-width Rendering and Appearance; paired lower groups.
   addChoice(state, 0, L"Output API", &settings.renderer,
@@ -403,26 +391,16 @@ void populateBindings(AppState &state) {
 void rebuildBrushes(AppState &state) {
   if (state.backgroundBrush != nullptr)
     DeleteObject(state.backgroundBrush);
-  if (state.panelBrush != nullptr)
-    DeleteObject(state.panelBrush);
   if (state.fieldBrush != nullptr)
     DeleteObject(state.fieldBrush);
-  if (state.buttonBrush != nullptr)
-    DeleteObject(state.buttonBrush);
 
-  const Palette colors = palette(false, state.highContrast);
+  const Palette colors = palette(state.highContrast);
   state.backgroundBrush = CreateSolidBrush(colors.background);
-  state.panelBrush = CreateSolidBrush(colors.panel);
   state.fieldBrush = CreateSolidBrush(colors.field);
-  state.buttonBrush = CreateSolidBrush(colors.button);
 }
 
-
-
-void refreshTheme(HWND window, AppState &state) {
-  state.settings.theme = 0;
+void refreshSystemColors(HWND window, AppState &state) {
   state.highContrast = osHighContrast();
-  state.effectiveTheme = 0;
   rebuildBrushes(state);
   if (window != nullptr)
     RedrawWindow(window, nullptr, nullptr,
@@ -432,15 +410,41 @@ void refreshTheme(HWND window, AppState &state) {
 
 
 void addTooltip(HWND owner, HWND tooltip, HWND control, const std::wstring &text) {
-  if (tooltip == nullptr || text.empty())
+  if (tooltip == nullptr || control == nullptr || text.empty())
     return;
   TOOLINFOW tool{};
   tool.cbSize = sizeof(tool);
-  tool.uFlags = TTF_SUBCLASS;
+  tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
   tool.hwnd = owner;
   tool.uId = reinterpret_cast<UINT_PTR>(control);
   tool.lpszText = const_cast<wchar_t *>(text.c_str());
   SendMessageW(tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+}
+
+void updateStatusTooltip(HWND owner, AppState &state) {
+  if (state.tooltip == nullptr || state.statusLabel == nullptr)
+    return;
+  TOOLINFOW tool{};
+  tool.cbSize = sizeof(tool);
+  tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+  tool.hwnd = owner;
+  tool.uId = reinterpret_cast<UINT_PTR>(state.statusLabel);
+  tool.lpszText = const_cast<wchar_t *>(state.status.c_str());
+  SendMessageW(state.tooltip,
+               state.statusTooltipRegistered ? TTM_UPDATETIPTEXTW : TTM_ADDTOOLW,
+               0, reinterpret_cast<LPARAM>(&tool));
+  state.statusTooltipRegistered = true;
+}
+
+void setStatus(HWND owner, AppState &state, const std::wstring &message,
+               bool isError = false) {
+  state.status = message;
+  state.statusIsError = isError;
+  if (state.statusLabel != nullptr) {
+    SetWindowTextW(state.statusLabel, state.status.c_str());
+    InvalidateRect(state.statusLabel, nullptr, TRUE);
+    updateStatusTooltip(owner, state);
+  }
 }
 
 using GetOpenFileNameFn = BOOL(WINAPI *)(LPOPENFILENAMEW);
@@ -508,8 +512,7 @@ void createControls(HWND window, AppState &state) {
   TabCtrl_SetCurSel(state.tabControl, state.activeTab);
 
   for (Binding &binding : state.bindings) {
-    if (binding.tab != -1 && binding.kind != BindingKind::Check &&
-        binding.kind != BindingKind::Radio) {
+    if (binding.kind != BindingKind::Check && binding.kind != BindingKind::Radio) {
       const DWORD labelStyle = WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS;
       binding.labelWindow = CreateWindowExW(0, L"STATIC", binding.label.c_str(), labelStyle,
                                             0, 0, 0, 0, window, nullptr, instance, nullptr);
@@ -535,14 +538,6 @@ void createControls(HWND window, AppState &state) {
                                           0, 0, 0, 0, window, nullptr, instance, nullptr);
         break;
       case BindingKind::Choice:
-      case BindingKind::Bool:
-        binding.control = CreateWindowExW(0, L"COMBOBOX", nullptr,
-                                          commonStyle | CBS_DROPDOWNLIST | CBS_HASSTRINGS,
-                                          0, 0, 0, 0, window, nullptr, instance, nullptr);
-        for (const std::wstring &choice : binding.choices)
-          SendMessageW(binding.control, CB_ADDSTRING, 0,
-                       reinterpret_cast<LPARAM>(choice.c_str()));
-        break;
       case BindingKind::Check:
         binding.control = CreateWindowExW(0, L"BUTTON", binding.label.c_str(),
                                           commonStyle | BS_AUTOCHECKBOX,
@@ -575,12 +570,12 @@ void createControls(HWND window, AppState &state) {
     }
   }
 
-  const struct { int id; const wchar_t *label; const wchar_t *tip; } profileButtons[] = {
-      {kIdBrowseTarget, L">", L"Browse for a target executable."},
-      {kIdClearTarget, L"X", L"Clear the selected target executable."},
-      {kIdOpenTarget, L"O", L"Show the selected executable in File Explorer."},
-      {kIdLoadConfig, L"\\", L"Load an INI configuration file."},
-      {kIdAddTarget, L"Add", L"Add the current target to this session's profile list."},
+  const struct { int id; const wchar_t *label; int width; const wchar_t *tip; } profileButtons[] = {
+      {kIdBrowseTarget, L"Browse", 48, L"Choose a target executable."},
+      {kIdClearTarget, L"Clear", 38, L"Clear the selected target executable."},
+      {kIdOpenTarget, L"Open", 38, L"Show the target executable in File Explorer."},
+      {kIdLoadConfig, L"Load", 38, L"Load an INI configuration file."},
+      {kIdAddTarget, L"Add", 34, L"Add the current target to this session's profile list."},
   };
   for (const auto &spec : profileButtons) {
     HWND button = CreateWindowExW(0, L"BUTTON", spec.label,
@@ -589,8 +584,11 @@ void createControls(HWND window, AppState &state) {
                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(spec.id)),
                                   instance, nullptr);
     state.profileButtons.push_back(button);
+    state.profileButtonWidths.push_back(spec.width);
     addTooltip(window, state.tooltip, button, spec.tip);
   }
+
+
 
   const struct { int id; const wchar_t *label; const wchar_t *tip; } footerButtons[] = {
       {kIdOk, L"OK", L"Apply the current configuration and close the panel."},
@@ -599,14 +597,20 @@ void createControls(HWND window, AppState &state) {
       {kIdAbout, L"About", L"Show project information and current limitations."},
   };
   for (const auto &spec : footerButtons) {
+    const DWORD buttonType = spec.id == kIdOk ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON;
     HWND button = CreateWindowExW(0, L"BUTTON", spec.label,
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | buttonType,
                                   0, 0, 0, 0, window,
                                   reinterpret_cast<HMENU>(static_cast<INT_PTR>(spec.id)),
                                   instance, nullptr);
     state.footerButtons.push_back(button);
     addTooltip(window, state.tooltip, button, spec.tip);
   }
+
+  state.statusLabel = CreateWindowExW(
+      0, L"STATIC", L"Ready",
+      WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS,
+      0, 0, 0, 0, window, nullptr, instance, nullptr);
 }
 
 struct PanelGroup {
@@ -621,7 +625,7 @@ std::vector<PanelGroup> panelGroups(HWND window, const AppState &state) {
   const int margin = scale(8, state.dpi);
   const int contentWidth = width - margin * 2;
   const int top = scale(166, state.dpi);
-  const int bottom = client.bottom - scale(42, state.dpi);
+  const int bottom = client.bottom - scale(58, state.dpi);
   const int gap = scale(7, state.dpi);
   const int leftWidth = (contentWidth - gap) * 62 / 100;
   const int rightX = margin + leftWidth + gap;
@@ -681,7 +685,7 @@ int groupRowStep(const AppState &state, int group) {
   if (state.activeTab == 0) {
     if (group == 0) return scale(38, state.dpi);
     if (group == 1) return scale(30, state.dpi);
-    if (group == 3) return scale(24, state.dpi);
+    if (group == 3) return scale(19, state.dpi);
     return scale(30, state.dpi);
   }
   if (state.activeTab == 1) {
@@ -705,14 +709,17 @@ void layoutControls(HWND window, AppState &state) {
   const int contentWidth = clientWidth - margin * 2;
 
   // Banner, captioned profile selector, native tabs, reference-sized footer.
-  const int profileLabelY = scale(81, state.dpi);
+  const int profileLabelY = scale(74, state.dpi);
   const int profileFieldY = scale(101, state.dpi);
   const int profileHeight = scale(23, state.dpi);
-  const int smallButtonWidth = scale(22, state.dpi);
-  const int addButtonWidth = scale(36, state.dpi);
   const int buttonGap = scale(2, state.dpi);
-  const int buttonsWidth = smallButtonWidth * 4 + addButtonWidth + buttonGap * 4;
-  const int profileFieldWidth = contentWidth - buttonsWidth - scale(4, state.dpi);
+  int buttonsWidth = 0;
+  for (int width : state.profileButtonWidths)
+    buttonsWidth += scale(width, state.dpi);
+  if (!state.profileButtonWidths.empty())
+    buttonsWidth += buttonGap * static_cast<int>(state.profileButtonWidths.size() - 1);
+  const int profileGap = scale(4, state.dpi);
+  const int profileFieldWidth = contentWidth - buttonsWidth - profileGap;
 
   for (const Binding &binding : state.bindings) {
     if (binding.tab != -1)
@@ -729,9 +736,9 @@ void layoutControls(HWND window, AppState &state) {
     ShowWindow(binding.control, SW_SHOW);
   }
 
-  int buttonX = margin + profileFieldWidth + scale(8, state.dpi);
+  int buttonX = margin + scale(4, state.dpi) + profileFieldWidth + profileGap;
   for (size_t i = 0; i < state.profileButtons.size(); ++i) {
-    const int buttonWidth = i == 4 ? addButtonWidth : smallButtonWidth;
+    const int buttonWidth = scale(state.profileButtonWidths[i], state.dpi);
     SetWindowPos(state.profileButtons[i], nullptr, buttonX, profileFieldY,
                  buttonWidth, profileHeight, SWP_NOZORDER | SWP_NOACTIVATE);
     buttonX += buttonWidth + buttonGap;
@@ -770,7 +777,7 @@ void layoutControls(HWND window, AppState &state) {
       // Single-line entries keep the profile paths readable in the narrow
       // right-hand Miscellaneous group without overflowing its lower edge.
       const int rowY = group.top + scale(18, state.dpi) +
-                       binding.row * scale(23, state.dpi);
+                       binding.row * scale(19, state.dpi);
       const int labelWidth = scale(66, state.dpi);
       const int controlX = x + labelWidth + scale(4, state.dpi);
       const int controlWidth = fieldWidth - labelWidth - scale(4, state.dpi);
@@ -781,7 +788,7 @@ void layoutControls(HWND window, AppState &state) {
         ShowWindow(binding.labelWindow, visible);
       }
       const int controlHeight =
-          binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool
+          binding.kind == BindingKind::Choice
               ? scale(126, state.dpi)
               : scale(18, state.dpi);
       SetWindowPos(binding.control, nullptr, controlX, rowY,
@@ -807,7 +814,7 @@ void layoutControls(HWND window, AppState &state) {
         ShowWindow(binding.labelWindow, visible);
       }
       const int controlHeight =
-          binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool
+          binding.kind == BindingKind::Choice
               ? scale(126, state.dpi)
               : scale(18, state.dpi);
       SetWindowPos(binding.control, nullptr, x, y + controlOffset,
@@ -828,12 +835,19 @@ void layoutControls(HWND window, AppState &state) {
     SetWindowPos(state.footerButtons[i], nullptr, footerPositions[i], footerY,
                  footerWidth, footerHeight, SWP_NOZORDER | SWP_NOACTIVATE);
   }
+  if (state.statusLabel != nullptr) {
+    SetWindowPos(state.statusLabel, nullptr, margin, clientHeight - scale(53, state.dpi),
+                 contentWidth, scale(17, state.dpi),
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+  }
   InvalidateRect(window, nullptr, TRUE);
 }
 
 
 
-std::vector<std::wstring> readControls(AppState &state) {
+std::vector<std::wstring> readControls(AppState &state, HWND *invalidControl = nullptr) {
+  if (invalidControl != nullptr)
+    *invalidControl = nullptr;
   std::vector<std::wstring> warnings;
   for (Binding &binding : state.bindings) {
     switch (binding.kind) {
@@ -853,6 +867,8 @@ std::vector<std::wstring> readControls(AppState &state) {
         warnings.push_back(binding.label + L": enter a value from " +
                            std::to_wstring(binding.minValue) + L" to " +
                            std::to_wstring(binding.maxValue) + L".");
+        if (invalidControl != nullptr && *invalidControl == nullptr)
+          *invalidControl = binding.control;
       } else {
         *binding.number = static_cast<int>(parsed);
       }
@@ -864,10 +880,6 @@ std::vector<std::wstring> readControls(AppState &state) {
         if (selected >= 0 && selected < static_cast<int>(binding.choices.size()))
           *binding.number = selected;
       }
-      break;
-    case BindingKind::Bool:
-      if (binding.flag != nullptr)
-        *binding.flag = SendMessageW(binding.control, CB_GETCURSEL, 0, 0) == 1;
       break;
     case BindingKind::Check:
       if (binding.number != nullptr)
@@ -927,10 +939,6 @@ void writeControls(AppState &state) {
         SendMessageW(binding.control, CB_SETCURSEL,
                      static_cast<WPARAM>(*binding.number), 0);
       break;
-    case BindingKind::Bool:
-      if (binding.flag != nullptr)
-        SendMessageW(binding.control, CB_SETCURSEL, *binding.flag ? 1 : 0, 0);
-      break;
     case BindingKind::Check:
       if (binding.number != nullptr)
         SendMessageW(binding.control, BM_SETCHECK,
@@ -986,7 +994,7 @@ void drawBanner(HDC hdc, const RECT &client, const AppState &state) {
   if (width <= 0 || height <= 0)
     return;
 
-  const Palette colors = palette(false, state.highContrast);
+  const Palette colors = palette(state.highContrast);
   const std::wstring wordmark = L"OpenVoodoo";
   if (state.highContrast) {
     FillRect(hdc, &banner, state.backgroundBrush);
@@ -1064,7 +1072,7 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
     RECT mask{title.left - scale(2, state.dpi), rect.top - scale(1, state.dpi),
               title.left + extent.cx + scale(7, state.dpi), title.bottom};
     FillRect(hdc, &mask, state.backgroundBrush);
-    const Palette colors = palette(false, state.highContrast);
+    const Palette colors = palette(state.highContrast);
     drawText(hdc, group.title, title, colors.text, DT_LEFT | DT_SINGLELINE);
   }
 }
@@ -1082,13 +1090,6 @@ void paint(HWND window, AppState &state) {
   RECT profileFrame{margin, scale(77, state.dpi),
                     client.right - margin, scale(132, state.dpi)};
   DrawEdge(hdc, &profileFrame, EDGE_ETCHED, BF_RECT);
-  const std::wstring profileTitle = L"Config folder / Running instance";
-  RECT title{margin + scale(7, state.dpi), scale(74, state.dpi),
-             margin + scale(205, state.dpi), scale(91, state.dpi)};
-  FillRect(hdc, &title, state.backgroundBrush);
-  const Palette colors = palette(false, state.highContrast);
-  drawText(hdc, profileTitle, title, colors.text, DT_LEFT | DT_SINGLELINE);
-
   drawGroups(window, hdc, state);
   EndPaint(window, &paintInfo);
 }
@@ -1096,30 +1097,38 @@ void paint(HWND window, AppState &state) {
 
 
 bool saveCurrentSettings(HWND window, AppState &state) {
-  state.notices = readControls(state);
-  state.settings.theme = 0;
+  HWND invalidControl = nullptr;
+  state.notices = readControls(state, &invalidControl);
   if (!state.notices.empty()) {
-    state.status = L"Correct the highlighted values before saving.";
-    InvalidateRect(window, nullptr, TRUE);
+    setStatus(window, state, state.notices.front(), true);
+    if (invalidControl != nullptr) {
+      SetFocus(invalidControl);
+      SendMessageW(invalidControl, EM_SETSEL, 0, -1);
+    }
     return false;
   }
+
   std::vector<std::string> errors;
   const std::string path = state.settings.configPath;
   if (ov::panel::saveSettings(path, state.settings, &errors)) {
-    state.status = L"Saved: " + widen(path);
+    state.dirty = false;
     state.notices.clear();
-    InvalidateRect(window, nullptr, TRUE);
+    setStatus(window, state, L"Saved configuration: " + widen(path));
     return true;
   }
-  state.status = L"Configuration was not saved.";
+
   state.notices = convertMessages(errors);
-  std::wstring details = state.status + L"\n";
+  setStatus(window, state,
+            state.notices.empty() ? L"Configuration was not saved." : state.notices.front(),
+            true);
+  std::wstring details = L"Configuration was not saved.\n";
   for (const std::wstring &notice : state.notices)
     details += L"\n" + notice;
   MessageBoxW(window, details.c_str(), L"OpenVoodoo configuration", MB_OK | MB_ICONWARNING);
-  InvalidateRect(window, nullptr, TRUE);
   return false;
 }
+
+
 
 void loadConfigFile(HWND window, AppState &state) {
   static const wchar_t filter[] =
@@ -1127,22 +1136,30 @@ void loadConfigFile(HWND window, AppState &state) {
   std::wstring selected;
   if (!chooseFile(window, filter, L"Load OpenVoodoo configuration", &selected))
     return;
+
   ov::panel::Settings loaded;
   std::vector<std::string> warnings;
   if (!ov::panel::loadSettings(narrow(selected), &loaded, &warnings)) {
-    state.status = L"Could not load: " + selected;
     state.notices = convertMessages(warnings);
-    InvalidateRect(window, nullptr, TRUE);
+    setStatus(window, state, L"Could not load: " + selected, true);
     return;
   }
+
   state.settings = loaded;
-  state.settings.theme = 0;
+  state.dirty = false;
   state.notices = convertMessages(warnings);
-  state.status = L"Loaded: " + selected;
+  const std::wstring loadedStatus =
+      warnings.empty()
+          ? L"Loaded: " + selected
+          : L"Loaded with " + std::to_wstring(warnings.size()) + L" warning(s): " +
+                state.notices.front();
+  setStatus(window, state, loadedStatus, !warnings.empty());
   writeControls(state);
-  refreshTheme(window, state);
+  refreshSystemColors(window, state);
   layoutControls(window, state);
 }
+
+
 
 LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
   AppState *state = reinterpret_cast<AppState *>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -1158,12 +1175,13 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                                      GetModuleHandleW(nullptr), nullptr);
     SendMessageW(state->tooltip, TTM_SETDELAYTIME, TTDT_INITIAL, 250);
     SendMessageW(state->tooltip, TTM_SETDELAYTIME, TTDT_AUTOPOP, 8000);
-    refreshTheme(window, *state);
+    SendMessageW(state->tooltip, TTM_SETMAXTIPWIDTH, 0, scale(420, state->dpi));
+    refreshSystemColors(window, *state);
     populateBindings(*state);
     createControls(window, *state);
     writeControls(*state);
     layoutControls(window, *state);
-    state->status = L"Ready";
+    setStatus(window, *state, L"Ready");
     return 0;
   }
   case WM_NOTIFY:
@@ -1186,7 +1204,11 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     }
     if (HIWORD(wParam) == CBN_SELCHANGE) {
       state->notices = readControls(*state);
-      refreshTheme(window, *state);
+      state->dirty = true;
+      if (state->notices.empty())
+        setStatus(window, *state, L"Unsaved changes — press Apply to save.");
+      else
+        setStatus(window, *state, state->notices.front(), true);
       return 0;
     }
     if (command == kIdBrowseTarget) {
@@ -1195,8 +1217,9 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       if (chooseFile(window, filter, L"Select target executable", &selected)) {
         SetWindowTextW(state->profileCombo, selected.c_str());
         state->settings.targetExecutable = narrow(selected);
-        state->status = L"Target selected";
+        state->dirty = true;
         state->notices.clear();
+        setStatus(window, *state, L"Target selected. Apply to save.");
       }
       InvalidateRect(window, nullptr, TRUE);
       return 0;
@@ -1204,17 +1227,18 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (command == kIdClearTarget) {
       SetWindowTextW(state->profileCombo, L"");
       state->settings.targetExecutable.clear();
-      state->status = L"Target cleared";
+      state->dirty = true;
       state->notices.clear();
-      InvalidateRect(window, nullptr, TRUE);
+      setStatus(window, *state, L"Target cleared. Apply to save.");
       return 0;
     }
     if (command == kIdOpenTarget) {
       const std::wstring selected = windowText(state->profileCombo);
-      state->status = openInExplorer(selected, true)
-                          ? L"Opened target location"
-                          : L"Select an existing target executable first";
-      InvalidateRect(window, nullptr, TRUE);
+      const bool opened = openInExplorer(selected, true);
+      setStatus(window, *state,
+                opened ? L"Opened target location"
+                       : L"Select an existing target executable first",
+                !opened);
       return 0;
     }
     if (command == kIdLoadConfig) {
@@ -1224,7 +1248,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (command == kIdAddTarget) {
       const std::wstring selected = windowText(state->profileCombo);
       if (selected.empty()) {
-        state->status = L"Enter or browse to a target before adding it";
+        setStatus(window, *state, L"Enter or browse to a target before adding it", true);
       } else {
         const LRESULT found = SendMessageW(state->profileCombo, CB_FINDSTRINGEXACT,
                                            static_cast<WPARAM>(-1),
@@ -1238,9 +1262,9 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
           SendMessageW(state->profileCombo, CB_SETCURSEL, found, 0);
         }
         state->settings.targetExecutable = narrow(selected);
-        state->status = L"Target added to this session's profile list";
+        state->dirty = true;
+        setStatus(window, *state, L"Target added to this session's profile list. Apply to save.");
       }
-      InvalidateRect(window, nullptr, TRUE);
       return 0;
     }
     if (command == kIdApply) {
@@ -1253,6 +1277,13 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       return 0;
     }
     if (command == kIdCancel) {
+      if (state->dirty) {
+        const int discard = MessageBoxW(
+            window, L"You have unsaved changes. Discard them?",
+            L"OpenVoodoo configuration", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
+        if (discard != IDYES)
+          return 0;
+      }
       DestroyWindow(window);
       return 0;
     }
@@ -1262,13 +1293,19 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       MessageBoxW(window, about.c_str(), L"About OpenVoodoo", MB_OK | MB_ICONINFORMATION);
       return 0;
     }
+    if (HIWORD(wParam) == EN_CHANGE || HIWORD(wParam) == BN_CLICKED ||
+        HIWORD(wParam) == CBN_EDITCHANGE) {
+      state->dirty = true;
+      setStatus(window, *state, L"Unsaved changes — press Apply to save.");
+      return 0;
+    }
     break;
   }
   case WM_CTLCOLORLISTBOX: {
     if (state == nullptr)
       break;
     HDC hdc = reinterpret_cast<HDC>(wParam);
-    const Palette colors = palette(false, state->highContrast);
+    const Palette colors = palette(state->highContrast);
     SetTextColor(hdc, colors.text);
     SetBkMode(hdc, OPAQUE);
     SetBkColor(hdc, colors.field);
@@ -1278,9 +1315,18 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (state == nullptr)
       break;
     HDC hdc = reinterpret_cast<HDC>(wParam);
-    const Palette colors = palette(false, state->highContrast);
-    SetTextColor(hdc, colors.text);
-    SetBkMode(hdc, TRANSPARENT);
+    const HWND control = reinterpret_cast<HWND>(lParam);
+    const Palette colors = palette(state->highContrast);
+    bool profileCaption = false;
+    for (const Binding &binding : state->bindings) {
+      if (binding.tab == -1 && binding.labelWindow == control) {
+        profileCaption = true;
+        break;
+      }
+    }
+    SetTextColor(hdc, control == state->statusLabel && state->statusIsError
+                          ? colors.errorText : colors.text);
+    SetBkMode(hdc, profileCaption ? OPAQUE : TRANSPARENT);
     SetBkColor(hdc, colors.background);
     return reinterpret_cast<LRESULT>(state->backgroundBrush);
   }
@@ -1288,7 +1334,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (state == nullptr)
       break;
     HDC hdc = reinterpret_cast<HDC>(wParam);
-    const Palette colors = palette(false, state->highContrast);
+    const Palette colors = palette(state->highContrast);
     SetTextColor(hdc, colors.text);
     SetBkMode(hdc, TRANSPARENT);
     SetBkColor(hdc, colors.background);
@@ -1298,7 +1344,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (state == nullptr)
       break;
     HDC hdc = reinterpret_cast<HDC>(wParam);
-    const Palette colors = palette(false, state->highContrast);
+    const Palette colors = palette(state->highContrast);
     SetTextColor(hdc, colors.text);
     SetBkMode(hdc, OPAQUE);
     SetBkColor(hdc, colors.field);
@@ -1309,7 +1355,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
   case WM_SETTINGCHANGE:
   case kWmThemeChanged:
     if (state != nullptr)
-      refreshTheme(window, *state);
+      refreshSystemColors(window, *state);
     return 0;
   case WM_GETMINMAXINFO:
     if (state != nullptr) {
