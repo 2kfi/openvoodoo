@@ -290,6 +290,7 @@ struct Texture2DObject {
   u64 backendHandle = 0;
   u64 renderTargetHandle = 0;
   bool isBackBuffer = false;
+  bool mapped = false;
   std::shared_ptr<Texture2DObject> keeper;
   PrivateDataStore privateData;
 };
@@ -1048,14 +1049,19 @@ HRESULT OV_STDCALL textureMap(void *face, UINT subresource, UINT, UINT, void *ma
   out->rowPitch = 0;
   Texture2DObject *tex = asTexture(face);
   if (subresource != 0) return E_INVALIDARG;
+  if (tex->mapped) return abi10::DXGI_ERROR_INVALID_CALL;
   Surface *surface = mappedSurface(tex);
   if (!surface || !surface->valid()) return E_FAIL;
   out->rowPitch = static_cast<u32>(surface->pitch());
   out->data = surface->row(0);
+  tex->mapped = true;
   return S_OK;
 }
 void OV_STDCALL textureUnmap(void *face, UINT) {
   Texture2DObject *tex = asTexture(face);
+  if (!tex->mapped)
+    return;
+  tex->mapped = false;
   Surface *surface = mappedSurface(tex);
   if (surface && surface->valid() && tex->device && tex->device->backend) {
     syncTextureMirror(tex);
@@ -1324,7 +1330,8 @@ HRESULT OV_STDCALL swapChainResizeBuffers(void *face, UINT bufferCount, UINT wid
   const UINT newHeight = height ? height : sc->desc.bufferDesc.height;
   if (!newWidth || !newHeight || newWidth > 8192 || newHeight > 8192)
     return E_INVALIDARG;
-  if (!sc->backBuffer || sc->backBuffer->refs != 1 || sc->backBuffer.use_count() != 2)
+  if (!sc->backBuffer || sc->backBuffer->mapped || sc->backBuffer->refs != 1 ||
+      sc->backBuffer.use_count() != 2)
     return abi10::DXGI_ERROR_INVALID_CALL;
 
   Surface nextMirror;
