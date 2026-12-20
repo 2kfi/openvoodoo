@@ -54,14 +54,19 @@ creation input, not backend state.
   IASetVertexBuffers, IASetIndexBuffer, IASetInputLayout (stored),
   PSSetSamplers (slot 6), ClearState, and Flush. Bound RTV resources own
   independent backend target handles. Clear routes to the supplied view;
-  Draw/DrawIndexed route to RTV[0]. Depth/stencil clear is not implemented
-  because the shim has no D3D10 depth/stencil storage.
+  Draw/DrawIndexed route to RTV[0] only when it is the sole non-null RTV.
+  Because the shim does not execute D3D10 shaders, a draw with multiple
+  non-null RTV slots is ignored rather than partially writing RTV[0]. The
+  device draw ABI is void and cannot report this unsupported combination.
+  Depth/stencil clear is not implemented because the shim has no D3D10
+  depth/stencil storage.
 - Rendering: ClearRenderTargetView routes through Backend::clearRenderTarget
   for the supplied RTV target handle; Draw and DrawIndexed use
-  Backend::drawRenderTarget for RTV slot 0 after applying BackendState. The CPU
-  mirror maps the selected target surface, and target writes are synchronized
-  to the texture resource used for later sampling. Depth/stencil clear is a
-  no-op because there is no D3D10 depth/stencil storage.
+  Backend::drawRenderTarget for RTV slot 0 after applying BackendState. A draw
+  is skipped when another RTV slot is non-null because shader MRT outputs are
+  not implemented. The CPU mirror maps the selected target surface, and target
+  writes are synchronized to the texture resource used for later sampling.
+  Depth/stencil clear is a no-op because there is no D3D10 depth/stencil storage.
 - State translation (`buildBackendState`): first viewport (or RTV[0] resource
   size), first scissor rect when `scissorEnable`, cull mode, blend enable and
   slot-0 source/destination factors as a best-effort `BlendMode`, depth
@@ -155,8 +160,10 @@ hardware GPU, WSI presentation, or driver execution.
 - State capture/restore through `Backend::saveState`/`restoreState`: backend
   defaults survive clear/draw, viewport/scissor/cull/blend/depth/sampler
   translation reaches `restoreState`, and `PSSetSamplers` (slot 6) binds state.
-- Draw/clear output pixels through backend-routed draw/clear, including the CPU
-  mirror after clear and the software front-surface copy after Present.
+- Draw/clear output pixels through backend-routed draw/clear, including separate
+  offscreen RTV selection, CPU mirror updates, and software front/back exchange.
+- ResizeBuffers rejection while a backbuffer/view reference or map is active,
+  followed by successful release/unmap/resize and GetDesc/Map dimension checks.
 - Present path selection/reporting (`D3D10GetSwapChainPresentPath`): null-pointer
   error and truthful production `software-fallback`. The `backend:vulkan`
   branch is exercised only through an injected test backend; it makes no
