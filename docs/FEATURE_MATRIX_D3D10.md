@@ -9,7 +9,7 @@ layouts. The shim is a compatibility layer over `ov::Backend`, not a D3D10 drive
 | Interface | Slots | Result |
 | --- | ---: | --- |
 | `ID3D10Device` | 98 | Slot table arities match MinGW `d3d10.h`; key slots (including slot 6 `PSSetSamplers`) wired, remaining slots are arity-correct E_NOTIMPL stubs. |
-| `IDXGISwapChain` | 18 | Exact slot count/arity; Present/GetBuffer/GetDesc/GetDevice/QueryInterface/AddRef/Release implemented. |
+| `IDXGISwapChain` | 18 | Exact slot count/arity; Present/GetBuffer/GetDesc/GetDevice/ResizeBuffers/QueryInterface/AddRef/Release implemented. |
 | `ID3D10Texture2D` | 13 | QueryInterface/AddRef/Release/GetDevice/Map/Unmap/GetDesc implemented. |
 | `ID3D10Buffer` | 13 | QueryInterface/AddRef/Release/GetDevice/Map/Unmap/GetDesc implemented. |
 | `ID3D10RenderTargetView`/`DepthStencilView`/`ShaderResourceView` | 9 | QueryInterface/AddRef/Release/GetDevice/GetResource/GetDesc implemented. |
@@ -77,35 +77,40 @@ creation input, not backend state.
 
 ## Present path
 
-Device creation accepts the `UNKNOWN` (automatic) and `HARDWARE` selectors, a
-null adapter/software-rasterizer handle, and zero creation flags; unsupported selectors
-and ignored options fail with `DXGI_ERROR_UNSUPPORTED`. The offscreen shim accepts
-only one RGBA8 backbuffer, sample count 1/quality 0,
-`DXGI_USAGE_RENDER_TARGET_OUTPUT`, discard swap effect, and zero swap-chain flags.
-`Present(0, 0)` advances the selected backend. `Present(syncInterval, DXGI_PRESENT_TEST)` for a valid interval 0-4
-is a side-effect-free capability probe. Non-test sync intervals 1-4 and other flags are
-rejected with `DXGI_ERROR_UNSUPPORTED`; intervals above 4 return
-`DXGI_ERROR_INVALID_CALL`. The shim does not implement vertical-blank timing,
-tearing, or a window-system surface.
+Device creation accepts the UNKNOWN (automatic) and HARDWARE selectors, a null
+adapter/software-rasterizer handle, and zero creation flags; unsupported
+selectors and ignored options fail with `DXGI_ERROR_UNSUPPORTED`. The swapchain
+accepts one RGBA8 backbuffer, sample count 1/quality 0,
+`DXGI_USAGE_RENDER_TARGET_OUTPUT`, discard swap effect, and zero swapchain
+flags. `Present(0, 0)` presents the explicit backbuffer target through
+`Backend::presentRenderTarget`; a legacy backend without explicit target
+support is routed through target zero and its original `present()` method.
+`ResizeBuffers` is supported for one buffer, the existing RGBA8 format, zero
+flags, and dimensions up to 8192; it returns `DXGI_ERROR_INVALID_CALL` while
+the application still holds backbuffer/view references. The backbuffer is
+resized in place and its previous pixel contents are discarded.
 
-`SwapChain::Present` always calls `Backend::present()` on the selected backend.
-The reported path comes from that backend's `kind()`, not from a hardware
-assumption; `ov::Backend` exposes no device-type or WSI query.
+`Present(syncInterval, DXGI_PRESENT_TEST)` for a valid interval 0-4 is a
+side-effect-free capability probe. Non-test sync intervals 1-4 and other flags
+are rejected with `DXGI_ERROR_UNSUPPORTED`; intervals above 4 return
+`DXGI_ERROR_INVALID_CALL`. No VSync or tearing behavior is implemented.
 
-- **`software-fallback`**: the production factory currently selects the
-  software backend; the shim also uses its embedded local `SoftwareBackend`
-  when backend creation or initialization fails. A Vulkan discovery result
-  does not create a rendering backend. The factory rejection/initialization
-  reason is retained internally and prefixed `Vulkan backend:`.
-- **`backend:vulkan`**: reserved for an injected test backend whose reported
-  kind is `BackendKind::Vulkan`. The production factory cannot currently
-  produce this path: `createBackend(BackendKind::Vulkan)` returns null.
-  SwiftShader or another Vulkan ICD does not change backend selection.
-  CPU front-surface copying is driven by the injected backend's
-  `frontSurface()`, not by the path label.
-- **Errors / uninitialized**: `"error-no-backend"` when Present is called with
-  no backend, `"error-backend-present"` when `Backend::present()` fails, and
-  `"none"` before any backend is initialized.
+- **Software backend:** the swapchain backbuffer has an independently allocated
+  target. Present exchanges that target's pixels with the software front buffer,
+  so the target remains the next writable backbuffer while the front surface
+  holds the image just presented.
+- **Windows native destination:** when a valid HWND is supplied in the
+  platform-neutral `BackendWindowDesc`, the software backend copies the
+  presented CPU image to the HWND client area with GDI. The client rectangle is
+  queried at each Present and the image is scaled to fit. This is a real
+  software window-output path, not GPU acceleration or a DXGI/WSI swapchain.
+- **Legacy backend compatibility:** a backend implementing only the original
+  implicit-target API receives target zero through the default adapter methods.
+  Its CPU front surface is copied into the shim's backbuffer mirror for readback.
+- **Unsupported hardware claims:** the production factory currently selects
+  Software. A Vulkan discovery result does not create a rendering backend;
+  no GPU, driver, hardware-present, or WSI functionality is claimed.
+
 
 `OV_EXPORT const char *OV_STDCALL D3D10GetSwapChainPresentPath(void *swapChain)`
 keeps its signature and reports the last present path for the swapchain
