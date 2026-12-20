@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <memory>
 #include <sstream>
 #include <string>
