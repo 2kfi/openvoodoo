@@ -2012,8 +2012,8 @@ BackendSelection selectBackend(u32 driverType) {
   }
   if (driverType == abi11::D3D_DRIVER_TYPE_SOFTWARE) {
     g_lastSelectedKind = BackendKind::Software;
-    g_lastReason = "D3D_DRIVER_TYPE_SOFTWARE; using local software backend";
-    return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
+    g_lastReason = "D3D_DRIVER_TYPE_SOFTWARE; using shared software renderer";
+    return {ov::createBackend(BackendKind::Software), true};
   }
   BackendKind selected = BackendKind::Software;
   const char *reason = nullptr;
@@ -2021,7 +2021,7 @@ BackendSelection selectBackend(u32 driverType) {
   g_lastSelectedKind = selected;
   g_lastReason = reason;
   if (!backend)
-    return {std::unique_ptr<Backend>(new SoftwareBackend()), true};
+    return {ov::createBackend(BackendKind::Software), true};
   return wrapForMirror(std::move(backend), false);
 }
 
