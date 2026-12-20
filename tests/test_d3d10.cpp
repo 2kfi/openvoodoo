@@ -435,7 +435,7 @@ static void test_vtable_arity_and_stubs() {
   desc.sampleDesc.count = 1; desc.bufferCount = 1; desc.bufferUsage = 0x20;
   assert(D3D10CreateDeviceAndSwapChain(nullptr,1,nullptr,0,D3D10_SDK_VERSION,&desc,&sc,&device) == S_OK);
 
-  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc.count=1;
+  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc.count=1; td.bindFlags=0x20;
   void *tex = nullptr;
   using CreateTex = HRESULT(OV_STDCALL*)(void*,const D3D10_TEXTURE2D_DESC*,const D3D10_SUBRESOURCE_DATA*,void**);
   assert(m<CreateTex>(device,73)(device,&td,nullptr,&tex) == S_OK && tex);
@@ -458,7 +458,7 @@ static void test_vtable_arity_and_stubs() {
   const VTableSpec specs[] = {
     {"device",     *reinterpret_cast<Fn*const*>(device), device, 98, kDeviceSlotExpect,
      {0,1,2,6,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,66,67,68,69,70,71,73,75,76,77,78,79,82,83,84,85,86,94}},
-    {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,3,4,5,7,8,9,12}},
+    {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,3,4,5,7,8,9,12,13}},
     {"texture2d",  *reinterpret_cast<Fn*const*>(tex),    tex,    13, kTextureSlotExpect,  {0,1,2,3,4,5,6,10,11,12}},
     {"buffer",     *reinterpret_cast<Fn*const*>(buf),    buf,    13, kBufferSlotExpect,   {0,1,2,3,4,5,6,10,11,12}},
     {"rtv",        *reinterpret_cast<Fn*const*>(rtv),    rtv,     9, kViewSlotExpect,     {0,1,2,3,4,5,6,7,8}},
@@ -488,7 +488,6 @@ static void test_vtable_arity_and_stubs() {
   std::printf("ok vtable arity/stubs\n");
 }
 
-
 static void test_unimplemented_shader_creation_validation() {
   using namespace ov;
   using namespace ov::abi10;
@@ -507,7 +506,7 @@ static void test_unimplemented_shader_creation_validation() {
   const void *code = &bytecode;
   void *output = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
 
-  // The handler must clear caller storage before rejecting invalid arguments.
+  // The handler clears caller storage before rejecting invalid arguments.
   assert(createInputLayout(device, nullptr, 1, code, 1, &output) == E_INVALIDARG);
   assert(output == nullptr);
   output = reinterpret_cast<void *>(static_cast<std::uintptr_t>(1));
@@ -539,8 +538,6 @@ static void test_unimplemented_shader_creation_validation() {
     assert(shader == nullptr);
   };
 
-  // These are assigned handlers, not generic vtable stubs. Their output-pointer
-  // validation is exercised above with real storage instead of sentinel arguments.
   checkShaderCreation(79); // CreateVertexShader
   checkShaderCreation(82); // CreatePixelShader
 
@@ -569,7 +566,7 @@ static void test_resource_lifecycle_and_state() {
   memset(data, 0xAB, 64);
   m<UnmapBuf>(buf,11)(buf);
   // Texture2D
-  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc.count=1;
+  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc.count=1; td.bindFlags=0x20;
   void *tex = nullptr;
   using CreateTex = HRESULT(OV_STDCALL*)(void*,const D3D10_TEXTURE2D_DESC*,const D3D10_SUBRESOURCE_DATA*,void**);
   assert(m<CreateTex>(device,73)(device,&td,nullptr,&tex) == S_OK && tex);
@@ -703,6 +700,146 @@ static void test_resource_lifecycle_and_state() {
   std::printf("ok lifecycle/state\n");
 }
 
+static void test_offscreen_render_target_selection() {
+  using namespace ov;
+  using namespace ov::abi10;
+  void *device = nullptr;
+  assert(D3D10CreateDevice(nullptr, 1, nullptr, 0, D3D10_SDK_VERSION, &device) == S_OK);
+
+  D3D10_TEXTURE2D_DESC textureDesc{};
+  textureDesc.width = 16;
+  textureDesc.height = 16;
+  textureDesc.mipLevels = 1;
+  textureDesc.arraySize = 1;
+  textureDesc.format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  textureDesc.sampleDesc = {1, 0};
+  textureDesc.usage = D3D10_USAGE_DEFAULT;
+  textureDesc.bindFlags = 0x20; // D3D10_BIND_RENDER_TARGET
+  using CreateTexture = HRESULT(OV_STDCALL *)(void *, const D3D10_TEXTURE2D_DESC *,
+                                               const D3D10_SUBRESOURCE_DATA *, void **);
+  std::vector<u8> initialPixels(16 * 16 * 4);
+  for (size_t i = 0; i < initialPixels.size(); i += 4) {
+    initialPixels[i + 0] = 0x12;
+    initialPixels[i + 1] = 0x34;
+    initialPixels[i + 2] = 0x56;
+    initialPixels[i + 3] = 0xff;
+  }
+  D3D10_SUBRESOURCE_DATA initialData{};
+  initialData.sysMem = initialPixels.data();
+  initialData.sysMemPitch = 16 * 4;
+
+  void *textureA = nullptr;
+  void *textureB = nullptr;
+  assert(m<CreateTexture>(device, 73)(device, &textureDesc, &initialData, &textureA) == S_OK);
+  assert(m<CreateTexture>(device, 73)(device, &textureDesc, nullptr, &textureB) == S_OK);
+
+  using CreateView = HRESULT(OV_STDCALL *)(void *, void *, void *, void **);
+  void *rtvA = nullptr;
+  void *rtvB = nullptr;
+  assert(m<CreateView>(device, 76)(device, textureA, nullptr, &rtvA) == S_OK);
+  assert(m<CreateView>(device, 76)(device, textureB, nullptr, &rtvB) == S_OK);
+
+  D3D10_VIEWPORT viewport{0, 0, 16, 16, 0.0f, 1.0f};
+  m<void(OV_STDCALL *)(void *, UINT, const D3D10_VIEWPORT *)>(device, 30)(
+      device, 1, &viewport);
+  using OMSetTargets = void(OV_STDCALL *)(void *, UINT, void *const *, void *);
+  using Clear = void(OV_STDCALL *)(void *, void *, const float *);
+  using MapTexture = HRESULT(OV_STDCALL *)(void *, UINT, UINT, UINT, void *);
+  using UnmapTexture = void(OV_STDCALL *)(void *, UINT);
+  const float red[4] = {1, 0, 0, 1};
+  const float blue[4] = {0, 0, 1, 1};
+
+  // Initialized Texture2D render targets must expose their supplied contents
+  // through Map(READ), even before the first clear or draw.
+  D3D10_MAPPED_TEXTURE2D initialized{};
+  assert(m<MapTexture>(textureA, 10)(textureA, 0, 1, 0, &initialized) == S_OK);
+  const u8 *initialPixel = static_cast<const u8 *>(initialized.data) +
+                           8 * initialized.rowPitch + 8 * 4;
+  assert(initialPixel[0] == 0x12 && initialPixel[1] == 0x34 &&
+         initialPixel[2] == 0x56 && initialPixel[3] == 0xff);
+  m<UnmapTexture>(textureA, 11)(textureA, 0);
+
+  void *targetA[] = {rtvA};
+  m<OMSetTargets>(device, 24)(device, 1, targetA, nullptr);
+  m<Clear>(device, 35)(device, rtvA, red);
+  m<Clear>(device, 35)(device, rtvB, blue);
+
+  auto pixelAtCenter = [&](void *texture, u8 *rgba) {
+    D3D10_MAPPED_TEXTURE2D mapped{};
+    assert(m<MapTexture>(texture, 10)(texture, 0, 1, 0, &mapped) == S_OK);
+    const u8 *pixel = static_cast<const u8 *>(mapped.data) +
+                      8 * mapped.rowPitch + 8 * 4;
+    std::memcpy(rgba, pixel, 4);
+    m<UnmapTexture>(texture, 11)(texture, 0);
+  };
+  u8 a[4]{};
+  u8 b[4]{};
+  pixelAtCenter(textureA, a);
+  pixelAtCenter(textureB, b);
+  assert(a[2] == 0xff && a[0] == 0); // A is red in BGRA memory.
+  assert(b[0] == 0xff && b[2] == 0); // B is blue in BGRA memory.
+
+  BackendVertex triangle[3]{};
+  triangle[0].position = {-1, -1, 0, 1};
+  triangle[1].position = {3, -1, 0, 1};
+  triangle[2].position = {-1, 3, 0, 1};
+  for (auto &vertex : triangle)
+    vertex.diffuse = Color{0, 255, 0, 255};
+  D3D10_BUFFER_DESC bufferDesc{};
+  bufferDesc.byteWidth = sizeof(triangle);
+  bufferDesc.usage = D3D10_USAGE_DEFAULT;
+  D3D10_SUBRESOURCE_DATA initial{};
+  initial.sysMem = triangle;
+  initial.sysMemPitch = sizeof(triangle);
+  void *vertexBuffer = nullptr;
+  assert(m<HRESULT(OV_STDCALL *)(void *, const D3D10_BUFFER_DESC *,
+                                  const D3D10_SUBRESOURCE_DATA *, void **)>(device, 71)(
+             device, &bufferDesc, &initial, &vertexBuffer) == S_OK);
+  void *buffers[] = {vertexBuffer};
+  UINT stride = sizeof(BackendVertex);
+  UINT offset = 0;
+  m<void(OV_STDCALL *)(void *, UINT, UINT, void *const *, const UINT *, const UINT *)>(
+      device, 12)(device, 0, 1, buffers, &stride, &offset);
+  m<void(OV_STDCALL *)(void *, UINT)>(device, 18)(device, 4); // TRIANGLELIST
+  using Draw = void(OV_STDCALL *)(void *, UINT, UINT);
+  m<Draw>(device, 9)(device, 3, 0);
+  pixelAtCenter(textureA, a);
+  pixelAtCenter(textureB, b);
+  assert(a[1] > 200 && a[0] < 50 && a[2] < 50); // Bound target A receives draw.
+  assert(b[0] == 0xff && b[2] == 0);           // Unbound target B stays blue.
+
+  void *targetB[] = {rtvB};
+  m<OMSetTargets>(device, 24)(device, 1, targetB, nullptr);
+  m<Draw>(device, 9)(device, 3, 0);
+  pixelAtCenter(textureA, a);
+  pixelAtCenter(textureB, b);
+  assert(a[1] > 200 && a[0] < 50 && a[2] < 50); // Target A is unchanged.
+  assert(b[1] > 200 && b[0] < 50 && b[2] < 50); // Bound target B receives draw.
+
+  // With multiple distinct RTVs bound, shader outputs are unavailable; do not
+  // silently draw only to RTV[0].
+  void *bothTargets[] = {rtvA, rtvB};
+  m<OMSetTargets>(device, 24)(device, 2, bothTargets, nullptr);
+  m<Clear>(device, 35)(device, rtvA, red);
+  m<Clear>(device, 35)(device, rtvB, blue);
+  m<Draw>(device, 9)(device, 3, 0);
+  pixelAtCenter(textureA, a);
+  pixelAtCenter(textureB, b);
+  assert(a[2] == 0xff && a[1] == 0);
+  assert(b[0] == 0xff && b[1] == 0);
+
+  m<void(OV_STDCALL *)(void *)>(device, 69)(device);
+  auto release = [](void *object) {
+    m<ULONG(OV_STDCALL *)(void *)>(object, 2)(object);
+  };
+  release(vertexBuffer);
+  release(rtvA);
+  release(rtvB);
+  release(textureA);
+  release(textureB);
+  release(device);
+}
+
 static void test_draw_present_path() {
   using namespace ov;
   using namespace ov::abi10;
@@ -760,7 +897,19 @@ static void test_draw_present_path() {
   using Draw = void(OV_STDCALL*)(void*,UINT,UINT);
   m<Draw>(device,9)(device,3,0);
 
-  // Present through backend
+  using ResizeBuffers = HRESULT(OV_STDCALL*)(void*, UINT, UINT, UINT, u32, UINT);
+  assert(m<ResizeBuffers>(sc,13)(sc,1,32,24,0,0) == DXGI_ERROR_INVALID_CALL);
+  assert(m<ResizeBuffers>(sc,13)(sc,1,32,24,0,0x2) == DXGI_ERROR_UNSUPPORTED);
+  assert(m<ResizeBuffers>(sc,13)(sc,1,8193,24,0,0) == E_INVALIDARG);
+
+  D3D10_MAPPED_TEXTURE2D prePresent{};
+  assert(m<MapTex>(bb,10)(bb,0,1,0,&prePresent) == S_OK && prePresent.data);
+  const u8 *prePx = static_cast<const u8 *>(prePresent.data) +
+                    32 * prePresent.rowPitch + 32 * 4;
+  assert(prePx[2] > 200 && prePx[1] < 50 && prePx[0] < 50);
+  m<UnmapTex>(bb,11)(bb,0);
+
+  // Present exchanges the backbuffer with the previous front image.
   using Present = HRESULT(OV_STDCALL*)(void*,UINT,UINT);
   assert(m<Present>(sc,8)(sc,0,0) == S_OK);
 
@@ -772,16 +921,14 @@ static void test_draw_present_path() {
   assert(path && (std::strcmp(path, "software-fallback") == 0 ||
                   std::strcmp(path, "backend:vulkan") == 0));
 
-  // CPU-mirror readback. On the software path Clear+Draw+Present must produce red at the center.
-  // A Vulkan backend exposes no CPU front surface here, so the mirror keeps the CPU-side clear.
+  // CPU-mirror readback after Present. Explicit software targets now contain
+  // the previous front image; injected legacy backends keep their legacy mirror path.
   D3D10_MAPPED_TEXTURE2D mt{};
   const bool softwarePath = std::strcmp(path, "software-fallback") == 0;
   if (m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data) {
     const u8 *px = static_cast<const u8*>(mt.data) + 32 * mt.rowPitch + 32 * 4;
     if (softwarePath) {
-      assert(px[2] > 200); // R
-      assert(px[1] < 50);  // G
-      assert(px[0] < 50);  // B
+      assert(px[0] < 50 && px[1] < 50 && px[2] < 50); // previous front image
     } else {
       assert(px[1] > 200); // green from ClearRenderTargetView's CPU mirror
       assert(px[2] < 50);  // no backend draw pixels copied without a CPU front surface
@@ -796,9 +943,28 @@ static void test_draw_present_path() {
     std::fprintf(stderr, "skip d3d10 draw/present pixel readback: Map(READ) unavailable\n");
   }
 
+  // Unbind and release all external backbuffer/view references before resizing.
+  m<void(OV_STDCALL*)(void*)>(device,69)(device);
   auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
-  rel(vb); rel(rtv); rel(bb); rel(sc); rel(device);
-  std::printf("ok draw/present\n");
+  rel(rtv);
+  rel(bb);
+  assert(m<ResizeBuffers>(sc,13)(sc,1,32,24,0,0) == S_OK);
+  DXGI_SWAP_CHAIN_DESC resized{};
+  assert(m<HRESULT(OV_STDCALL*)(void*,DXGI_SWAP_CHAIN_DESC*)>(sc,12)(sc,&resized) == S_OK);
+  assert(resized.bufferDesc.width == 32 && resized.bufferDesc.height == 24);
+  void *resizedBackBuffer = nullptr;
+  assert(m<GB>(sc,9)(sc,0,IID_ID3D10Texture2D,&resizedBackBuffer) == S_OK);
+  D3D10_TEXTURE2D_DESC resizedDesc{};
+  m<void(OV_STDCALL*)(void*,D3D10_TEXTURE2D_DESC*)>(resizedBackBuffer,12)(
+      resizedBackBuffer,&resizedDesc);
+  assert(resizedDesc.width == 32 && resizedDesc.height == 24);
+  D3D10_MAPPED_TEXTURE2D resizedMap{};
+  assert(m<MapTex>(resizedBackBuffer,10)(resizedBackBuffer,0,1,0,&resizedMap) == S_OK);
+  assert(resizedMap.rowPitch == 32u * 4u);
+  m<UnmapTex>(resizedBackBuffer,11)(resizedBackBuffer,0);
+  rel(resizedBackBuffer);
+  rel(vb); rel(sc); rel(device);
+  std::printf("ok draw/present/resize\n");
 }
 
 static void test_injected_present_mirror_pixels() {
@@ -875,6 +1041,7 @@ static void test_injected_vulkan_mirror_pixels() {
   assert(m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data);
   auto blue = [&]() { return static_cast<const u8*>(mt.data) + 4 * mt.rowPitch + 4 * 4; };
   assert(blue()[0] < 50); // no backend mirror before Present
+  m<UnmapTex>(bb,11)(bb,0);
 
   using Present = HRESULT(OV_STDCALL*)(void*,UINT,UINT);
   assert(m<Present>(sc,8)(sc,0,0) == S_OK);
@@ -1315,6 +1482,7 @@ int main() {
   test_resource_lifecycle_and_state();
   test_private_data();
   test_device_lifetime_before_children();
+  test_offscreen_render_target_selection();
   test_draw_present_path();
   test_injected_present_mirror_pixels();
   test_injected_vulkan_mirror_pixels();

@@ -40,7 +40,7 @@ OpenVoodoo brings several legacy graphics interfaces into one codebase instead o
 | **Direct3D 7** | Device and resource interfaces, vertex processing, transforms, render state, lighting, and draw paths | Partial implementation; some interfaces and methods remain unsupported |
 | **Direct3D 8** | Device, texture and vertex-buffer interfaces, draw paths, and state-block handling | Partial implementation; exact ABI parity is **unverified** |
 | **Direct3D 9** | Device and resource interfaces, state management, draw paths, and lightweight query handling | Partial implementation; many D3D9-specific methods and shader behaviour are not implemented |
-| **Direct3D 10 and 11** | Device/resource interfaces, state objects, views, CPU-side state translation, and offscreen software paths | Partial shims; no real GPU shader execution or window-system presentation |
+| **Direct3D 10 and 11** | Device/resource interfaces, target-aware RTV binding, clear/draw/Present routing, swapchain resizing, and Windows GDI presentation for software-rendered frames | Partial shims; shaders are not executed, no GPU acceleration or DXGI/WSI presentation is implemented |
 | **Direct3D 12** | Device and command interfaces, CPU-side resource representations, command recording, and synchronous CPU replay | Output shim only; no GPU execution, DXGI swapchain, or hardware presentation |
 | **Glide 2.x-shaped API** | Classic entry points, vertex operations, state handling, and software-backed rendering | Not an exact Glide 3.x ABI; several texture, LFB, and context behaviours are incomplete |
 
@@ -63,7 +63,7 @@ The software surface and rasterizer layer includes:
 - **Texture handling:** nearest and bilinear sampling.
 - **Effects and lighting:** fog, alpha/additive/multiply blending, materials, and directional or point lights.
 
-The backend contract keeps API shims separate from rendering implementations. It defines shared resource and state operations, capability reporting, optional window/presentation descriptors, resize, and readback.
+The backend contract keeps API shims separate from rendering implementations. It defines shared resource and state operations, independently addressable render-target surfaces, capability reporting, optional window/presentation descriptors, resize, and readback. On Windows, the Software backend can copy its CPU-rendered output to an HWND client area through GDI; this is native window presentation, not hardware acceleration or a GPU/WSI path.
 
 **Software is the only selectable, working renderer in this release.** It is a foundation for compatibility work, not a claim of hardware acceleration.
 

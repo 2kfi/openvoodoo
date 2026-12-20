@@ -84,6 +84,17 @@ and does not need a different verification command.
 
 ## Regression tests
 
+- **Software render targets** — `tests/test_backend.cpp` exercises independent explicit target
+  handles, target-specific clear/draw/surface access, Present exchange, resize and invalidation.
+  On Windows it also creates an HWND and checks the CPU GDI presentation path; this is not a
+  GPU or Vulkan WSI test.
+- **D3D10/D3D11 target routing** — `tests/test_d3d10.cpp` and `tests/test_d3d11.cpp`
+  cover offscreen RTV selection, swapchain Present, resize validation, mapped-buffer rejection
+  and resource lifetime. D3D11 also checks render-target binding and the unsupported multi-RTV
+  shader-output case.
+- **Core ABI/regressions** — `tests/test_core.cpp` exercises D3D10/D3D11 swapchain and
+  resource behavior alongside the shared ABI and renderer checks.
+
 `tests/test_core.cpp` now also asserts:
 
 - ABI sizes and offsets for `Caps`, `D3DPresentParameters`, `D3DViewport`, `D3DSurfaceDesc9`,

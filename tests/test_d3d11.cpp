@@ -97,6 +97,75 @@ struct FakeBackend final : ov::Backend {
     dimensions_.erase(handle);
     return ov::Status::Ok;
   }
+  ov::Status createRenderTarget(const ov::BackendRenderTargetDesc &desc, u64 *handle) override {
+    if (!handle || desc.width <= 0 || desc.height <= 0)
+      return ov::Status::InvalidArgument;
+    const u64 id = nextHandle_++;
+    targetDimensions_[id] = {desc.width, desc.height};
+    if (kind_ == ov::BackendKind::Software) {
+      ov::Surface target;
+      if (!target.create(desc.width, desc.height, desc.format))
+        return ov::Status::OutOfMemory;
+      target.clear(ov::makeColor(0xff000000));
+      targetSurfaces_.emplace(id, std::move(target));
+    }
+    *handle = id;
+    ++createRenderTargetCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status destroyRenderTarget(u64 target) override {
+    targetSurfaces_.erase(target);
+    targetDimensions_.erase(target);
+    return ov::Status::Ok;
+  }
+  ov::Status clearRenderTarget(u64 target, const ov::Color &color, float depth) override {
+    if (!targetDimensions_.count(target))
+      return ov::Status::InvalidArgument;
+    lastTarget = target;
+    lastColor = color;
+    lastDepth = depth;
+    ++clearCalls;
+    auto it = targetSurfaces_.find(target);
+    if (it != targetSurfaces_.end())
+      it->second.clear(color);
+    return ov::Status::Ok;
+  }
+  ov::Status drawRenderTarget(u64 target, ov::BackendPrimitive primitive,
+                              const ov::BackendVertex *vertices, size_t count, u64 vertexBuffer,
+                              const u32 *indices, size_t indexCount) override {
+    if (!targetDimensions_.count(target))
+      return ov::Status::InvalidArgument;
+    lastTarget = target;
+    return draw(primitive, vertices, count, vertexBuffer, indices, indexCount);
+  }
+  ov::Surface *renderTargetSurface(u64 target) override {
+    ++renderTargetSurfaceCalls;
+    auto it = targetSurfaces_.find(target);
+    return it == targetSurfaces_.end() ? nullptr : &it->second;
+  }
+  ov::Status resizeRenderTarget(u64 target, const ov::BackendRenderTargetDesc &desc) override {
+    auto it = targetDimensions_.find(target);
+    if (it == targetDimensions_.end() || desc.width <= 0 || desc.height <= 0)
+      return ov::Status::InvalidArgument;
+    auto surface = targetSurfaces_.find(target);
+    if (surface != targetSurfaces_.end() &&
+        !surface->second.create(desc.width, desc.height, desc.format))
+      return ov::Status::OutOfMemory;
+    it->second = {desc.width, desc.height};
+    return ov::Status::Ok;
+  }
+  ov::Status presentRenderTarget(u64 target) override {
+    lastPresentedTarget = target;
+    if (!targetDimensions_.count(target))
+      return ov::Status::InvalidArgument;
+    auto it = targetSurfaces_.find(target);
+    if (it != targetSurfaces_.end()) {
+      std::swap(surface_, it->second);
+      ++presentTargetCalls;
+      return ov::Status::Ok;
+    }
+    return present();
+  }
   ov::Status saveState(ov::BackendState *state) const override {
     if (!state)
       return ov::Status::InvalidArgument;
@@ -154,6 +223,11 @@ struct FakeBackend final : ov::Backend {
   int drawCalls = 0;
   int presentCalls = 0;
   int frontSurfaceCalls = 0;
+  int createRenderTargetCalls = 0;
+  int renderTargetSurfaceCalls = 0;
+  int presentTargetCalls = 0;
+  u64 lastTarget = 0;
+  u64 lastPresentedTarget = 0;
   int createBufferCalls = 0;
   int createTextureCalls = 0;
   int updateBufferCalls = 0;
@@ -162,6 +236,8 @@ struct FakeBackend final : ov::Backend {
   std::unordered_map<u64, std::vector<u8>> buffers_;
   std::unordered_map<u64, ov::Surface> textures_;
   std::unordered_map<u64, std::pair<int, int>> dimensions_;
+  std::unordered_map<u64, std::pair<int, int>> targetDimensions_;
+  std::unordered_map<u64, ov::Surface> targetSurfaces_;
 };
 
 FakeBackend *g_fake = nullptr;
@@ -579,16 +655,23 @@ void testInjectedVulkanResourcesAndState() {
   const float red[4] = {1, 0, 0, 1};
   assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
   assert(g_fake->clearCalls == clearBefore + 1);
+  assert(g_fake->lastTarget != 0);
   assert(g_fake->lastColor.r == 255 && g_fake->lastColor.g == 0);
+  void *boundTargets[] = {rtv};
+  assert(method<SetTargets>(context, 33)(context, 1, boundTargets, nullptr) == ov::S_OK);
   assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
   assert(g_fake->drawCalls == 1 && g_fake->lastVertices.size() == 3);
-  assert(g_fake->lastVertices[0].position.x == -1 && g_fake->lastVertexBuffer >= 100);
+  assert(g_fake->lastTarget != 0);
+  assert(g_fake->lastVertices[0].position.x == -1);
+  assert(g_fake->lastVertexBuffer == 0); // The shim passes its decoded vertex array.
   assert(g_fake->lastPrimitive == ov::BackendPrimitive::TriangleList);
 
   const int depthClearBefore = g_fake->clearCalls;
-  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_DEPTH, 0.25f, 0) == ov::S_OK);
-  assert(g_fake->clearCalls == depthClearBefore + 1 && g_fake->lastDepth == 0.25f);
-  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_STENCIL, 0.25f, 0) == ov::E_NOTIMPL);
+  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_DEPTH, 0.25f, 0) ==
+         ov::E_NOTIMPL);
+  assert(g_fake->clearCalls == depthClearBefore);
+  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_STENCIL, 0.25f, 0) ==
+         ov::E_NOTIMPL);
 
   const u16 indicesData[] = {0, 1, 2, 0, 2, 3};
   A::BufferDesc indexDesc{};
@@ -992,7 +1075,7 @@ void testInjectedVulkanPresentPath() {
   // Injected Vulkan-kind backend, not hardware evidence: no CPU surface is
   // exposed, so Present must not swap or mirror pixels through ov::Surface.
   const int frontSurfaceCallsBeforePresent = g_fake->frontSurfaceCalls;
-  assert(frontSurfaceCallsBeforePresent == 1); // swapchain backbuffer setup only
+  assert(frontSurfaceCallsBeforePresent == 0); // explicit target acquisition is separate
   A::MappedSubresource noMirror{};
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &noMirror) ==
          ov::E_INVALIDARG);
@@ -1005,8 +1088,12 @@ void testInjectedVulkanPresentPath() {
   assert(g_fake->presentCalls == 0);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
   assert(g_fake->presentCalls == 1);
+  assert(g_fake->lastPresentedTarget != 0);
   assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1074,13 +1161,16 @@ void testSoftwareFallbackPixels() {
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
 
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+  // DXGI_SWAP_EFFECT_DISCARD allows the contents to change after Present.
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
-  pixels = static_cast<u8 *>(mapped.data);
-  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+  assert(mapped.data != nullptr && mapped.rowPitch >= 64u * 4u);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
 
   assert(method<Ref>(vb, 2)(vb) == 0);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1114,17 +1204,19 @@ void testSoftwarePresentPathWithFake() {
   assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
   assert(g_fake->clearCalls == 1);
   const int frontSurfaceCallsBeforePresent = g_fake->frontSurfaceCalls;
-  assert(frontSurfaceCallsBeforePresent == 2); // swapchain backbuffer setup and clear mirror check
+  assert(frontSurfaceCallsBeforePresent == 0); // explicit target surface is tracked separately
   assert(g_fake->presentCalls == 0);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
-  assert(g_fake->presentCalls == 0); // local software path swaps Surfaces, not Backend::present
-  assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent + 1); // Present reads the target
+  assert(g_fake->presentCalls == 0); // local software path swaps target and front surfaces
+  assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent + 1); // CPU front mirror read
   A::MappedSubresource mapped{};
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
-  auto *pixels = static_cast<u8 *>(mapped.data);
-  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+  assert(mapped.data != nullptr && mapped.rowPitch >= 64u * 4u);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1227,6 +1319,9 @@ void testRealBackendFallback() {
 
   assert(method<Ref>(vb, 2)(vb) == 0);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1266,13 +1361,185 @@ void testInitializeFailureFallback() {
   assert(pixels[0] == 0 && pixels[2] == 0xff && pixels[3] == 0xff);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+  // DXGI_SWAP_EFFECT_DISCARD allows the contents to change after Present.
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
-  pixels = static_cast<u8 *>(mapped.data);
-  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+  assert(mapped.data != nullptr && mapped.rowPitch >= 64u * 4u);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
 
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
+  assert(method<Ref>(swap, 2)(swap) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+void testD3D11RenderTargetSelectionAndMrtLimit() {
+  useProductionBackend();
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_SOFTWARE, nullptr, 0,
+                               levels, 1, A::D3D11_SDK_VERSION, &device, &level,
+                               &context) == ov::S_OK);
+
+  A::Texture2DDesc desc{};
+  desc.width = 32;
+  desc.height = 32;
+  desc.mipLevels = 1;
+  desc.arraySize = 1;
+  desc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.sampleDesc.count = 1;
+  desc.bindFlags = A::D3D11_BIND_RENDER_TARGET;
+  void *textureA = nullptr;
+  void *textureB = nullptr;
+  assert(method<CreateTexture>(device, 5)(device, &desc, nullptr, &textureA) == ov::S_OK);
+  assert(method<CreateTexture>(device, 5)(device, &desc, nullptr, &textureB) == ov::S_OK);
+  void *rtvA = nullptr;
+  void *rtvB = nullptr;
+  assert(method<CreateView>(device, 9)(device, textureA, nullptr, &rtvA) == ov::S_OK);
+  assert(method<CreateView>(device, 9)(device, textureB, nullptr, &rtvB) == ov::S_OK);
+
+  void *twoTargets[] = {rtvA, rtvB};
+  assert(method<SetTargets>(context, 33)(context, 2, twoTargets, nullptr) == ov::S_OK);
+  const float red[4] = {1, 0, 0, 1};
+  const float blue[4] = {0, 0, 1, 1};
+  assert(method<Clear>(context, 50)(context, rtvA, red) == ov::S_OK);
+  assert(method<Clear>(context, 50)(context, rtvB, blue) == ov::S_OK);
+
+  A::MappedSubresource mapA{};
+  A::MappedSubresource mapB{};
+  assert(method<Map>(context, 14)(context, textureA, 0, A::D3D11_MAP_READ, 0, &mapA) == ov::S_OK);
+  assert(method<Map>(context, 14)(context, textureB, 0, A::D3D11_MAP_READ, 0, &mapB) == ov::S_OK);
+  const auto *pixelA = static_cast<const u8 *>(mapA.data) + 16 * mapA.rowPitch + 16 * 4;
+  const auto *pixelB = static_cast<const u8 *>(mapB.data) + 16 * mapB.rowPitch + 16 * 4;
+  assert(pixelA[2] == 0xff && pixelA[0] == 0);
+  assert(pixelB[0] == 0xff && pixelB[2] == 0);
+  assert(method<Unmap>(context, 15)(context, textureA, 0) == ov::S_OK);
+  assert(method<Unmap>(context, 15)(context, textureB, 0) == ov::S_OK);
+
+  struct PaddedVertex {
+    ov::Vertex vertex;
+    u32 padding;
+  };
+  // The first vertex is a red sentinel outside the viewport. The green
+  // triangle starts at vertex 1, and each entry has padding after its payload.
+  const PaddedVertex triangle[] = {
+      {vertex(2, 2, 0, 0xffff0000), 0xa5a5a5a5},
+      {vertex(-1, -1, 0, 0xff00ff00), 0x11111111},
+      {vertex(1, -1, 0, 0xff00ff00), 0x22222222},
+      {vertex(0, 1, 0, 0xff00ff00), 0x33333333},
+  };
+  A::BufferDesc bufferDesc{};
+  bufferDesc.byteWidth = sizeof(triangle);
+  bufferDesc.bindFlags = A::D3D11_BIND_VERTEX_BUFFER;
+  A::SubresourceData initial{triangle, 0, 0};
+  void *vertexBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &bufferDesc, &initial, &vertexBuffer) == ov::S_OK);
+  const u32 stride = sizeof(PaddedVertex);
+  void *buffers[] = {vertexBuffer};
+  assert(method<SetBuffers>(context, 18)(context, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
+  assert(method<Draw>(context, 13)(context, 3, 0) == A::DXGI_ERROR_UNSUPPORTED);
+
+  // Select only target B: Draw must honor both the padded stream stride and
+  // nonzero StartVertexLocation, rather than reading raw bytes at offset zero.
+  void *oneTarget[] = {rtvB};
+  assert(method<SetTargets>(context, 33)(context, 1, oneTarget, nullptr) == ov::S_OK);
+  assert(method<Draw>(context, 13)(context, 3, 1) == ov::S_OK);
+  mapA = {};
+  mapB = {};
+  assert(method<Map>(context, 14)(context, textureA, 0, A::D3D11_MAP_READ, 0, &mapA) == ov::S_OK);
+  assert(method<Map>(context, 14)(context, textureB, 0, A::D3D11_MAP_READ, 0, &mapB) == ov::S_OK);
+  pixelA = static_cast<const u8 *>(mapA.data) + 16 * mapA.rowPitch + 16 * 4;
+  pixelB = static_cast<const u8 *>(mapB.data) + 16 * mapB.rowPitch + 16 * 4;
+  assert(pixelA[2] == 0xff && pixelA[0] == 0);
+  assert(pixelB[1] > 200 && pixelB[0] < 50 && pixelB[2] < 50);
+  assert(method<Unmap>(context, 15)(context, textureA, 0) == ov::S_OK);
+  assert(method<Unmap>(context, 15)(context, textureB, 0) == ov::S_OK);
+
+  // DrawIndexed uses the same decoded stream path. Indices select the padded
+  // triangle vertices, so the backend must consume the decoded array here too.
+  const u32 drawIndices[] = {1, 2, 3};
+  A::BufferDesc indexDesc{};
+  indexDesc.byteWidth = sizeof(drawIndices);
+  indexDesc.bindFlags = A::D3D11_BIND_INDEX_BUFFER;
+  A::SubresourceData indexInitial{drawIndices, 0, 0};
+  void *indexBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &indexDesc, &indexInitial, &indexBuffer) == ov::S_OK);
+  assert(method<SetIndexBuffer>(context, 19)(context, indexBuffer, A::DXGI_FORMAT_R32_UINT, 0) ==
+         ov::S_OK);
+  assert(method<Clear>(context, 50)(context, rtvB, blue) == ov::S_OK);
+  assert(method<DrawIndexed>(context, 12)(context, 3, 0, 0) == ov::S_OK);
+  mapB = {};
+  assert(method<Map>(context, 14)(context, textureB, 0, A::D3D11_MAP_READ, 0, &mapB) == ov::S_OK);
+  pixelB = static_cast<const u8 *>(mapB.data) + 16 * mapB.rowPitch + 16 * 4;
+  assert(pixelB[1] > 200 && pixelB[0] < 50 && pixelB[2] < 50);
+  assert(method<Unmap>(context, 15)(context, textureB, 0) == ov::S_OK);
+
+  method<ClearState>(context, 110)(context);
+  assert(method<Ref>(indexBuffer, 2)(indexBuffer) == 0);
+  assert(method<Ref>(vertexBuffer, 2)(vertexBuffer) == 0);
+  assert(method<Ref>(rtvA, 2)(rtvA) == 0);
+  assert(method<Ref>(rtvB, 2)(rtvB) == 0);
+  assert(method<Ref>(textureA, 2)(textureA) == 0);
+  assert(method<Ref>(textureB, 2)(textureB) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+void testD3D11ResizeBuffersLifetime() {
+  useProductionBackend();
+  A::SwapChainDesc desc{};
+  desc.bufferDesc.width = 64;
+  desc.bufferDesc.height = 48;
+  desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  desc.bufferCount = 1;
+  desc.sampleDesc.count = 1;
+  desc.windowed = 1;
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *swap = nullptr;
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_SOFTWARE, nullptr, 0,
+                                           levels, 1, A::D3D11_SDK_VERSION, &desc, &swap,
+                                           &device, &level, &context) == ov::S_OK);
+  using ResizeBuffers = ov::HRESULT (*)(void *, u32, u32, u32, u32, u32);
+  auto resize = method<ResizeBuffers>(swap, 13);
+  assert(resize(swap, 1, 32, 24, 0, 0x2) == A::DXGI_ERROR_UNSUPPORTED);
+  assert(resize(swap, 1, 9000, 24, 0, 0) == ov::E_INVALIDARG);
+
+  void *back = nullptr;
+  assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
+  void *rtv = nullptr;
+  assert(method<CreateView>(device, 9)(device, back, nullptr, &rtv) == ov::S_OK);
+  void *targets[] = {rtv};
+  assert(method<SetTargets>(context, 33)(context, 1, targets, nullptr) == ov::S_OK);
+  assert(resize(swap, 1, 32, 24, 0, 0) == A::DXGI_ERROR_INVALID_CALL);
+
+  method<ClearState>(context, 110)(context);
+  assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
+  assert(method<Ref>(back, 2)(back) == 1);
+  assert(resize(swap, 1, 32, 24, 0, 0) == ov::S_OK);
+
+  A::SwapChainDesc resized{};
+  assert(method<ov::HRESULT (*)(void *, A::SwapChainDesc *)>(swap, 12)(swap, &resized) == ov::S_OK);
+  assert(resized.bufferDesc.width == 32 && resized.bufferDesc.height == 24);
+  void *resizedBack = nullptr;
+  assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &resizedBack) == ov::S_OK);
+  A::Texture2DDesc textureDesc{};
+  assert(method<TextureDescFn>(resizedBack, 10)(resizedBack, &textureDesc) == ov::S_OK);
+  assert(textureDesc.width == 32 && textureDesc.height == 24);
+  assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+
+  assert(method<Ref>(resizedBack, 2)(resizedBack) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
   assert(method<Ref>(device, 2)(device) == 0);
@@ -1379,20 +1646,17 @@ void testProductionFactorySelection() {
     mapped = {};
     assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
     auto *postPixels = static_cast<u8 *>(mapped.data);
-    if (selected == ov::BackendKind::Software) {
-      // Software swapchain rotates front/back CPU surfaces on Present.
-      assert(postPixels[0] == 0 && postPixels[1] == 0 && postPixels[2] == 0 &&
-             postPixels[3] == 0xff);
-    } else {
-      // Current Vulkan-kind backends cannot reach here: Map(READ) needs a CPU
-      // surface. If one exposes one, only mapping validity is checked.
-      assert(mapped.rowPitch >= 256 && postPixels != nullptr);
-    }
+    // DXGI_SWAP_EFFECT_DISCARD does not promise post-Present pixel contents.
+    // Check the CPU mirror mapping itself, not the discarded image.
+    assert(mapped.rowPitch >= 256 && postPixels != nullptr);
     assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
   }
 
   assert(method<Ref>(vb, 2)(vb) == 0);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1596,5 +1860,11 @@ int main() {
   std::fprintf(stderr, "START testProductionFactorySelection\n");
   testProductionFactorySelection();
   std::fprintf(stderr, "DONE testProductionFactorySelection\n");
+  std::fprintf(stderr, "START testD3D11RenderTargetSelectionAndMrtLimit\n");
+  testD3D11RenderTargetSelectionAndMrtLimit();
+  std::fprintf(stderr, "DONE testD3D11RenderTargetSelectionAndMrtLimit\n");
+  std::fprintf(stderr, "START testD3D11ResizeBuffersLifetime\n");
+  testD3D11ResizeBuffersLifetime();
+  std::fprintf(stderr, "DONE testD3D11ResizeBuffersLifetime\n");
   return 0;
 }

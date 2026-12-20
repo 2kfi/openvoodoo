@@ -843,12 +843,12 @@ D3D10 device, DXGI swapchain, buffer, Texture2D, RTV/DSV/SRV and four state-obje
 | DXGI swapchain | 5 | `GetPrivateData` | Implemented | `src/d3d10.cpp:1181` `swapChainGetPrivateData` | GUID-keyed CPU-side bytes; absent tag and interface-as-bytes E_FAIL |
 | DXGI swapchain | 6 | `GetParent` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 7 | `GetDevice` | Implemented | `src/d3d10.cpp:856` `swapChainGetDevice` | Returns the owning D3D10 device |
-| DXGI swapchain | 8 | `Present` | Approximated | `src/d3d10.cpp:827` `swapChainPresent` | Calls Backend::present first (E_FAIL without a backend); backend-owned path skips the CPU copy, local offscreen path copies to an internal front surface; no WSI/window output |
+| DXGI swapchain | 8 | `Present` | Approximated | `src/d3d10.cpp:swapChainPresent` | Presents the swapchain's explicit render target, updates the CPU mirror, and uses the Windows Software backend's GDI HWND blit when an output window is supplied; no GPU presentation, DXGI WSI or VSync |
 | DXGI swapchain | 9 | `GetBuffer` | Implemented | `src/d3d10.cpp:839` `swapChainGetBuffer` | Returns a resource face for the swapchain buffer |
 | DXGI swapchain | 10 | `SetFullscreenState` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 11 | `GetFullscreenState` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 12 | `GetDesc` | Implemented | `src/d3d10.cpp:849` `swapChainGetDesc` | Returns fixed swapchain desc |
-| DXGI swapchain | 13 | `ResizeBuffers` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
+| DXGI swapchain | 13 | `ResizeBuffers` | Approximated | `src/d3d10.cpp:swapChainResizeBuffers` | Resizes the single explicit backbuffer target for the supported buffer-count/format/flag subset; rejects mapped or externally retained buffers |
 | DXGI swapchain | 14 | `ResizeTarget` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 15 | `GetContainingOutput` | Unsupported | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 16 | `GetFrameStatistics` | Hardware-only | `src/d3d10.cpp:fillSlots/vstubFor/hstubFor` | Correct behavior needs GPU/driver/WSI; no backend at this commit |
@@ -1148,12 +1148,12 @@ D3D11 device, immediate context, DXGI swapchain, buffer/Texture2D resources, RTV
 | DXGI swapchain | 5 | `GetPrivateData` | Implemented | `src/d3d11.cpp:1922` `objectGetPrivateData` | GUID-keyed CPU-side bytes; absent tag E_FAIL; short buffer rejected |
 | DXGI swapchain | 6 | `GetParent` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 7 | `GetDevice` | Implemented | `src/d3d11.cpp:1537` `swapGetDevice` | Returns the owning D3D11 device for IID_IUnknown/IID_ID3D11Device |
-| DXGI swapchain | 8 | `Present` | Approximated | `src/d3d11.cpp:1437` `swapPresent` | Backend::present on backend-owned path or CPU surface swap on local path; no WSI output |
+| DXGI swapchain | 8 | `Present` | Approximated | `src/d3d11.cpp:swapPresent` | Presents the explicit backbuffer render target, maintains a CPU surface mirror, and uses Windows Software-backend GDI HWND output when configured; no GPU presentation, DXGI WSI or VSync |
 | DXGI swapchain | 9 | `GetBuffer` | Implemented | `src/d3d11.cpp:1452` `swapGetBuffer` | Returns a resource face for swapchain buffer 0 |
 | DXGI swapchain | 10 | `SetFullscreenState` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 11 | `GetFullscreenState` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 12 | `GetDesc` | Implemented | `src/d3d11.cpp:1467` `swapGetDesc` | Returns the stored swapchain desc |
-| DXGI swapchain | 13 | `ResizeBuffers` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
+| DXGI swapchain | 13 | `ResizeBuffers` | Approximated | `src/d3d11.cpp:swapResizeBuffers` | Resizes the single explicit backbuffer target for the supported buffer-count/format/flag subset; rejects mapped or externally retained buffers |
 | DXGI swapchain | 14 | `ResizeTarget` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 15 | `GetContainingOutput` | Unsupported | `src/d3d11.cpp:initVtables/fillStubs` | Arity-correct stub; no shim behavior |
 | DXGI swapchain | 16 | `GetFrameStatistics` | Hardware-only | `src/d3d11.cpp:initVtables/fillStubs` | Frame statistics require GPU/WSI counters; source stub; no hardware GPU ICD (SwiftShader software ICD via VK_ICD_FILENAMES) |
@@ -1738,8 +1738,8 @@ No dgVoodoo2 binaries, runtime traces or equivalence suite were used. This matri
 
 ## Gaps and risk flags
 - DirectDraw `5b76d01`, D3D7 `3ebfc14`/`e6458d5`, D3D8 `c3d09e8`, D3D9 `6266573`, D3D10/11/12, Glide and the app corpus are all merged; their rows were carried forward, and selected placeholder methods were re-scored here. DDraw5 still shares the IDirectDraw4 vtable; DDraw1-4 surface/palette interfaces are not separate from the shared 49-slot surface table.
-- D3D10 has no shaders, effects, input-layout semantics, depth buffer, multisampling, UAVs, queries or window output; Draw/DrawIndexed consume bound buffers with fixed layout only, and Present calls Backend::present with a CPU front-surface copy only on the offscreen path.
-- D3D11 has opaque shaders, no compute/deferred contexts, no real depth/stencil buffer, fixed vertex decoding and CPU-mirror `Map(READ)`. The swapchain follows the SDK slot order: `SetPrivateData` at slot 3 and `GetDevice` at slot 7.
+- D3D10 has no shader/effect execution, input-layout semantics, depth buffer, multisampling, UAVs or queries. Draw/DrawIndexed consume the shim's fixed vertex layout; rendering routes to the selected RTV, and swapchain Present/ResizeBuffers operate on the explicit backbuffer target. Windows Software-backend output is a CPU GDI HWND blit, not GPU or DXGI WSI presentation.
+- D3D11 retains shader objects but does not execute shader bytecode; compute/deferred contexts and real depth/stencil remain unsupported. Draw uses fixed vertex decoding and routes to RTV[0] (multiple active RTV outputs are unsupported); CPU-mirror `Map(READ)`, explicit-target Present and the supported ResizeBuffers subset are implemented. Windows Software-backend output uses GDI HWND blits, not GPU or DXGI WSI presentation. The swapchain follows SDK slot order: `SetPrivateData` at slot 3 and `GetDevice` at slot 7.
 - D3D12 has no GPU execution or GPU timeline. Fence signal/wait and heaps are CPU-side objects; descriptor handles are CPU address tokens, including in `FLAG_SHADER_VISIBLE` heaps, and increments are shim strides rather than driver values; there is no swapchain/DXGI, shader compilation, real resolve or GPU query result.
 - Glide uses redirected but fixed `GrVertex`, one bound TMU, a shared RGB blend mode, a linearized fog table, no real retrace and no WSI buffer swap. `grBufferSwap` submits through `Backend::present` only.
 - D3D7 state blocks restore render state, viewport/clip state and the bound texture but keep current transforms and lights; D3D8/9 legacy state blocks capture render states, texture-stage states and FVF only, while `CreateStateBlock` captures the full state. D3D9 queries validate types and flags, and type 8 (EVENT) returns a result derived from the device event serial, not general GPU timing.

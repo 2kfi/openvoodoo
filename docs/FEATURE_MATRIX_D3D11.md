@@ -9,58 +9,50 @@ below.
 
 ## Backend selection and presentation
 
-Device creation accepts `UNKNOWN` (automatic selection), hardware, and the
-shim's explicit software fallback selectors, a null adapter/software-module
-handle, and the documented `D3D11_CREATE_DEVICE_SINGLETHREADED` flag only.
-Other selectors/flags return
-`DXGI_ERROR_UNSUPPORTED`. The offscreen swapchain descriptor is intentionally
-restricted to one RGBA8 buffer, sample count 1/quality 0,
-`DXGI_USAGE_RENDER_TARGET_OUTPUT`, discard swap effect, and zero flags. `Present(0, 0)` is the only advancing presentation
-mode. `Present(syncInterval, DXGI_PRESENT_TEST)` is side-effect-free for valid intervals
-0-4; non-test sync intervals 1-4 and other flags return `DXGI_ERROR_UNSUPPORTED`, while intervals above 4
-return `DXGI_ERROR_INVALID_CALL`. These checks do not imply vblank timing or
-window-system presentation.
+Device creation accepts UNKNOWN (automatic selection), hardware and software
+driver types, a null adapter/software-module handle, and the documented
+D3D11_CREATE_DEVICE_SINGLETHREADED flag only. Other selectors/flags return
+DXGI_ERROR_UNSUPPORTED. The swapchain is restricted to one RGBA8 buffer,
+sample count 1/quality 0, DXGI_USAGE_RENDER_TARGET_OUTPUT, discard swap effect,
+and zero flags.
 
-- For non-software driver types, production calls
-  `ov::createBestBackend(&selected, &reason)` at device creation. The returned
-  backend owns buffers, textures, state, clear, draw and present whenever its
-  `initialize` succeeds. A null factory result or a failed `initialize` is the
-  only production fallback to the in-shim `SoftwareBackend`. The test-only
-  diagnostics then report `BackendKind::Software` with an explicit fallback
-  reason instead of the kind that failed to initialize.
-- `D3D_DRIVER_TYPE_SOFTWARE` still selects the in-shim `SoftwareBackend`, which
-  implements `ov::Backend` on top of `Rasterizer`/`Surface`; diagnostics report
-  `D3D_DRIVER_TYPE_SOFTWARE; using local software backend`.
-- The production factory currently selects `BackendKind::Software` and reports
-  a Vulkan discovery/availability reason. The optional runtime does not create
-  a rendering backend, so neither a hardware ICD nor SwiftShader can satisfy
-  `BackendKind::Vulkan` in production. Test selectors may inject a fake Vulkan-
-  kind backend solely to verify routing; that does not exercise Vulkan device
-  creation or GPU execution. No hardware present path is claimed here.
-- `ov::d3d11::setBackendSelectorForTests` remains the only test-only override.
-  It does not redefine any `ov::*` factory. A null selector restores production
-  behavior; a selector returning `nullptr` forces the in-shim fallback and
-  reports a test-selector fallback reason.
-- `D3D11CreateDeviceAndSwapChain` re-calls `Backend::initialize` with the
-  swapchain size and falls back to the in-shim backend if that call fails.
-- Injected Vulkan-kind test path (`localPath == false`, `kind() == Vulkan`):
-  `IDXGISwapChain::Present` calls `Backend::present()` only. It does not call
-  `frontSurface()`, swap `Surface` objects or copy pixels through `ov::Surface`.
-  The production factory cannot currently supply this backend; the test double
-  exists only to verify routing. `Map(READ)` on the swapchain backbuffer is not
-  available on this injected path.
-- Backend-owned software path (a real factory software fallback or a real
-  software backend injected by the test hook): `Present` calls
-  `Backend::present()` first, then advances the CPU mirror. `Backend` exposes no
-  pixel-readback method, so clear/draw commands are replayed into an in-shim
-  software mirror; this keeps legacy `Map(READ)` pixels without replacing the
-  selected backend or its present path.
-- Local software path (`localPath == true`): `Present` swaps the backend's
-  `Surface` with the swapchain's front `Surface` (the historical behavior).
-- The `Backend` contract has no render-target binding method. An RTV created
-  for the swapchain backbuffer targets the backend's current output. Offscreen
-  RTVs are emulated only in the software fallback by clearing the local
-  mirror after `Backend::clear`.
+The production factory currently selects the core Software backend. The
+optional Vulkan runtime is discovery-only; neither a hardware ICD nor
+SwiftShader can satisfy BackendKind::Vulkan in production. Injected
+Vulkan-kind test backends verify routing only and do not exercise Vulkan device
+creation or GPU execution.
+
+D3D11 swapchain initialization passes outputWindow through BackendWindowDesc.
+On Windows the Software backend presents CPU-rendered pixels to that HWND with
+GDI. The client rectangle is queried on each present; this is software window
+presentation, not GPU rendering, DXGI/WSI, or VSync. An unavailable native
+destination fails initialization or presentation rather than reporting success.
+
+- OMSetRenderTargets stores up to eight device-owned RTVs and an optional DSV.
+  ClearRenderTargetView routes to the resource named by its view, regardless of
+  which RTV is currently bound.
+- Draw and DrawIndexed use RTV slot 0. With no color RTV bound, a valid
+  draw call succeeds as a no-op because there is no color output destination.
+  A non-null RTV in a later slot while slot 0 is empty, or another non-null RTV
+  alongside slot 0, returns DXGI_ERROR_UNSUPPORTED: shader execution and
+  distinct pixel-shader MRT outputs are not implemented.
+- ClearDepthStencilView returns E_NOTIMPL for requested depth/stencil clears.
+  There is no D3D11 depth/stencil storage; a depth clear must not accidentally
+  clear the color target.
+- Present(0, 0) presents the swapchain's explicit backbuffer target through
+  Backend::presentRenderTarget. The software backend exchanges its pixels
+  with the front surface while preserving the target handle and resource
+  identity. A legacy backend can still use target zero via the default methods.
+- ResizeBuffers supports one buffer, the current RGBA8 format, zero flags and
+  dimensions up to 8192. It returns DXGI_ERROR_INVALID_CALL while an
+  application-held backbuffer/view reference remains; release those references
+  before resizing. The existing resource is resized in place and prior pixels
+  are discarded.
+
+Present sync intervals 1-4 and unsupported flags return DXGI_ERROR_UNSUPPORTED;
+intervals above 4 return DXGI_ERROR_INVALID_CALL. DXGI_PRESENT_TEST for
+intervals 0-4 is a side-effect-free probe. No VBlank timing, tearing or hardware
+present is implemented.
 
 ## Mapped resources and state
 
@@ -68,15 +60,15 @@ window-system presentation.
 | --- | --- |
 | Buffers | CPU byte vector plus `Backend::createBuffer`/`updateBuffer` handle. `Map(WRITE_DISCARD)`, `Map(WRITE)` and `UpdateSubresource` sync the handle on unmap/call. |
 | Textures | Single ARGB8888 2D texture, mip 0, array size 1, sample count 1; `Backend::createTexture`/`updateTexture`. |
-| `Map(READ)` on the swapchain backbuffer | Explicit CPU mirror: local software backends expose their render surface; a selected software backend's commands are replayed into an in-shim mirror because `Backend` has no readback API. Tests check red clear, drawn triangle center, and the post-`Present` front buffer. Unavailable on Vulkan-kind paths whose `frontSurface()` is null; this is not GPU readback and is not hardware evidence. |
-| RTV / SRV / DSV | Views hold the resource and its backend handle; SRV binds `BackendState.texture` through `PSSetShaderResources`. |
+| `Map(READ)` on a texture/backbuffer | Exposes the backend's CPU render-target surface when available; a legacy target-zero backend may expose only the shim's CPU mirror. This is not GPU readback. Injected Vulkan-kind tests return no CPU surface. |
+| RTV / SRV / DSV | RTVs identify independently allocated backend color targets; SRV binds `BackendState.texture` through `PSSetShaderResources`. DSV resources are CPU-side only; depth/stencil clear is unsupported. |
 | Blend state | `D3D11_BLEND_DESC` -> `BackendState.blend` (alpha, additive, multiply, none). Blend factor and per-target masks are not applied. |
 | Depth-stencil state | `DepthEnable` / `DepthWriteMask` -> `BackendState.depthTest` / `depthWrite`. Stencil ops are not applied. |
 | Rasterizer state | `CullMode` -> `BackendState.cull`; `ScissorEnable` selects the scissor rect. Fill mode, depth bias and multisample flags are not applied. |
 | Sampler state | Filter -> `BackendState.filter`; address U -> `BackendState.wrap`. Other sampler fields are not applied. |
 | Viewport / scissor | `RSSetViewports` / `RSSetScissorRects` -> `BackendState.viewport` / `scissor` (first element only). |
-| Topology | Point, line, triangle-list, triangle-strip and triangle-fan -> `Backend::draw` primitives; strips and fans are expanded by the software backend. |
-| Vertex / index bindings | `IASetVertexBuffers` accepts one non-null buffer at slot 0 with a non-null stride of at least `sizeof(BackendVertex)` and zero offset. `IASetIndexBuffer` accepts R16/R32 indices with a width-aligned offset inside the buffer. `Draw` and `DrawIndexed` decode vertices and indices and pass them to `Backend::draw`. Only the fixed `Vertex`/`BackendVertex` layout is decoded. |
+| Topology | Point, line, triangle-list, triangle-strip and triangle-fan -> target-aware backend draw operations; strips and fans are expanded by the software backend. |
+| Vertex / index bindings | `IASetVertexBuffers` accepts one non-null buffer at slot 0 with a non-null stride of at least `sizeof(BackendVertex)` and zero offset. `IASetIndexBuffer` accepts R16/R32 indices with a width-aligned offset inside the buffer. `Draw` and `DrawIndexed` decode vertices and indices and route to bound RTV slot 0. Only the fixed `Vertex`/`BackendVertex` layout is decoded. |
 | Other `BackendState` fields | Matrices, alpha test, fog, material, ambient and lights are seeded with `Backend::saveState` at device/swapchain creation, preserved across state changes, restored by `ClearState`, and applied in full by the software backend. D3D11 has no direct API in this shim that writes them. |
 
 ## Implemented vtable slots
@@ -84,7 +76,7 @@ window-system presentation.
 - Device: 0-3, 5, 7, 9-12, 15, 20-24, 30, 34-42.
 - Immediate context: 0-6, 8-19, 24, 33, 35-36, 43-45, 48, 50, 53, 83, 95-96,
   110-113.
-- Swapchain: 0-5, 7-9, 12.
+- Swapchain: 0-5, 7-9, 12-13.
 - Resource: 0-2, 4-7, 10 (`GetDesc` on buffer/texture objects).
 - View: 0-2, 4-7.
 - State/input-layout/shader/query objects: 0-2, 4-6.
@@ -102,11 +94,10 @@ exception flag constants exist in the MinGW-w64 header, so none are accepted.
 `GetExceptionMode` returns the stored CPU-side value. This state is separate from
 creation flags and feature level and is not passed to a backend or driver.
 
-Swapchain slot 7 (`IDXGIDeviceSubObject::GetDevice`) still returns the owning
-D3D11 device for `IID_IUnknown` and `IID_ID3D11Device`. On buffers, textures and
-state/layout/shader/query objects, slot 3 (`GetDevice`) is assigned but writes
-`nullptr`; the matrix scores those rows `Approximated`, so the slot is assigned
-but does not return an owning device.
+Swapchain slot 7 (`IDXGIDeviceSubObject::GetDevice`) returns the owning D3D11
+device. Resource slot 3 (`GetDevice`) returns the owning device for buffers and
+textures. State/layout/shader/query objects retain their existing CPU-side
+placeholder behavior.
 
 `QueryInterface` supports `IID_IUnknown`, `ID3D11Device`, `ID3D11DeviceContext`,
 `ID3D11DeviceChild`, `ID3D11Resource`, `ID3D11View`, the buffer/texture/view/
@@ -127,7 +118,7 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
 | Context | 46-47, 49, 51-52, 54-58 | Copies, structure counts, UAV clears, mip generation, resource LOD, resolve, command lists. |
 | Context | 59-82, 84-94, 97-109 | Shader-stage setters/getters other than PS/VS shaders, PS resources/samplers, topology and viewport/scissor getters. |
 | Context | 114 | `FinishCommandList`; deferred execution is unsupported. |
-| Swapchain | 6, 10-11, 13-17 | Parent, fullscreen state, resize, output, frame statistics and present count. |
+| Swapchain | 6, 10-11, 14-17 | Parent, fullscreen state, output, frame statistics and present count. |
 | Resource | 8-9 | Eviction priority. |
 | View | 8 | View `GetDesc`. |
 | State object | 7 | State `GetDesc` (kept as a stub because the existing core ABI test asserts `E_NOTIMPL`). |
@@ -142,9 +133,9 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
   not change vertex decoding. `IASetVertexBuffers` requires a non-null stride,
   and `IASetIndexBuffer` rejects unaligned or out-of-range offsets.
 - Depth-stencil views require a texture with `D3D11_BIND_DEPTH_STENCIL`, but
-  only ARGB8888 textures exist. `ClearDepthStencilView` forwards the depth
-  value to `Backend::clear` and returns `E_NOTIMPL` when stencil clear is
-  requested. There is no stencil buffer.
+  no depth/stencil target storage is implemented. `ClearDepthStencilView`
+  returns `E_NOTIMPL` for requested depth or stencil clears rather than
+  clearing the bound color output by mistake.
 - Index buffers accept 16-bit and 32-bit unsigned indices; instanced,
   indirect and auto draws are stubs.
 - Queries and predicates are opaque objects; `Begin`, `End`, `GetData` and
@@ -159,10 +150,10 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
   quality levels for count 1 and rejects higher counts.
 - Swapchain buffer count other than 1 is not validated against multiple
   buffers; only buffer 0 is exposed through `GetBuffer`.
-- `Map(READ)` returns the CPU mirror only when the selected backend's
-  `frontSurface()` is non-null. This is not GPU readback and may be stale;
-  the injected Vulkan-kind test double returns null. The production factory
-  currently selects Software.
+- `Map(READ)` returns a CPU render-target Surface only when the selected
+  backend exposes one. This is not GPU readback; the injected Vulkan-kind test
+  backend returns no CPU surface. The production factory currently selects
+  Software.
 - Blend factor, per-render-target blend masks, sampler border/LOD/anisotropy,
   fill mode, depth bias and format-specific texture formats are ignored.
 - The software backend is synchronous; `Flush` only re-applies backend state,
@@ -183,19 +174,19 @@ clang++ -std=c++17 -Wall -Wextra -Wpedantic -rdynamic -Iinclude \
   /tmp/opencode/test_d3d11-clang
 ```
 
-It uses `ov::d3d11::setBackendSelectorForTests` to inject a `FakeBackend` with
-explicit `BackendKind::Vulkan` or `BackendKind::Software` kinds; the
-Vulkan-kind case proves routing only, not hardware execution. Tests check that
-the Vulkan-kind path calls `Backend::present()` without touching
-`frontSurface()` or a CPU mirror, that the local software path swaps `Surface`
-objects without calling `Backend::present()`, that a forced fallback and an
-`initialize` failure report `BackendKind::Software` with their reasons, and that
-`D3D_DRIVER_TYPE_SOFTWARE` never selects a Vulkan kind. State-setter tests
-assert translation into `BackendState`, save/restore on `ClearState`, and
-clear/draw routing; pixel tests cover red clear, the drawn triangle center and
-the post-`Present` front buffer. The real `ov::createBestBackend` fallback is
-checked separately, with conditional `Map(READ)` and front-surface pixel checks.
-Hardware-GPU/WSI checks are skipped with printed reasons. Creation-input
+The fake-backend tests use `ov::d3d11::setBackendSelectorForTests`
+to inject explicit Vulkan-kind and Software-kind backends. The Vulkan-kind case
+verifies explicit target routing and Present dispatch only; it is not hardware
+evidence. Tests cover per-view clear, selected-RTV draw, independent offscreen
+targets, rejection of unsupported multiple-RTV shader draws, local software
+backbuffer presentation, forced fallback and initialization-failure diagnostics,
+and `D3D_DRIVER_TYPE_SOFTWARE` selection. State tests cover translation,
+save/restore on `ClearState`, and render-target binding. Resize tests verify
+unsupported flags and invalid dimensions, rejection while a backbuffer/view
+reference or map is active, and successful resize after release/unmap, including
+GetDesc and Map dimensions. CPU pixel checks do not represent GPU readback.
+
+Creation-input
 validation tests cover null, zero, oversized and out-of-range input-layout
 element arrays, malformed element fields, null/zero shader bytecode, vertex
 buffer null/stride/offset/slot/count cases, index buffer format/alignment/range

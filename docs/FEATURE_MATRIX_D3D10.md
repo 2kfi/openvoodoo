@@ -9,7 +9,7 @@ layouts. The shim is a compatibility layer over `ov::Backend`, not a D3D10 drive
 | Interface | Slots | Result |
 | --- | ---: | --- |
 | `ID3D10Device` | 98 | Slot table arities match MinGW `d3d10.h`; key slots (including slot 6 `PSSetSamplers`) wired, remaining slots are arity-correct E_NOTIMPL stubs. |
-| `IDXGISwapChain` | 18 | Exact slot count/arity; Present/GetBuffer/GetDesc/GetDevice/QueryInterface/AddRef/Release implemented. |
+| `IDXGISwapChain` | 18 | Exact slot count/arity; Present/GetBuffer/GetDesc/GetDevice/ResizeBuffers/QueryInterface/AddRef/Release implemented. |
 | `ID3D10Texture2D` | 13 | QueryInterface/AddRef/Release/GetDevice/Map/Unmap/GetDesc implemented. |
 | `ID3D10Buffer` | 13 | QueryInterface/AddRef/Release/GetDevice/Map/Unmap/GetDesc implemented. |
 | `ID3D10RenderTargetView`/`DepthStencilView`/`ShaderResourceView` | 9 | QueryInterface/AddRef/Release/GetDevice/GetResource/GetDesc implemented. |
@@ -35,7 +35,13 @@ creation input, not backend state.
 - Resources: `CreateBuffer`, `CreateTexture2D` with CPU mirror storage;
   `Map`/`Unmap` for textures/buffers; `GetDesc` for resources/views/states.
   Backend buffer/texture handles are created when a backend is available and
-  destroyed on final release.
+  destroyed on final release. Vertex/index binding and draw input ranges use
+  widened arithmetic and format validation to reject overflow/out-of-range
+  buffers before reading them.
+- Creation validation: `CreateInputLayout`, `CreateVertexShader`, and
+  `CreatePixelShader` clear output pointers and validate required pointers,
+  element counts, and bytecode lengths before returning `E_NOTIMPL` for valid
+  requests. No layout or shader object is created or executed.
 - Private data: `SetPrivateData`/`GetPrivateData`/`SetPrivateDataInterface`
   are real GUID-keyed CPU-side shim storage on the device, resources, views,
   states, and swapchain. Binary data is copied; interface data is AddRef'd and
@@ -49,20 +55,24 @@ creation input, not backend state.
   bytes. Slot order, arity, and the 98-slot count are unchanged. Not
   backend/driver private data.
 - Views/state objects: RTV/DSV/SRV creation, blend/depth-stencil/rasterizer/sampler
-  state creation, `OMSetRenderTargets`, `OMSetBlendState`, `OMSetDepthStencilState`,
-  `RSSetState`, `RSSetViewports`, `RSSetScissorRects`, `IASetPrimitiveTopology`,
-  `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetInputLayout` (stored),
-  `PSSetSamplers` (slot 6), `ClearState`, `Flush`.
-  In the feature matrix `IASetInputLayout`, `OMSetRenderTargets`, `OMSetBlendState`,
-  `OMSetDepthStencilState` and `RSSetState` are `Approximated`: state is stored and
-  only partially mapped (no layout semantics, no bound DSV/depth target in draws,
-  blend op/`BlendFactor`/sample mask and stencil ref/funcs/ops/mask ignored, fill
-  mode/depth func/depth bias ignored).
-- Rendering: `ClearRenderTargetView` clears CPU mirror and, when backend path is
-  active, translates to `ov::Backend::clear` with `ov::BackendState`. `ClearDepthStencilView`
-  clears depth/stencil mirror for supported formats. `Draw`/`DrawIndexed` build
-  `ov::BackendVertex` data from bound vertex/index buffers and issue `Backend::draw`
-  after `Backend::restoreState`; state is captured with `Backend::saveState`.
+  state creation, OMSetRenderTargets, OMSetBlendState, OMSetDepthStencilState,
+  RSSetState, RSSetViewports, RSSetScissorRects, IASetPrimitiveTopology,
+  IASetVertexBuffers, IASetIndexBuffer, IASetInputLayout (stored),
+  PSSetSamplers (slot 6), ClearState, and Flush. Bound RTV resources own
+  independent backend target handles. Clear routes to the supplied view;
+  Draw/DrawIndexed route to RTV[0] only when it is the sole non-null RTV.
+  Because the shim does not execute D3D10 shaders, a draw with multiple
+  non-null RTV slots is ignored rather than partially writing RTV[0]. The
+  device draw ABI is void and cannot report this unsupported combination.
+  Depth/stencil clear is not implemented because the shim has no D3D10
+  depth/stencil storage.
+- Rendering: ClearRenderTargetView routes through Backend::clearRenderTarget
+  for the supplied RTV target handle; Draw and DrawIndexed use
+  Backend::drawRenderTarget for RTV slot 0 after applying BackendState. A draw
+  is skipped when another RTV slot is non-null because shader MRT outputs are
+  not implemented. The CPU mirror maps the selected target surface, and target
+  writes are synchronized to the texture resource used for later sampling.
+  Depth/stencil clear is a no-op because there is no D3D10 depth/stencil storage.
 - State translation (`buildBackendState`): first viewport (or RTV[0] resource
   size), first scissor rect when `scissorEnable`, cull mode, blend enable and
   slot-0 source/destination factors as a best-effort `BlendMode`, depth
@@ -77,35 +87,40 @@ creation input, not backend state.
 
 ## Present path
 
-Device creation accepts the `UNKNOWN` (automatic) and `HARDWARE` selectors, a
-null adapter/software-rasterizer handle, and zero creation flags; unsupported selectors
-and ignored options fail with `DXGI_ERROR_UNSUPPORTED`. The offscreen shim accepts
-only one RGBA8 backbuffer, sample count 1/quality 0,
-`DXGI_USAGE_RENDER_TARGET_OUTPUT`, discard swap effect, and zero swap-chain flags.
-`Present(0, 0)` advances the selected backend. `Present(syncInterval, DXGI_PRESENT_TEST)` for a valid interval 0-4
-is a side-effect-free capability probe. Non-test sync intervals 1-4 and other flags are
-rejected with `DXGI_ERROR_UNSUPPORTED`; intervals above 4 return
-`DXGI_ERROR_INVALID_CALL`. The shim does not implement vertical-blank timing,
-tearing, or a window-system surface.
+Device creation accepts the UNKNOWN (automatic) and HARDWARE selectors, a null
+adapter/software-rasterizer handle, and zero creation flags; unsupported
+selectors and ignored options fail with `DXGI_ERROR_UNSUPPORTED`. The swapchain
+accepts one RGBA8 backbuffer, sample count 1/quality 0,
+`DXGI_USAGE_RENDER_TARGET_OUTPUT`, discard swap effect, and zero swapchain
+flags. `Present(0, 0)` presents the explicit backbuffer target through
+`Backend::presentRenderTarget`; a legacy backend without explicit target
+support is routed through target zero and its original `present()` method.
+`ResizeBuffers` is supported for one buffer, the existing RGBA8 format, zero
+flags, and dimensions up to 8192; it returns `DXGI_ERROR_INVALID_CALL` while
+the application still holds backbuffer/view references. The backbuffer is
+resized in place and its previous pixel contents are discarded.
 
-`SwapChain::Present` always calls `Backend::present()` on the selected backend.
-The reported path comes from that backend's `kind()`, not from a hardware
-assumption; `ov::Backend` exposes no device-type or WSI query.
+`Present(syncInterval, DXGI_PRESENT_TEST)` for a valid interval 0-4 is a
+side-effect-free capability probe. Non-test sync intervals 1-4 and other flags
+are rejected with `DXGI_ERROR_UNSUPPORTED`; intervals above 4 return
+`DXGI_ERROR_INVALID_CALL`. No VSync or tearing behavior is implemented.
 
-- **`software-fallback`**: the production factory currently selects the
-  software backend; the shim also uses its embedded local `SoftwareBackend`
-  when backend creation or initialization fails. A Vulkan discovery result
-  does not create a rendering backend. The factory rejection/initialization
-  reason is retained internally and prefixed `Vulkan backend:`.
-- **`backend:vulkan`**: reserved for an injected test backend whose reported
-  kind is `BackendKind::Vulkan`. The production factory cannot currently
-  produce this path: `createBackend(BackendKind::Vulkan)` returns null.
-  SwiftShader or another Vulkan ICD does not change backend selection.
-  CPU front-surface copying is driven by the injected backend's
-  `frontSurface()`, not by the path label.
-- **Errors / uninitialized**: `"error-no-backend"` when Present is called with
-  no backend, `"error-backend-present"` when `Backend::present()` fails, and
-  `"none"` before any backend is initialized.
+- **Software backend:** the swapchain backbuffer has an independently allocated
+  target. Present exchanges that target's pixels with the software front buffer,
+  so the target remains the next writable backbuffer while the front surface
+  holds the image just presented.
+- **Windows native destination:** when a valid HWND is supplied in the
+  platform-neutral `BackendWindowDesc`, the software backend copies the
+  presented CPU image to the HWND client area with GDI. The client rectangle is
+  queried at each Present and the image is scaled to fit. This is a real
+  software window-output path, not GPU acceleration or a DXGI/WSI swapchain.
+- **Legacy backend compatibility:** a backend implementing only the original
+  implicit-target API receives target zero through the default adapter methods.
+  Its CPU front surface is copied into the shim's backbuffer mirror for readback.
+- **Unsupported hardware claims:** the production factory currently selects
+  Software. A Vulkan discovery result does not create a rendering backend;
+  no GPU, driver, hardware-present, or WSI functionality is claimed.
+
 
 `OV_EXPORT const char *OV_STDCALL D3D10GetSwapChainPresentPath(void *swapChain)`
 keeps its signature and reports the last present path for the swapchain
@@ -151,8 +166,10 @@ hardware GPU, WSI presentation, or driver execution.
 - State capture/restore through `Backend::saveState`/`restoreState`: backend
   defaults survive clear/draw, viewport/scissor/cull/blend/depth/sampler
   translation reaches `restoreState`, and `PSSetSamplers` (slot 6) binds state.
-- Draw/clear output pixels through backend-routed draw/clear, including the CPU
-  mirror after clear and the software front-surface copy after Present.
+- Draw/clear output pixels through backend-routed draw/clear, including separate
+  offscreen RTV selection, CPU mirror updates, and software front/back exchange.
+- ResizeBuffers rejection while a backbuffer/view reference or map is active,
+  followed by successful release/unmap/resize and GetDesc/Map dimension checks.
 - Present path selection/reporting (`D3D10GetSwapChainPresentPath`): null-pointer
   error and truthful production `software-fallback`. The `backend:vulkan`
   branch is exercised only through an injected test backend; it makes no

@@ -37,6 +37,12 @@ struct BackendDesc {
   PixelFormat format = PixelFormat::ARGB8888;
 };
 
+struct BackendRenderTargetDesc {
+  int width = 0;
+  int height = 0;
+  PixelFormat format = PixelFormat::ARGB8888;
+};
+
 struct BackendState {
   Mat4 world = Mat4::identity();
   Mat4 view = Mat4::identity();
@@ -137,6 +143,54 @@ public:
                       size_t count, u64 vertexBuffer = 0, const u32 *indices = nullptr,
                       size_t indexCount = 0) = 0;
   virtual Status present() = 0;
+
+  // Explicit target operations. A nonzero handle is owned by this Backend and
+  // remains valid until destroyRenderTarget. A successful resizeRenderTarget
+  // preserves the handle but replaces its storage; reacquire any Surface pointer
+  // with renderTargetSurface after resizing. The zero handle denotes the legacy
+  // implicit target. Defaults preserve existing backends: only target zero is
+  // routed through the original pure-virtual API.
+  virtual Status createRenderTarget(const BackendRenderTargetDesc &, u64 *handle) {
+    if (handle) *handle = 0;
+    return Status::Unsupported;
+  }
+  virtual Status destroyRenderTarget(u64 target) {
+    (void)target;
+    return Status::Unsupported;
+  }
+  virtual Status clearRenderTarget(u64 target, const Color &color, float depth) {
+    return target == 0 ? clear(color, depth) : Status::Unsupported;
+  }
+  virtual Status drawRenderTarget(u64 target, BackendPrimitive primitive,
+                                  const BackendVertex *vertices, size_t count,
+                                  u64 vertexBuffer = 0, const u32 *indices = nullptr,
+                                  size_t indexCount = 0) {
+    return target == 0 ? draw(primitive, vertices, count, vertexBuffer, indices, indexCount)
+                       : Status::Unsupported;
+  }
+  virtual Status drawRenderTargets(const u64 *targets, size_t targetCount,
+                                   BackendPrimitive primitive, const BackendVertex *vertices,
+                                   size_t count, u64 vertexBuffer = 0,
+                                   const u32 *indices = nullptr, size_t indexCount = 0) {
+    if (!targets || targetCount == 0)
+      return Status::InvalidArgument;
+    if (targetCount != 1)
+      return Status::Unsupported;
+    return drawRenderTarget(targets[0], primitive, vertices, count, vertexBuffer, indices,
+                            indexCount);
+  }
+  virtual Surface *renderTargetSurface(u64 target) {
+    return target == 0 ? frontSurface() : nullptr;
+  }
+  virtual Status resizeRenderTarget(u64 target, const BackendRenderTargetDesc &) {
+    (void)target;
+    return Status::Unsupported;
+  }
+  // Presentation is explicitly sourced from a target. Native destinations are
+  // supplied through BackendWindowDesc during initialization.
+  virtual Status presentRenderTarget(u64 target) {
+    return target == 0 ? present() : Status::Unsupported;
+  }
 
   // CPU mirror used by legacy surface APIs. Hardware backends may return null.
   virtual Surface *frontSurface() = 0;
