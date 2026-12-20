@@ -1552,8 +1552,7 @@ HRESULT OV_STDCALL contextUpdateSubresource(void *face, void *resourceFace, u32,
 
 HRESULT drawVertices(ContextObject *context, u32 vertexCount, u32 startVertex, const u32 *indices,
                      size_t indexCount) {
-  if (!context->vertexBuffer || !vertexCount || !context->device ||
-      context->renderTargets.empty())
+  if (!context->vertexBuffer || !vertexCount || !context->device)
     return abi11::DXGI_ERROR_INVALID_CALL;
   const std::vector<u8> &bytes = context->vertexBuffer->bytes;
   const size_t stride = context->stride ? context->stride : sizeof(BackendVertex);
@@ -1568,9 +1567,16 @@ HRESULT drawVertices(ContextObject *context, u32 vertexCount, u32 startVertex, c
     std::memcpy(&vertex, base + static_cast<size_t>(i) * stride, sizeof(vertex));
     vertices.push_back(vertex);
   }
+  bool hasBoundRenderTarget = false;
+  for (const auto &renderTarget : context->renderTargets)
+    hasBoundRenderTarget = hasBoundRenderTarget || static_cast<bool>(renderTarget);
+  // D3D11 permits Draw with no color targets bound. The command is a successful
+  // no-op in this shim because there is no shader output destination.
+  if (!hasBoundRenderTarget)
+    return S_OK;
   if (context->renderTargets.empty() || !context->renderTargets[0] ||
       !context->renderTargets[0]->resource)
-    return abi11::DXGI_ERROR_INVALID_CALL;
+    return abi11::DXGI_ERROR_UNSUPPORTED;
   for (size_t i = 1; i < context->renderTargets.size(); ++i)
     if (context->renderTargets[i])
       return abi11::DXGI_ERROR_UNSUPPORTED; // Shader MRT outputs are not implemented.
