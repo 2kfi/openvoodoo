@@ -220,7 +220,7 @@ void addChoice(AppState &state, int tab, const wchar_t *label, int *value,
                std::vector<std::wstring> choices, const wchar_t *tooltip, int col = 0) {
   Binding &binding = addBinding(state, tab, col, BindingKind::Choice, label, tooltip);
   binding.number = value;
-  binding.choices = choices;
+  binding.choices = std::move(choices);
 }
 
 
@@ -734,7 +734,7 @@ void layoutControls(HWND window, AppState &state) {
       continue;
     if (binding.labelWindow != nullptr) {
       SetWindowPos(binding.labelWindow, nullptr, margin + scale(6, state.dpi),
-                   profileLabelY, contentWidth - scale(12, state.dpi),
+                   profileLabelY, scale(230, state.dpi),
                    scale(16, state.dpi), SWP_NOZORDER | SWP_NOACTIVATE);
       ShowWindow(binding.labelWindow, SW_SHOW);
     }
