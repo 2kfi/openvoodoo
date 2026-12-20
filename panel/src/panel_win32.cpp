@@ -217,8 +217,11 @@ std::wstring windowText(HWND control) {
   const int length = GetWindowTextLengthW(control);
   if (length <= 0)
     return std::wstring();
-  std::wstring result(static_cast<size_t>(length), L'\0');
-  GetWindowTextW(control, &result[0], length + 1);
+  std::wstring result(static_cast<size_t>(length) + 1, L'\0');
+  const int copied = GetWindowTextW(control, &result[0], length + 1);
+  if (copied <= 0)
+    return std::wstring();
+  result.resize(static_cast<size_t>(copied));
   return result;
 }
 
@@ -763,9 +766,9 @@ void drawText(HDC hdc, const std::wstring &text, const RECT &rect, COLORREF colo
   DrawTextW(hdc, text.c_str(), static_cast<int>(text.size()), const_cast<RECT *>(&rect), flags);
 }
 
-void drawGroups(HDC hdc, const AppState &state) {
+void drawGroups(HWND window, HDC hdc, const AppState &state) {
   RECT client{};
-  GetClientRect(WindowFromDC(hdc), &client);
+  GetClientRect(window, &client);
   const int width = client.right;
   const int margin = scale(8, state.dpi);
   const int contentWidth = width - margin * 2;
@@ -808,9 +811,9 @@ void drawGroups(HDC hdc, const AppState &state) {
   DeleteObject(pen);
 }
 
-void drawStatusFooter(HDC hdc, const AppState &state) {
+void drawStatusFooter(HWND window, HDC hdc, const AppState &state) {
   RECT client{};
-  GetClientRect(WindowFromDC(hdc), &client);
+  GetClientRect(window, &client);
   RECT textRect{scale(8, state.dpi), client.bottom - scale(29, state.dpi),
                 client.right - scale(300, state.dpi), client.bottom - scale(5, state.dpi)};
   const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
@@ -824,7 +827,7 @@ void paint(HWND window, AppState &state) {
   PAINTSTRUCT paintInfo{};
   const HDC hdc = BeginPaint(window, &paintInfo);
   FillRect(hdc, &paintInfo.rcPaint, state.backgroundBrush);
-  drawGroups(hdc, state);
+  drawGroups(window, hdc, state);
 
   // TODO(branding): Keep the banner slot above the profile selector intentionally empty.
   // We will design that banner collaboratively later; do not add placeholder artwork or text.
@@ -835,7 +838,7 @@ void paint(HWND window, AppState &state) {
   SelectObject(hdc, oldDivider);
   DeleteObject(divider);
 
-  drawStatusFooter(hdc, state);
+  drawStatusFooter(window, hdc, state);
   EndPaint(window, &paintInfo);
 }
 
@@ -1059,6 +1062,14 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       SetWindowPos(window, nullptr, suggested->left, suggested->top,
                    suggested->right - suggested->left, suggested->bottom - suggested->top,
                    SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    return 0;
+  case WM_SIZE:
+    if (state != nullptr && wParam != SIZE_MINIMIZED) {
+      RECT client{};
+      GetClientRect(window, &client);
+      if (client.right > scale(200, state->dpi) && client.bottom > scale(200, state->dpi))
+        layoutControls(window, *state);
     }
     return 0;
   case WM_PAINT:
