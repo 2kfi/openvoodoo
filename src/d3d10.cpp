@@ -20,6 +20,16 @@ using Fn = compat::Fn;
 using compat::fillStubs;
 using compat::set;
 
+HRESULT hresultFromStatus(Status status) {
+  switch (status) {
+  case Status::Ok: return S_OK;
+  case Status::Unsupported: return abi10::DXGI_ERROR_UNSUPPORTED;
+  case Status::InvalidArgument: return E_INVALIDARG;
+  case Status::OutOfMemory: return E_OUTOFMEMORY;
+  default: return E_FAIL;
+  }
+}
+
 using BackendFactoryForTests = std::unique_ptr<Backend> (*)(BackendKind *selected, const char **reason);
 namespace { BackendFactoryForTests g_testBackendFactory = nullptr; }
 void setBackendFactoryForTests(BackendFactoryForTests fn) { g_testBackendFactory = fn; }
@@ -761,8 +771,15 @@ ULONG OV_STDCALL stateRelease(void *face) {
 }
 
 Texture2DObject *createTexture2D(DeviceObject *device, const abi10::D3D10_TEXTURE2D_DESC *desc,
-                                 const abi10::D3D10_SUBRESOURCE_DATA *initialData, bool backBuffer) {
-  auto *tex = new Texture2DObject();
+                                 const abi10::D3D10_SUBRESOURCE_DATA *initialData, bool backBuffer,
+                                 Status *creationStatus = nullptr) {
+  if (creationStatus)
+    *creationStatus = Status::Ok;
+  auto *tex = new (std::nothrow) Texture2DObject();
+  if (!tex) {
+    if (creationStatus) *creationStatus = Status::OutOfMemory;
+    return nullptr;
+  }
   tex->device = device;
   if (device) deviceAddRef(&device->face);
   if (desc) tex->desc = *desc;
@@ -774,18 +791,32 @@ Texture2DObject *createTexture2D(DeviceObject *device, const abi10::D3D10_TEXTUR
   if (tex->desc.arraySize == 0) tex->desc.arraySize = 1;
   if (tex->desc.format == 0) tex->desc.format = abi10::DXGI_FORMAT_R8G8B8A8_UNORM;
   if (tex->desc.sampleDesc.count == 0) tex->desc.sampleDesc.count = 1;
-  tex->surface.create(w, h, PixelFormat::ARGB8888);
+  tex->isBackBuffer = backBuffer;
+  tex->face = {&Texture2DObject::vtbl, tex};
+  tex->keeper = std::shared_ptr<Texture2DObject>(tex);
+  try {
+    if (!tex->surface.create(w, h, PixelFormat::ARGB8888)) {
+      if (creationStatus) *creationStatus = Status::OutOfMemory;
+      textureRelease(&tex->face);
+      return nullptr;
+    }
+  } catch (const std::bad_alloc &) {
+    if (creationStatus) *creationStatus = Status::OutOfMemory;
+    textureRelease(&tex->face);
+    return nullptr;
+  }
   if (initialData && initialData->sysMem) {
     const u8 *src = static_cast<const u8 *>(initialData->sysMem);
     const size_t rowBytes = static_cast<size_t>(w) * 4;
     const size_t srcPitch = initialData->sysMemPitch ? initialData->sysMemPitch : rowBytes;
+    if (srcPitch < rowBytes) {
+      if (creationStatus) *creationStatus = Status::InvalidArgument;
+      textureRelease(&tex->face);
+      return nullptr;
+    }
     for (int y = 0; y < h; ++y)
-      std::memcpy(tex->surface.row(y), src + static_cast<size_t>(y) * srcPitch,
-                  std::min(rowBytes, srcPitch));
+      std::memcpy(tex->surface.row(y), src + static_cast<size_t>(y) * srcPitch, rowBytes);
   }
-  tex->isBackBuffer = backBuffer;
-  tex->face = {&Texture2DObject::vtbl, tex};
-  tex->keeper = std::shared_ptr<Texture2DObject>(tex);
   if (device && device->backend) {
     if (!backBuffer) {
       u64 handle = 0;
@@ -797,8 +828,14 @@ Texture2DObject *createTexture2D(DeviceObject *device, const abi10::D3D10_TEXTUR
     if (backBuffer || (tex->desc.bindFlags & 0x20u) != 0) {
       u64 target = 0;
       const BackendRenderTargetDesc targetDesc{w, h, PixelFormat::ARGB8888};
-      if (device->backend->createRenderTarget(targetDesc, &target) == Status::Ok)
+      const Status status = device->backend->createRenderTarget(targetDesc, &target);
+      if (status == Status::Ok) {
         tex->renderTargetHandle = target;
+      } else if (status != Status::Unsupported) {
+        if (creationStatus) *creationStatus = status;
+        textureRelease(&tex->face);
+        return nullptr;
+      }
     }
   }
   return tex;
@@ -991,12 +1028,17 @@ void syncTextureMirror(Texture2DObject *tex) {
   if (!tex || !tex->device || !tex->device->backend || !tex->renderTargetHandle)
     return;
   Surface *target = tex->device->backend->renderTargetSurface(tex->renderTargetHandle);
-  if (target && target->valid() && tex->surface.valid() &&
+  if (!target || !target->valid())
+    return;
+  if (tex->surface.valid() && target != &tex->surface &&
       target->width() == tex->surface.width() && target->height() == tex->surface.height()) {
     BlitFlags flags;
     tex->surface.blit(*target, {0, 0, target->width(), target->height()},
                       {0, 0, tex->surface.width(), tex->surface.height()}, flags);
   }
+  if (tex->backendHandle)
+    tex->device->backend->updateTexture(tex->backendHandle, target->width(), target->height(),
+                                        target->pixels());
 }
 
 HRESULT OV_STDCALL textureMap(void *face, UINT subresource, UINT, UINT, void *mapped) {
@@ -1228,7 +1270,7 @@ HRESULT OV_STDCALL swapChainPresent(void *face, UINT syncInterval, UINT flags) {
       sc->backBuffer ? sc->backBuffer->renderTargetHandle : 0);
   if (st != Status::Ok) {
     sc->lastPresentPath = "error-backend-present";
-    return E_FAIL;
+    return hresultFromStatus(st);
   }
 
   sc->lastPresentPath = device->presentPath;
@@ -1323,10 +1365,13 @@ HRESULT OV_STDCALL deviceCreateBuffer(void *face, const abi10::D3D10_BUFFER_DESC
 }
 HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi10::D3D10_TEXTURE2D_DESC *desc,
                                          const abi10::D3D10_SUBRESOURCE_DATA *initialData, void **out) {
-  if (!out) return E_INVALIDARG;
+  if (!out || !face || !desc) return E_INVALIDARG;
   *out = nullptr;
-  if (!desc) return E_INVALIDARG;
-  *out = &createTexture2D(asDevice(face), desc, initialData, false)->face;
+  Status status = Status::Ok;
+  Texture2DObject *texture = createTexture2D(asDevice(face), desc, initialData, false, &status);
+  if (!texture)
+    return hresultFromStatus(status);
+  *out = &texture->face;
   return S_OK;
 }
 HRESULT OV_STDCALL deviceCreateRenderTargetView(void *face, void *resource, void *desc, void **out) {
@@ -1546,16 +1591,6 @@ DeviceObject *createDevice() {
   return device;
 }
 
-HRESULT hresultFromStatus(Status status) {
-  switch (status) {
-  case Status::Ok: return S_OK;
-  case Status::Unsupported: return abi10::DXGI_ERROR_UNSUPPORTED;
-  case Status::InvalidArgument: return E_INVALIDARG;
-  case Status::OutOfMemory: return E_OUTOFMEMORY;
-  default: return E_FAIL;
-  }
-}
-
 HRESULT validateSwapChainDesc(const abi10::DXGI_SWAP_CHAIN_DESC *desc) {
   if (!desc || desc->bufferDesc.width == 0 || desc->bufferDesc.height == 0 ||
       desc->bufferDesc.width > 8192 || desc->bufferDesc.height > 8192)
@@ -1597,7 +1632,13 @@ SwapChainObject *createSwapChain(DeviceObject *device, const abi10::DXGI_SWAP_CH
   texDesc.sampleDesc.count = sc->desc.sampleDesc.count ? sc->desc.sampleDesc.count : 1;
   texDesc.usage = abi10::D3D10_USAGE_DEFAULT;
   texDesc.bindFlags = sc->desc.bufferUsage;
-  Texture2DObject *bb = createTexture2D(device, &texDesc, nullptr, true);
+  Status backBufferStatus = Status::Ok;
+  Texture2DObject *bb = createTexture2D(device, &texDesc, nullptr, true, &backBufferStatus);
+  if (!bb) {
+    if (device) deviceRelease(&device->face);
+    delete sc;
+    return nullptr;
+  }
   sc->backBuffer = bb->keeper;
   if (device && device->backBufferRef)
     device->backBufferRef.reset();
@@ -1628,7 +1669,11 @@ OV_EXPORT HRESULT OV_STDCALL D3D10CreateDevice(void *adapter, u32 driverType, vo
       swrast || flags != 0)
     return abi10::DXGI_ERROR_UNSUPPORTED;
   DeviceObject *dev = d3d10::createDevice();
-  ensureBackend(dev, 1, 1);
+  const Status status = ensureBackend(dev, 1, 1);
+  if (status != Status::Ok) {
+    deviceRelease(&dev->face);
+    return hresultFromStatus(status);
+  }
   *device = &dev->face;
   return S_OK;
 }
