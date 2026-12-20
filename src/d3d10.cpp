@@ -1245,11 +1245,14 @@ void OV_STDCALL deviceDrawIndexed(void *face, UINT indexCount, UINT startIndexLo
   if (device->state.indexFormat != 42u && device->state.indexFormat != 57u) return;
   const size_t idxSize = device->state.indexFormat == 42u ? 4u : 2u;
   const u64 ibSize = static_cast<u64>(ib->bytes.size());
+  const u64 firstIndexOffset = static_cast<u64>(device->state.indexOffset) +
+                               static_cast<u64>(startIndexLocation) * idxSize;
+  const u64 indexBytes = static_cast<u64>(indexCount) * idxSize;
+  if (firstIndexOffset > ibSize || indexBytes > ibSize - firstIndexOffset)
+    return;
   std::vector<u32> indices(indexCount);
   for (UINT i = 0; i < indexCount; ++i) {
-    const u64 idxOff = static_cast<u64>(device->state.indexOffset) +
-                       (static_cast<u64>(startIndexLocation) + static_cast<u64>(i)) * idxSize;
-    if (idxOff > ibSize || idxSize > ibSize - idxOff) return;
+    const u64 idxOff = firstIndexOffset + static_cast<u64>(i) * idxSize;
     u32 idx = 0;
     if (idxSize == 2) {
       u16 v;
