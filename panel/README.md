@@ -16,6 +16,12 @@ The core and CTest logic build anywhere C++17 does. The GUI target `ov_control_p
 
 MSVC builds x64 and Win32: configure with a Visual Studio generator and `-A x64` or `-A Win32` (for example `-G "Visual Studio 17 2022" -A x64`) and build with `--config Release`. Both architectures include D3D12, and the Win32 build maps `__stdcall` exports to undecorated names through `cmake/openvoodoo-x86.def`. MinGW-w64 cross builds use `cmake/mingw-w64-x86_64.cmake` and `cmake/mingw-w64-i686.cmake`; MSVC produces `openvoodoo.dll` while those cross builds produce `libopenvoodoo.dll`. Native Windows/MSVC compilation and execution were not performed in this Linux environment; the local Windows gate is MinGW x64/x86 PE export inspection only, and no runtime or GPU validation is claimed.
 
+## Panel layout
+
+The native Control Panel follows the supplied reference's classic Windows dialog composition: a warm, original **OpenVoodoo** banner, a shared **Config folder / Running instance** selector with compact path actions, a native three-tab strip (**General**, **Glide**, and **DirectX**), thin etched group frames, standard light Win32 controls, and an **OK / Cancel / Apply / About** footer.
+
+The page structure follows the reference tab by tab. **General** uses full-width Rendering and Appearance groups above paired Color adjustments and Miscellaneous groups. **Glide** uses a full-width 3Dfx card row, paired Texturing / Resolution / Antialiasing groups, and a two-column Miscellaneous group. **DirectX** uses Videocard, paired Texturing / Resolution, paired Behavior / Antialiasing, and full-width Miscellaneous groups. Unsupported hardware controls are shown as status text rather than simulated settings. The banner uses original OpenVoodoo artwork and lettering; no dgVoodoo2 logo or artwork is copied. Profile actions use named buttons, the status line reports save/load/validation results, and Cancel asks before discarding unsaved changes.
+
 ## Config format
 
 Save and Load use the existing public `ov_config_*` C ABI, so the file is the same INI format used by the wrapper and its Rust wrapper. Keys are grouped by section; integers are decimal, booleans are `true`/`false` (the C ABI also accepts `1`/`0`, `on`/`off`, `yes`/`no`).
@@ -26,7 +32,7 @@ targetexecutable=C:\Games\legacy.exe
 dllpath=C:\Wrapper\bin
 profilepath=C:\Wrapper\profiles\legacy.ini
 configpath=C:\Wrapper\openvoodoo.ini
-theme=2
+theme=0
 loglevel=1
 renderer=0
 scaling=100
@@ -53,7 +59,7 @@ lfbmirror=true
 abishape=2
 ```
 
-`renderer=0` selects Software; `renderer=1` is a legacy recorded value with no runtime effect. `dxvk.directory` (or `OV_DXVK_DIR`) points to user-supplied prebuilt DXVK DLLs that are never loaded or launched by this tree; see `docs/DXVK.md`. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `theme` is `0` light, `1` dark, or `2` follow OS preference (Windows light/dark and high-contrast setting). `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
+`renderer=0` selects Software; `renderer=1` is a legacy recorded value with no runtime effect. `dxvk.directory` (or `OV_DXVK_DIR`) points to user-supplied prebuilt DXVK DLLs that are never loaded or launched by this tree; see `docs/DXVK.md`. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `general.theme` is no longer a user setting. Older values (including `1` and `2`) are ignored when loading; saving normalizes the key to `0` as a compatibility marker for older builds. Windows high-contrast accessibility colors remain system-controlled. `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
 
 Save writes a sibling `.tmp` file through the public `ov_config_*` C ABI and then atomically replaces the target with `ReplaceFileW`/`MoveFileExW` on Windows or `rename` elsewhere. The original is preserved and the temp is removed if any step fails; the detailed `Save failed:` message is shown in the status area. Load never truncates the file.
 
@@ -61,7 +67,7 @@ Save writes a sibling `.tmp` file through the public `ov_config_*` C ABI and the
 
 Status text is a snapshot of the `Counts` table in `docs/FEATURE_MATRIX.md` and uses exactly four labels: Implemented, Approximated, Unsupported, Hardware-only. It is a source/ABI inventory, not a runtime test or a parity score.
 
-The UI states these limits directly in its Diagnostics status area and About tooltips; the same canonical copy is exposed as `ov::panel::limitationText()` and asserted by the panel test:
+The About dialog and contextual tooltips expose these limits; save, load, and validation feedback appears in the status line. The same canonical limitation copy is exposed as `ov::panel::limitationText()` and asserted by the panel test:
 
 - This panel is not dgVoodoo2 and makes no equivalence claim.
 - Software rasterizer is the fallback, not hardware acceleration.
@@ -80,7 +86,7 @@ The UI states these limits directly in its Diagnostics status area and About too
 - D3D12 SetName is a stub; descriptor handles/increments are shim values.
 - D3D11 exception mode is zero-only; GetBackBuffer returns a CPU-mirror snapshot.
 
-The Windows export gate is PE inspection only. `Hardware-only` is a gap requiring GPU/driver/WSI, not an implementation; status-label meanings are available as tooltips on every source-status line. The panel follows the OS light/dark preference and high-contrast setting on Windows, and handles `WM_SETTINGCHANGE` and `WM_THEMECHANGED` so text, focus, disabled and error states stay readable.
+The Windows export gate is PE inspection only. `Hardware-only` is a gap requiring GPU/driver/WSI, not an implementation; status-label meanings are available as tooltips on every source-status line. The panel has one light Windows appearance; there is no dark-theme setting or theme selector. High-contrast mode remains system-controlled, and the panel handles `WM_SETTINGCHANGE` and `WM_THEMECHANGED` so system accessibility colors can be applied.
 
 ## Why Win32 and not Qt
 

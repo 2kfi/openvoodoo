@@ -143,7 +143,8 @@ void writeSettings(OVConfig *config, const std::string &path, const Settings &s)
   ov_config_set_string(config, "general.profilepath", s.profilePath.c_str());
   ov_config_set_string(config, "general.configpath", path.c_str());
   ov_config_set_string(config, "dxvk.directory", s.dxvkDirectory.c_str());
-  writeInt(config, "general.theme", s.theme);
+  // Legacy compatibility marker only; this Control Panel has no theme setting.
+  writeInt(config, "general.theme", 0);
   writeInt(config, "general.loglevel", s.logLevel);
   writeInt(config, "general.renderer", s.renderer);
   writeInt(config, "general.scaling", s.scaling);
@@ -197,8 +198,6 @@ Settings defaultSettings() { return Settings(); }
 
 bool validate(const Settings &s, std::vector<std::string> *errors) {
   const size_t before = errors == nullptr ? 0 : errors->size();
-  if (s.theme < 0 || s.theme > 2)
-    note(errors, "Theme must be light (0), dark (1) or follow OS (2).");
   if (s.logLevel < 0 || s.logLevel > 3)
     note(errors, "Logging level must be 0-3.");
   if (s.renderer < 0 || s.renderer > 1)
@@ -245,7 +244,6 @@ bool loadSettings(const std::string &path, Settings *settings,
   s.targetExecutable = readText(config, "general.targetexecutable", s.targetExecutable);
   s.dllPath = readText(config, "general.dllpath", s.dllPath);
   s.profilePath = readText(config, "general.profilepath", s.profilePath);
-  s.theme = readInt(config, "general.theme", s.theme, 0, 2, warnings);
   s.logLevel = readInt(config, "general.loglevel", s.logLevel, 0, 3, warnings);
   s.renderer = readInt(config, "general.renderer", s.renderer, 0, 1, warnings);
   s.scaling = readInt(config, "general.scaling", s.scaling, 50, 400, warnings);
