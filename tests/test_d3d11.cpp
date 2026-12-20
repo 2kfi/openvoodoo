@@ -97,6 +97,75 @@ struct FakeBackend final : ov::Backend {
     dimensions_.erase(handle);
     return ov::Status::Ok;
   }
+  ov::Status createRenderTarget(const ov::BackendRenderTargetDesc &desc, u64 *handle) override {
+    if (!handle || desc.width <= 0 || desc.height <= 0)
+      return ov::Status::InvalidArgument;
+    const u64 id = nextHandle_++;
+    targetDimensions_[id] = {desc.width, desc.height};
+    if (kind_ == ov::BackendKind::Software) {
+      ov::Surface target;
+      if (!target.create(desc.width, desc.height, desc.format))
+        return ov::Status::OutOfMemory;
+      target.clear(ov::makeColor(0xff000000));
+      targetSurfaces_.emplace(id, std::move(target));
+    }
+    *handle = id;
+    ++createRenderTargetCalls;
+    return ov::Status::Ok;
+  }
+  ov::Status destroyRenderTarget(u64 target) override {
+    targetSurfaces_.erase(target);
+    targetDimensions_.erase(target);
+    return ov::Status::Ok;
+  }
+  ov::Status clearRenderTarget(u64 target, const ov::Color &color, float depth) override {
+    if (!targetDimensions_.count(target))
+      return ov::Status::InvalidArgument;
+    lastTarget = target;
+    lastColor = color;
+    lastDepth = depth;
+    ++clearCalls;
+    auto it = targetSurfaces_.find(target);
+    if (it != targetSurfaces_.end())
+      it->second.clear(color);
+    return ov::Status::Ok;
+  }
+  ov::Status drawRenderTarget(u64 target, ov::BackendPrimitive primitive,
+                              const ov::BackendVertex *vertices, size_t count, u64 vertexBuffer,
+                              const u32 *indices, size_t indexCount) override {
+    if (!targetDimensions_.count(target))
+      return ov::Status::InvalidArgument;
+    lastTarget = target;
+    return draw(primitive, vertices, count, vertexBuffer, indices, indexCount);
+  }
+  ov::Surface *renderTargetSurface(u64 target) override {
+    ++renderTargetSurfaceCalls;
+    auto it = targetSurfaces_.find(target);
+    return it == targetSurfaces_.end() ? nullptr : &it->second;
+  }
+  ov::Status resizeRenderTarget(u64 target, const ov::BackendRenderTargetDesc &desc) override {
+    auto it = targetDimensions_.find(target);
+    if (it == targetDimensions_.end() || desc.width <= 0 || desc.height <= 0)
+      return ov::Status::InvalidArgument;
+    auto surface = targetSurfaces_.find(target);
+    if (surface != targetSurfaces_.end() &&
+        !surface->second.create(desc.width, desc.height, desc.format))
+      return ov::Status::OutOfMemory;
+    it->second = {desc.width, desc.height};
+    return ov::Status::Ok;
+  }
+  ov::Status presentRenderTarget(u64 target) override {
+    lastPresentedTarget = target;
+    if (!targetDimensions_.count(target))
+      return ov::Status::InvalidArgument;
+    auto it = targetSurfaces_.find(target);
+    if (it != targetSurfaces_.end()) {
+      std::swap(surface_, it->second);
+      ++presentTargetCalls;
+      return ov::Status::Ok;
+    }
+    return present();
+  }
   ov::Status saveState(ov::BackendState *state) const override {
     if (!state)
       return ov::Status::InvalidArgument;
@@ -154,6 +223,11 @@ struct FakeBackend final : ov::Backend {
   int drawCalls = 0;
   int presentCalls = 0;
   int frontSurfaceCalls = 0;
+  int createRenderTargetCalls = 0;
+  int renderTargetSurfaceCalls = 0;
+  int presentTargetCalls = 0;
+  u64 lastTarget = 0;
+  u64 lastPresentedTarget = 0;
   int createBufferCalls = 0;
   int createTextureCalls = 0;
   int updateBufferCalls = 0;
@@ -162,6 +236,8 @@ struct FakeBackend final : ov::Backend {
   std::unordered_map<u64, std::vector<u8>> buffers_;
   std::unordered_map<u64, ov::Surface> textures_;
   std::unordered_map<u64, std::pair<int, int>> dimensions_;
+  std::unordered_map<u64, std::pair<int, int>> targetDimensions_;
+  std::unordered_map<u64, ov::Surface> targetSurfaces_;
 };
 
 FakeBackend *g_fake = nullptr;
@@ -579,16 +655,20 @@ void testInjectedVulkanResourcesAndState() {
   const float red[4] = {1, 0, 0, 1};
   assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
   assert(g_fake->clearCalls == clearBefore + 1);
+  assert(g_fake->lastTarget != 0);
   assert(g_fake->lastColor.r == 255 && g_fake->lastColor.g == 0);
   assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
   assert(g_fake->drawCalls == 1 && g_fake->lastVertices.size() == 3);
+  assert(g_fake->lastTarget != 0);
   assert(g_fake->lastVertices[0].position.x == -1 && g_fake->lastVertexBuffer >= 100);
   assert(g_fake->lastPrimitive == ov::BackendPrimitive::TriangleList);
 
   const int depthClearBefore = g_fake->clearCalls;
-  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_DEPTH, 0.25f, 0) == ov::S_OK);
-  assert(g_fake->clearCalls == depthClearBefore + 1 && g_fake->lastDepth == 0.25f);
-  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_STENCIL, 0.25f, 0) == ov::E_NOTIMPL);
+  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_DEPTH, 0.25f, 0) ==
+         ov::E_NOTIMPL);
+  assert(g_fake->clearCalls == depthClearBefore);
+  assert(method<ClearDepth>(context, 53)(context, dsv, A::D3D11_CLEAR_STENCIL, 0.25f, 0) ==
+         ov::E_NOTIMPL);
 
   const u16 indicesData[] = {0, 1, 2, 0, 2, 3};
   A::BufferDesc indexDesc{};
@@ -992,7 +1072,7 @@ void testInjectedVulkanPresentPath() {
   // Injected Vulkan-kind backend, not hardware evidence: no CPU surface is
   // exposed, so Present must not swap or mirror pixels through ov::Surface.
   const int frontSurfaceCallsBeforePresent = g_fake->frontSurfaceCalls;
-  assert(frontSurfaceCallsBeforePresent == 1); // swapchain backbuffer setup only
+  assert(frontSurfaceCallsBeforePresent == 0); // explicit target acquisition is separate
   A::MappedSubresource noMirror{};
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &noMirror) ==
          ov::E_INVALIDARG);
@@ -1005,6 +1085,7 @@ void testInjectedVulkanPresentPath() {
   assert(g_fake->presentCalls == 0);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
   assert(g_fake->presentCalls == 1);
+  assert(g_fake->lastPresentedTarget != 0);
   assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
   assert(method<Ref>(back, 2)(back) == 1);
@@ -1114,11 +1195,11 @@ void testSoftwarePresentPathWithFake() {
   assert(method<Clear>(context, 50)(context, rtv, red) == ov::S_OK);
   assert(g_fake->clearCalls == 1);
   const int frontSurfaceCallsBeforePresent = g_fake->frontSurfaceCalls;
-  assert(frontSurfaceCallsBeforePresent == 2); // swapchain backbuffer setup and clear mirror check
+  assert(frontSurfaceCallsBeforePresent == 0); // explicit target surface is tracked separately
   assert(g_fake->presentCalls == 0);
   assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
-  assert(g_fake->presentCalls == 0); // local software path swaps Surfaces, not Backend::present
-  assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent + 1); // Present reads the target
+  assert(g_fake->presentCalls == 0); // local software path swaps target and front surfaces
+  assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent + 1); // CPU front mirror read
   A::MappedSubresource mapped{};
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
   auto *pixels = static_cast<u8 *>(mapped.data);
