@@ -856,18 +856,27 @@ HRESULT OV_STDCALL deviceCreateBuffer(void *face, const abi11::BufferDesc *desc,
     return E_INVALIDARG;
   DeviceObject *device = asDevice(face);
   u64 handle = 0;
-  if (device->backend->createBuffer(nullptr, desc->byteWidth, &handle) != Status::Ok)
-    return E_OUTOFMEMORY;
+  Status status = device->backend->createBuffer(nullptr, desc->byteWidth, &handle);
+  if (status != Status::Ok)
+    return asHresult(status);
   ResourceObject *buffer = makeResource<ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_BUFFER);
   buffer->device = device;
   deviceAddRef(&device->face);
   buffer->bufferDesc = *desc;
-  buffer->bytes.resize(desc->byteWidth);
+  buffer->backendHandle = handle;
+  try {
+    buffer->bytes.resize(desc->byteWidth);
+  } catch (const std::bad_alloc &) {
+    resourceRelease(&buffer->face);
+    return E_OUTOFMEMORY;
+  }
   if (initialData && initialData->sysMem)
     std::memcpy(buffer->bytes.data(), initialData->sysMem, desc->byteWidth);
-  buffer->backendHandle = handle;
-  if (device->backend->updateBuffer(handle, buffer->bytes.data(), buffer->bytes.size()) != Status::Ok)
-    return E_OUTOFMEMORY;
+  status = device->backend->updateBuffer(handle, buffer->bytes.data(), buffer->bytes.size());
+  if (status != Status::Ok) {
+    resourceRelease(&buffer->face);
+    return asHresult(status);
+  }
   *result = &buffer->face;
   return S_OK;
 }
@@ -887,9 +896,11 @@ HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi11::Texture2DDesc 
     return E_INVALIDARG;
   DeviceObject *device = asDevice(face);
   u64 handle = 0;
-  if (device->backend->createTexture(static_cast<int>(desc->width), static_cast<int>(desc->height),
-                                     PixelFormat::ARGB8888, nullptr, &handle) != Status::Ok)
-    return E_OUTOFMEMORY;
+  Status textureStatus = device->backend->createTexture(
+      static_cast<int>(desc->width), static_cast<int>(desc->height),
+      PixelFormat::ARGB8888, nullptr, &handle);
+  if (textureStatus != Status::Ok)
+    return asHresult(textureStatus);
   u64 renderTargetHandle = 0;
   if (desc->bindFlags & abi11::D3D11_BIND_RENDER_TARGET) {
     const BackendRenderTargetDesc targetDesc{static_cast<int>(desc->width),
@@ -898,6 +909,8 @@ HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi11::Texture2DDesc 
     const Status targetStatus = device->backend->createRenderTarget(targetDesc,
                                                                       &renderTargetHandle);
     if (targetStatus != Status::Ok && targetStatus != Status::Unsupported) {
+      if (renderTargetHandle)
+        device->backend->destroyRenderTarget(renderTargetHandle);
       device->backend->destroyResource(handle);
       return asHresult(targetStatus);
     }
@@ -905,14 +918,26 @@ HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi11::Texture2DDesc 
   std::vector<u8> pixels;
   if (initialData && initialData->sysMem) {
     const size_t step = pitch ? pitch : rowBytes;
-    pixels.resize(static_cast<size_t>(desc->height) * rowBytes);
+    try {
+      pixels.resize(static_cast<size_t>(desc->height) * rowBytes);
+    } catch (const std::bad_alloc &) {
+      if (renderTargetHandle)
+        device->backend->destroyRenderTarget(renderTargetHandle);
+      device->backend->destroyResource(handle);
+      return E_OUTOFMEMORY;
+    }
     const u8 *src = static_cast<const u8 *>(initialData->sysMem);
     for (u32 y = 0; y < desc->height; ++y)
       std::memcpy(pixels.data() + static_cast<size_t>(y) * rowBytes,
                   src + static_cast<size_t>(y) * step, rowBytes);
-    if (device->backend->updateTexture(handle, static_cast<int>(desc->width),
-                                       static_cast<int>(desc->height), pixels.data()) != Status::Ok)
-      return E_OUTOFMEMORY;
+    textureStatus = device->backend->updateTexture(handle, static_cast<int>(desc->width),
+                                                   static_cast<int>(desc->height), pixels.data());
+    if (textureStatus != Status::Ok) {
+      if (renderTargetHandle)
+        device->backend->destroyRenderTarget(renderTargetHandle);
+      device->backend->destroyResource(handle);
+      return asHresult(textureStatus);
+    }
   }
   ResourceObject *resource = makeResource<ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D);
   resource->device = device;
@@ -927,8 +952,10 @@ HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi11::Texture2DDesc 
   } else if (device->localBackend) {
     resource->owned.reset(new Surface());
     if (!resource->owned->create(static_cast<int>(desc->width), static_cast<int>(desc->height),
-                                 PixelFormat::ARGB8888))
+                                 PixelFormat::ARGB8888)) {
+      resourceRelease(&resource->face);
       return E_OUTOFMEMORY;
+    }
     if (!pixels.empty())
       std::memcpy(resource->owned->pixels(), pixels.data(), pixels.size());
     resource->surface = resource->owned.get();
