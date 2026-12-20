@@ -1928,10 +1928,19 @@ HRESULT OV_STDCALL swapResizeBuffers(void *face, u32 bufferCount, u32 width, u32
       swap->back.use_count() != 2)
     return abi11::DXGI_ERROR_INVALID_CALL;
 
-  std::unique_ptr<Surface> nextFront(new Surface());
-  if (!nextFront->create(static_cast<int>(newWidth), static_cast<int>(newHeight),
+  std::unique_ptr<Surface> nextFront(new (std::nothrow) Surface());
+  if (!nextFront ||
+      !nextFront->create(static_cast<int>(newWidth), static_cast<int>(newHeight),
                          PixelFormat::ARGB8888))
     return E_OUTOFMEMORY;
+  std::unique_ptr<Surface> nextOwned;
+  if (swap->back->owned) {
+    nextOwned.reset(new (std::nothrow) Surface());
+    if (!nextOwned ||
+        !nextOwned->create(static_cast<int>(newWidth), static_cast<int>(newHeight),
+                           PixelFormat::ARGB8888))
+      return E_OUTOFMEMORY;
+  }
   const BackendRenderTargetDesc targetDesc{static_cast<int>(newWidth),
                                             static_cast<int>(newHeight),
                                             PixelFormat::ARGB8888};
@@ -1942,13 +1951,13 @@ HRESULT OV_STDCALL swapResizeBuffers(void *face, u32 bufferCount, u32 width, u32
                                                       static_cast<int>(newHeight));
   if (status != Status::Ok)
     return asHresult(status);
-  if (swap->back->owned && swap->back->owned->create(static_cast<int>(newWidth),
-                                                     static_cast<int>(newHeight),
-                                                     PixelFormat::ARGB8888))
+  if (nextOwned) {
+    *swap->back->owned = std::move(*nextOwned);
     swap->back->surface = swap->back->owned.get();
-  else if (swap->back->renderTargetHandle)
+  } else if (swap->back->renderTargetHandle) {
     swap->back->surface =
         swap->device->backend->renderTargetSurface(swap->back->renderTargetHandle);
+  }
   swap->back->textureDesc.width = newWidth;
   swap->back->textureDesc.height = newHeight;
   swap->front = std::move(nextFront);
