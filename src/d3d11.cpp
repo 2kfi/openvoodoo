@@ -2159,7 +2159,6 @@ void initVtables() {
   set<9>(SwapChainObject::vtbl, swapGetBuffer);
   set<12>(SwapChainObject::vtbl, swapGetDesc);
   set<13>(SwapChainObject::vtbl, swapResizeBuffers);
-  set<13>(SwapChainObject::vtbl, swapResizeBuffers);
 
   initResourceVtbl(ResourceObject::bufferVtbl);
   initResourceVtbl(ResourceObject::textureVtbl);
