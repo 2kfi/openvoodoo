@@ -16,6 +16,12 @@ The core and CTest logic build anywhere C++17 does. The GUI target `ov_control_p
 
 MSVC builds x64 and Win32: configure with a Visual Studio generator and `-A x64` or `-A Win32` (for example `-G "Visual Studio 17 2022" -A x64`) and build with `--config Release`. Both architectures include D3D12, and the Win32 build maps `__stdcall` exports to undecorated names through `cmake/openvoodoo-x86.def`. MinGW-w64 cross builds use `cmake/mingw-w64-x86_64.cmake` and `cmake/mingw-w64-i686.cmake`; MSVC produces `openvoodoo.dll` while those cross builds produce `libopenvoodoo.dll`. Native Windows/MSVC compilation and execution were not performed in this Linux environment; the local Windows gate is MinGW x64/x86 PE export inspection only, and no runtime or GPU validation is claimed.
 
+## Panel layout
+
+The native Control Panel is organized into three tabs: **General**, **Glide**, and **DirectX**. A shared target-executable field remains visible above the active tab, while Save, Load, Restore defaults, and status/limitations remain available in the footer.
+
+The header band above the profile row is intentionally blank. It is reserved for a banner to be designed collaboratively later; no placeholder logo, text, or artwork is included.
+
 ## Config format
 
 Save and Load use the existing public `ov_config_*` C ABI, so the file is the same INI format used by the wrapper and its Rust wrapper. Keys are grouped by section; integers are decimal, booleans are `true`/`false` (the C ABI also accepts `1`/`0`, `on`/`off`, `yes`/`no`).
