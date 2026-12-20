@@ -1020,6 +1020,7 @@ static void test_injected_vulkan_mirror_pixels() {
   assert(m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data);
   auto blue = [&]() { return static_cast<const u8*>(mt.data) + 4 * mt.rowPitch + 4 * 4; };
   assert(blue()[0] < 50); // no backend mirror before Present
+  m<UnmapTex>(bb,11)(bb,0);
 
   using Present = HRESULT(OV_STDCALL*)(void*,UINT,UINT);
   assert(m<Present>(sc,8)(sc,0,0) == S_OK);
