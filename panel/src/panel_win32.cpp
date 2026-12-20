@@ -449,6 +449,54 @@ void applyDarkComboTheme(HWND control, const AppState &state) {
   FreeLibrary(themeLibrary);
 }
 
+void paintComboArrow(HWND control, const AppState &state) {
+  RECT client{};
+  GetClientRect(control, &client);
+  if (client.right <= 0 || client.bottom <= 0)
+    return;
+
+  HDC hdc = GetDC(control);
+  if (hdc == nullptr)
+    return;
+
+  const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
+  const int arrowWidth = scale(18, state.dpi);
+  RECT arrow{client.right - arrowWidth, 1, client.right - 1, client.bottom - 1};
+  FillRect(hdc, &arrow, state.buttonBrush);
+
+  HPEN border = CreatePen(PS_SOLID, 1, colors.border);
+  const HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, border));
+  MoveToEx(hdc, arrow.left, arrow.top + 1, nullptr);
+  LineTo(hdc, arrow.left, arrow.bottom - 1);
+
+  POINT triangle[3] = {
+      {arrow.left + arrowWidth / 2 - scale(4, state.dpi), arrow.top + (arrow.bottom - arrow.top) / 2 - scale(2, state.dpi)},
+      {arrow.left + arrowWidth / 2 + scale(4, state.dpi), arrow.top + (arrow.bottom - arrow.top) / 2 - scale(2, state.dpi)},
+      {arrow.left + arrowWidth / 2, arrow.top + (arrow.bottom - arrow.top) / 2 + scale(3, state.dpi)},
+  };
+  HBRUSH glyph = CreateSolidBrush(colors.muted);
+  const HBRUSH oldBrush = static_cast<HBRUSH>(SelectObject(hdc, glyph));
+  Polygon(hdc, triangle, 3);
+  SelectObject(hdc, oldBrush);
+  SelectObject(hdc, oldPen);
+  DeleteObject(glyph);
+  DeleteObject(border);
+  ReleaseDC(control, hdc);
+}
+
+LRESULT CALLBACK comboSubclassProc(HWND control, UINT message, WPARAM wParam, LPARAM lParam,
+                                   UINT_PTR subclassId, DWORD_PTR referenceData) {
+  auto *state = reinterpret_cast<AppState *>(referenceData);
+  if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(control, comboSubclassProc, subclassId);
+    return DefSubclassProc(control, message, wParam, lParam);
+  }
+  const LRESULT result = DefSubclassProc(control, message, wParam, lParam);
+  if (message == WM_PAINT && state != nullptr)
+    paintComboArrow(control, *state);
+  return result;
+}
+
 void refreshTheme(HWND window, AppState &state) {
   state.highContrast = osHighContrast();
   const bool dark = state.settings.theme == 1 ||
@@ -574,8 +622,11 @@ void createControls(HWND window, AppState &state) {
       }
     }
     if (binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool ||
-        (binding.tab == -1 && binding.kind == BindingKind::Text))
+        (binding.tab == -1 && binding.kind == BindingKind::Text)) {
       applyDarkComboTheme(binding.control, state);
+      SetWindowSubclass(binding.control, comboSubclassProc, 1,
+                        reinterpret_cast<DWORD_PTR>(&state));
+    }
     addTooltip(window, state.tooltip, binding.control, binding.tooltip);
   }
 
