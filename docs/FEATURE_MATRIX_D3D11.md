@@ -173,19 +173,19 @@ clang++ -std=c++17 -Wall -Wextra -Wpedantic -rdynamic -Iinclude \
   /tmp/opencode/test_d3d11-clang
 ```
 
-It uses `ov::d3d11::setBackendSelectorForTests` to inject a `FakeBackend` with
-explicit `BackendKind::Vulkan` or `BackendKind::Software` kinds; the
-Vulkan-kind case proves routing only, not hardware execution. Tests check that
-the Vulkan-kind path calls `Backend::present()` without touching
-`frontSurface()` or a CPU mirror, that the local software path swaps `Surface`
-objects without calling `Backend::present()`, that a forced fallback and an
-`initialize` failure report `BackendKind::Software` with their reasons, and that
-`D3D_DRIVER_TYPE_SOFTWARE` never selects a Vulkan kind. State-setter tests
-assert translation into `BackendState`, save/restore on `ClearState`, and
-clear/draw routing; pixel tests cover red clear, the drawn triangle center and
-the post-`Present` front buffer. The real `ov::createBestBackend` fallback is
-checked separately, with conditional `Map(READ)` and front-surface pixel checks.
-Hardware-GPU/WSI checks are skipped with printed reasons. Creation-input
+The fake-backend tests use `ov::d3d11::setBackendSelectorForTests`
+to inject explicit Vulkan-kind and Software-kind backends. The Vulkan-kind case
+verifies explicit target routing and Present dispatch only; it is not hardware
+evidence. Tests cover per-view clear, selected-RTV draw, independent offscreen
+targets, rejection of unsupported multiple-RTV shader draws, local software
+backbuffer presentation, forced fallback and initialization-failure diagnostics,
+and `D3D_DRIVER_TYPE_SOFTWARE` selection. State tests cover translation,
+save/restore on `ClearState`, and render-target binding. Resize tests verify
+unsupported flags and invalid dimensions, rejection while a backbuffer/view
+reference or map is active, and successful resize after release/unmap, including
+GetDesc and Map dimensions. CPU pixel checks do not represent GPU readback.
+
+Creation-input
 validation tests cover null, zero, oversized and out-of-range input-layout
 element arrays, malformed element fields, null/zero shader bytecode, vertex
 buffer null/stride/offset/slot/count cases, index buffer format/alignment/range
