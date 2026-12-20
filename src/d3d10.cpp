@@ -1292,7 +1292,7 @@ HRESULT OV_STDCALL swapChainResizeBuffers(void *face, UINT bufferCount, UINT wid
                       : sc->device->backend->resize(static_cast<int>(newWidth),
                                                     static_cast<int>(newHeight));
   if (status != Status::Ok)
-    return asHresult(status);
+    return hresultFromStatus(status);
   buffer->surface = std::move(nextMirror);
   buffer->desc.width = newWidth;
   buffer->desc.height = newHeight;
@@ -1544,6 +1544,16 @@ DeviceObject *createDevice() {
   device->backendReason = "Vulkan backend: not initialized";
   device->presentPath = "none";
   return device;
+}
+
+HRESULT hresultFromStatus(Status status) {
+  switch (status) {
+  case Status::Ok: return S_OK;
+  case Status::Unsupported: return abi10::DXGI_ERROR_UNSUPPORTED;
+  case Status::InvalidArgument: return E_INVALIDARG;
+  case Status::OutOfMemory: return E_OUTOFMEMORY;
+  default: return E_FAIL;
+  }
 }
 
 HRESULT validateSwapChainDesc(const abi10::DXGI_SWAP_CHAIN_DESC *desc) {
