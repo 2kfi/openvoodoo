@@ -832,6 +832,18 @@ Texture2DObject *createTexture2D(DeviceObject *device, const abi10::D3D10_TEXTUR
       const Status status = device->backend->createRenderTarget(targetDesc, &target);
       if (status == Status::Ok) {
         tex->renderTargetHandle = target;
+        // A render target has independent storage from the texture's sampling
+        // mirror. Seed its CPU surface so Map(READ) observes the supplied
+        // initial subresource data before the first clear or draw.
+        Surface *targetSurface = device->backend->renderTargetSurface(target);
+        if (targetSurface && targetSurface->valid() && tex->surface.valid() &&
+            targetSurface->width() == tex->surface.width() &&
+            targetSurface->height() == tex->surface.height()) {
+          BlitFlags flags;
+          targetSurface->blit(
+              tex->surface, {0, 0, tex->surface.width(), tex->surface.height()},
+              {0, 0, targetSurface->width(), targetSurface->height()}, flags);
+        }
       } else if (status != Status::Unsupported) {
         if (creationStatus) *creationStatus = status;
         textureRelease(&tex->face);
