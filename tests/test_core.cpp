@@ -1422,13 +1422,8 @@ void testD3d11Abi() {
     CHECK(method<SwapPresent>(sw, 8)(sw, 0, 0) == ov::S_OK);
     CHECK(method<Map>(ctx, 14)(ctx, bb, 0, A::D3D11_MAP_READ, 0, &pm) == ov::S_OK);
     pixels = static_cast<ov::u8 *>(pm.data);
-    if (selectedKind == ov::BackendKind::Software) {
-      CHECK(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
-    } else {
-      // Vulkan path: backend handles Present; CPU mirror remains readable but
-      // post-present backbuffer contents are backend-defined.
-      CHECK(pm.rowPitch >= 256 && pixels != nullptr);
-    }
+    // Swap-effect discard does not preserve backbuffer contents across Present.
+    CHECK(pm.rowPitch >= 256 && pixels != nullptr);
     CHECK(method<Unmap>(ctx, 15)(ctx, bb, 0) == ov::S_OK);
   } else {
     // Vulkan path without CPU readback mirror: skip legacy Map(READ) checks.
@@ -1447,6 +1442,9 @@ void testD3d11Abi() {
 
   CHECK(method<Ref>(vb, 2)(vb) == 0);
   CHECK(method<Ref>(rtv, 2)(rtv) == 0);
+  // The immediate context retains bound views. Unbind before checking that the
+  // swapchain owns the only remaining backbuffer reference.
+  CHECK(method<SetTargets>(ctx, 33)(ctx, 0, nullptr, nullptr) == ov::S_OK);
   CHECK(method<Ref>(bb, 2)(bb) == 1); // swapchain releases the last reference
   CHECK(method<Ref>(sw, 2)(sw) == 0);
   CHECK(method<Ref>(ctx, 2)(ctx) == 0);
@@ -1740,8 +1738,6 @@ void testD3d10Abi() {
   const float clearColor[4] = {0.0f, 1.0f, 0.0f, 1.0f};
   method<ClearRTV>(device2, 35)(device2, rtv, clearColor);
 
-  CHECK(method<Present>(swapchain, 8)(swapchain, 0, 0) == ov::S_OK);
-
   ov::abi10::D3D10_MAPPED_TEXTURE2D mapped{};
   CHECK(method<MapTex>(backBuffer, 10)(backBuffer, 0, ov::abi10::D3D10_MAP_READ, 0, &mapped) ==
         ov::S_OK);
@@ -1751,6 +1747,13 @@ void testD3d10Abi() {
   CHECK(pixel[1] == 255); // G
   CHECK(pixel[2] == 0);   // R
   CHECK(pixel[3] == 255); // A
+  method<UnmapTex>(backBuffer, 11)(backBuffer, 0);
+  CHECK(method<Present>(swapchain, 8)(swapchain, 0, 0) == ov::S_OK);
+  // DISCARD allows the backbuffer contents to change after Present. Verify
+  // that the same resource remains mappable without assuming old pixels.
+  CHECK(method<MapTex>(backBuffer, 10)(backBuffer, 0, ov::abi10::D3D10_MAP_READ, 0, &mapped) ==
+        ov::S_OK);
+  CHECK(mapped.data != nullptr);
   method<UnmapTex>(backBuffer, 11)(backBuffer, 0);
 
   ov::abi10::D3D10_TEXTURE2D_DESC texDesc{};
