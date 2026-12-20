@@ -657,6 +657,8 @@ void testInjectedVulkanResourcesAndState() {
   assert(g_fake->clearCalls == clearBefore + 1);
   assert(g_fake->lastTarget != 0);
   assert(g_fake->lastColor.r == 255 && g_fake->lastColor.g == 0);
+  void *boundTargets[] = {rtv};
+  assert(method<SetTargets>(context, 33)(context, 1, boundTargets, nullptr) == ov::S_OK);
   assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
   assert(g_fake->drawCalls == 1 && g_fake->lastVertices.size() == 3);
   assert(g_fake->lastTarget != 0);
