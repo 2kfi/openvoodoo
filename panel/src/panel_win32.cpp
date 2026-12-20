@@ -587,8 +587,8 @@ void layoutControls(HWND window, AppState &state) {
   const int contentWidth = clientWidth - margin * 2;
 
   // Blank banner band ends at y=71; selector row follows it.
-  const int profileLabelY = scale(77, state.dpi);
-  const int profileFieldY = scale(96, state.dpi);
+  const int profileLabelY = scale(82, state.dpi);
+  const int profileFieldY = scale(102, state.dpi);
   const int profileHeight = scale(23, state.dpi);
   const int smallButtonWidth = scale(22, state.dpi);
   const int addButtonWidth = scale(36, state.dpi);
@@ -615,7 +615,7 @@ void layoutControls(HWND window, AppState &state) {
     buttonX += buttonWidth + buttonGap;
   }
 
-  const int tabY = scale(137, state.dpi);
+  const int tabY = scale(140, state.dpi);
   const int tabHeight = scale(25, state.dpi);
   for (int i = 0; i < kTabCount; ++i) {
     const int left = margin + (contentWidth * i) / kTabCount;
@@ -624,7 +624,7 @@ void layoutControls(HWND window, AppState &state) {
                  right - left, tabHeight, SWP_NOZORDER | SWP_NOACTIVATE);
   }
 
-  const int groupTop = scale(169, state.dpi);
+  const int groupTop = scale(166, state.dpi);
   const int groupBottom = clientHeight - scale(42, state.dpi);
   const int contentHeight = groupBottom - groupTop;
   const int gap = scale(7, state.dpi);
@@ -811,7 +811,7 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
   const int width = client.right;
   const int margin = scale(8, state.dpi);
   const int contentWidth = width - margin * 2;
-  const int top = scale(169, state.dpi);
+  const int top = scale(166, state.dpi);
   const int bottom = client.bottom - scale(42, state.dpi);
   const int gap = scale(7, state.dpi);
   const int leftWidth = (contentWidth - gap) *
@@ -835,7 +835,7 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
     const int middleTop = top + scale(84, state.dpi);
     const int middleBottom = top + scale(245, state.dpi);
     const int miscTop = top + scale(252, state.dpi);
-    groups[0] = {{margin, top, margin + leftWidth, topCardBottom}, L"3dfx card"};
+    groups[0] = {{margin, top, margin + leftWidth, topCardBottom}, L"3Dfx card"};
     groups[1] = {{rightX, top, width - margin, topCardBottom}, L"Onboard RAM"};
     groups[2] = {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"};
     groups[3] = {{rightX, middleTop, width - margin, top + scale(160, state.dpi)},
@@ -873,6 +873,15 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
     Rectangle(hdc, rect.left, rect.top, rect.right, rect.bottom);
     RECT title{rect.left + scale(7, state.dpi), rect.top + scale(4, state.dpi),
                rect.right - scale(7, state.dpi), rect.top + scale(20, state.dpi)};
+    SIZE captionSize{};
+    GetTextExtentPoint32W(hdc, groups[i].title,
+                          static_cast<int>(std::wcslen(groups[i].title)), &captionSize);
+    RECT captionMask{title.left - scale(2, state.dpi), rect.top,
+                     title.left + captionSize.cx + scale(7, state.dpi),
+                     title.bottom};
+    if (captionMask.right > title.right)
+      captionMask.right = title.right;
+    FillRect(hdc, &captionMask, state.panelBrush);
     drawText(hdc, groups[i].title, title, colors.muted, DT_LEFT | DT_SINGLELINE);
   }
   SelectObject(hdc, oldPen);
@@ -890,7 +899,7 @@ void paint(HWND window, AppState &state) {
   // We will design that banner collaboratively later; do not add placeholder artwork or text.
   HPEN divider = CreatePen(PS_SOLID, 1, palette(state.effectiveTheme == 1, state.highContrast).border);
   HPEN oldDivider = static_cast<HPEN>(SelectObject(hdc, divider));
-  MoveToEx(hdc, scale(8, state.dpi), scale(71, state.dpi), nullptr);
+  MoveToEx(hdc, scale(8, state.dpi), scale(75, state.dpi), nullptr);
   LineTo(hdc, scale(438, state.dpi), scale(71, state.dpi));
   SelectObject(hdc, oldDivider);
   DeleteObject(divider);
