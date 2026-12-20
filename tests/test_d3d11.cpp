@@ -1359,6 +1359,142 @@ void testInitializeFailureFallback() {
   assert(method<Ref>(device, 2)(device) == 0);
 }
 
+void testD3D11RenderTargetSelectionAndMrtLimit() {
+  useProductionBackend();
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDevice(nullptr, A::D3D_DRIVER_TYPE_SOFTWARE, nullptr, 0,
+                               levels, 1, A::D3D11_SDK_VERSION, &device, &level,
+                               &context) == ov::S_OK);
+
+  A::Texture2DDesc desc{};
+  desc.width = 32;
+  desc.height = 32;
+  desc.mipLevels = 1;
+  desc.arraySize = 1;
+  desc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.sampleDesc.count = 1;
+  desc.bindFlags = A::D3D11_BIND_RENDER_TARGET;
+  void *textureA = nullptr;
+  void *textureB = nullptr;
+  assert(method<CreateTexture>(device, 5)(device, &desc, nullptr, &textureA) == ov::S_OK);
+  assert(method<CreateTexture>(device, 5)(device, &desc, nullptr, &textureB) == ov::S_OK);
+  void *rtvA = nullptr;
+  void *rtvB = nullptr;
+  assert(method<CreateView>(device, 9)(device, textureA, nullptr, &rtvA) == ov::S_OK);
+  assert(method<CreateView>(device, 9)(device, textureB, nullptr, &rtvB) == ov::S_OK);
+
+  void *twoTargets[] = {rtvA, rtvB};
+  assert(method<SetTargets>(context, 33)(context, 2, twoTargets, nullptr) == ov::S_OK);
+  const float red[4] = {1, 0, 0, 1};
+  const float blue[4] = {0, 0, 1, 1};
+  assert(method<Clear>(context, 50)(context, rtvA, red) == ov::S_OK);
+  assert(method<Clear>(context, 50)(context, rtvB, blue) == ov::S_OK);
+
+  A::MappedSubresource mapA{};
+  A::MappedSubresource mapB{};
+  assert(method<Map>(context, 14)(context, textureA, 0, A::D3D11_MAP_READ, 0, &mapA) == ov::S_OK);
+  assert(method<Map>(context, 14)(context, textureB, 0, A::D3D11_MAP_READ, 0, &mapB) == ov::S_OK);
+  const auto *pixelA = static_cast<const u8 *>(mapA.data) + 16 * mapA.rowPitch + 16 * 4;
+  const auto *pixelB = static_cast<const u8 *>(mapB.data) + 16 * mapB.rowPitch + 16 * 4;
+  assert(pixelA[2] == 0xff && pixelA[0] == 0);
+  assert(pixelB[0] == 0xff && pixelB[2] == 0);
+  assert(method<Unmap>(context, 15)(context, textureA, 0) == ov::S_OK);
+  assert(method<Unmap>(context, 15)(context, textureB, 0) == ov::S_OK);
+
+  const ov::Vertex triangle[] = {vertex(-1, -1, 0, 0xff00ff00),
+                                 vertex(1, -1, 0, 0xff00ff00),
+                                 vertex(0, 1, 0, 0xff00ff00)};
+  A::BufferDesc bufferDesc{};
+  bufferDesc.byteWidth = sizeof(triangle);
+  bufferDesc.bindFlags = A::D3D11_BIND_VERTEX_BUFFER;
+  A::SubresourceData initial{triangle, 0, 0};
+  void *vertexBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &bufferDesc, &initial, &vertexBuffer) == ov::S_OK);
+  const u32 stride = sizeof(ov::Vertex);
+  void *buffers[] = {vertexBuffer};
+  assert(method<SetBuffers>(context, 18)(context, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
+  assert(method<Draw>(context, 13)(context, 3, 0) == A::DXGI_ERROR_UNSUPPORTED);
+
+  // Select only target B: Draw must affect B and leave target A unchanged.
+  void *oneTarget[] = {rtvB};
+  assert(method<SetTargets>(context, 33)(context, 1, oneTarget, nullptr) == ov::S_OK);
+  assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
+  mapA = {};
+  mapB = {};
+  assert(method<Map>(context, 14)(context, textureA, 0, A::D3D11_MAP_READ, 0, &mapA) == ov::S_OK);
+  assert(method<Map>(context, 14)(context, textureB, 0, A::D3D11_MAP_READ, 0, &mapB) == ov::S_OK);
+  pixelA = static_cast<const u8 *>(mapA.data) + 16 * mapA.rowPitch + 16 * 4;
+  pixelB = static_cast<const u8 *>(mapB.data) + 16 * mapB.rowPitch + 16 * 4;
+  assert(pixelA[2] == 0xff && pixelA[0] == 0);
+  assert(pixelB[1] > 200 && pixelB[0] < 50 && pixelB[2] < 50);
+  assert(method<Unmap>(context, 15)(context, textureA, 0) == ov::S_OK);
+  assert(method<Unmap>(context, 15)(context, textureB, 0) == ov::S_OK);
+
+  method<ClearState>(context, 110)(context);
+  assert(method<Ref>(vertexBuffer, 2)(vertexBuffer) == 0);
+  assert(method<Ref>(rtvA, 2)(rtvA) == 0);
+  assert(method<Ref>(rtvB, 2)(rtvB) == 0);
+  assert(method<Ref>(textureA, 2)(textureA) == 0);
+  assert(method<Ref>(textureB, 2)(textureB) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
+void testD3D11ResizeBuffersLifetime() {
+  useProductionBackend();
+  A::SwapChainDesc desc{};
+  desc.bufferDesc.width = 64;
+  desc.bufferDesc.height = 48;
+  desc.bufferDesc.format = A::DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.bufferUsage = A::DXGI_USAGE_RENDER_TARGET_OUTPUT;
+  desc.bufferCount = 1;
+  desc.sampleDesc.count = 1;
+  desc.windowed = 1;
+  const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
+  void *swap = nullptr;
+  void *device = nullptr;
+  void *context = nullptr;
+  u32 level = 0;
+  assert(ov::D3D11CreateDeviceAndSwapChain(nullptr, A::D3D_DRIVER_TYPE_SOFTWARE, nullptr, 0,
+                                           levels, 1, A::D3D11_SDK_VERSION, &desc, &swap,
+                                           &device, &level, &context) == ov::S_OK);
+  using ResizeBuffers = ov::HRESULT (*)(void *, u32, u32, u32, u32, u32);
+  auto resize = method<ResizeBuffers>(swap, 13);
+  assert(resize(swap, 1, 32, 24, 0, 0x2) == A::DXGI_ERROR_UNSUPPORTED);
+  assert(resize(swap, 1, 9000, 24, 0, 0) == ov::E_INVALIDARG);
+
+  void *back = nullptr;
+  assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &back) == ov::S_OK);
+  void *rtv = nullptr;
+  assert(method<CreateView>(device, 9)(device, back, nullptr, &rtv) == ov::S_OK);
+  void *targets[] = {rtv};
+  assert(method<SetTargets>(context, 33)(context, 1, targets, nullptr) == ov::S_OK);
+  assert(resize(swap, 1, 32, 24, 0, 0) == A::DXGI_ERROR_INVALID_CALL);
+
+  method<ClearState>(context, 110)(context);
+  assert(method<Ref>(rtv, 2)(rtv) == 0);
+  assert(method<Ref>(back, 2)(back) == 1);
+  assert(resize(swap, 1, 32, 24, 0, 0) == ov::S_OK);
+
+  A::SwapChainDesc resized{};
+  assert(method<ov::HRESULT (*)(void *, A::SwapChainDesc *)>(swap, 12)(swap, &resized) == ov::S_OK);
+  assert(resized.bufferDesc.width == 32 && resized.bufferDesc.height == 24);
+  void *resizedBack = nullptr;
+  assert(method<SwapGetBuffer>(swap, 9)(swap, 0, A::IID_ID3D11Texture2D, &resizedBack) == ov::S_OK);
+  A::Texture2DDesc textureDesc{};
+  assert(method<TextureDescFn>(resizedBack, 10)(resizedBack, &textureDesc) == ov::S_OK);
+  assert(textureDesc.width == 32 && textureDesc.height == 24);
+  assert(method<SwapPresent>(swap, 8)(swap, 0, 0) == ov::S_OK);
+
+  assert(method<Ref>(resizedBack, 2)(resizedBack) == 1);
+  assert(method<Ref>(swap, 2)(swap) == 0);
+  assert(method<Ref>(context, 2)(context) == 0);
+  assert(method<Ref>(device, 2)(device) == 0);
+}
+
 void testSoftwareDriverTypeSelection() {
   useProductionBackend();
   const u32 levels[] = {A::D3D_FEATURE_LEVEL_11_0};
@@ -1677,5 +1813,11 @@ int main() {
   std::fprintf(stderr, "START testProductionFactorySelection\n");
   testProductionFactorySelection();
   std::fprintf(stderr, "DONE testProductionFactorySelection\n");
+  std::fprintf(stderr, "START testD3D11RenderTargetSelectionAndMrtLimit\n");
+  testD3D11RenderTargetSelectionAndMrtLimit();
+  std::fprintf(stderr, "DONE testD3D11RenderTargetSelectionAndMrtLimit\n");
+  std::fprintf(stderr, "START testD3D11ResizeBuffersLifetime\n");
+  testD3D11ResizeBuffersLifetime();
+  std::fprintf(stderr, "DONE testD3D11ResizeBuffersLifetime\n");
   return 0;
 }
