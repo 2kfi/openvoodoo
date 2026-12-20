@@ -1090,6 +1090,9 @@ void testInjectedVulkanPresentPath() {
   assert(g_fake->lastPresentedTarget != 0);
   assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1164,6 +1167,9 @@ void testSoftwareFallbackPixels() {
 
   assert(method<Ref>(vb, 2)(vb) == 0);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1208,6 +1214,9 @@ void testSoftwarePresentPathWithFake() {
   assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1310,6 +1319,9 @@ void testRealBackendFallback() {
 
   assert(method<Ref>(vb, 2)(vb) == 0);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1355,6 +1367,9 @@ void testInitializeFailureFallback() {
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
 
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
@@ -1478,6 +1493,9 @@ void testD3D11ResizeBuffersLifetime() {
 
   method<ClearState>(context, 110)(context);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(resize(swap, 1, 32, 24, 0, 0) == ov::S_OK);
 
@@ -1612,6 +1630,9 @@ void testProductionFactorySelection() {
 
   assert(method<Ref>(vb, 2)(vb) == 0);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
+  // Do not let the immediate context's RTV binding keep the swapchain
+  // backbuffer alive after the application releases its view.
+  assert(method<SetTargets>(context, 33)(context, 0, nullptr, nullptr) == ov::S_OK);
   assert(method<Ref>(back, 2)(back) == 1);
   assert(method<Ref>(swap, 2)(swap) == 0);
   assert(method<Ref>(context, 2)(context) == 0);
