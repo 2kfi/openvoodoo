@@ -72,6 +72,7 @@ struct AppState {
   bool statusIsError = false;
   bool statusTooltipRegistered = false;
   bool dirty = false;
+  bool updatingControls = false;
   HBRUSH backgroundBrush = nullptr;
   HBRUSH fieldBrush = nullptr;
   bool highContrast = false;
@@ -1170,7 +1171,10 @@ void loadConfigFile(HWND window, AppState &state) {
           : L"Loaded with " + std::to_wstring(warnings.size()) + L" warning(s): " +
                 state.notices.front();
   setStatus(window, state, loadedStatus, !warnings.empty());
+  state.updatingControls = true;
   writeControls(state);
+  state.updatingControls = false;
+  state.dirty = false;
   refreshSystemColors(window, state);
   layoutControls(window, state);
 }
@@ -1195,7 +1199,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     refreshSystemColors(window, *state);
     populateBindings(*state);
     createControls(window, *state);
+    state->updatingControls = true;
     writeControls(*state);
+    state->updatingControls = false;
+    state->dirty = false;
     layoutControls(window, *state);
     setStatus(window, *state, L"Ready");
     return 0;
@@ -1213,6 +1220,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     if (state == nullptr)
       break;
     const int command = LOWORD(wParam);
+    if (state->updatingControls &&
+        (HIWORD(wParam) == CBN_SELCHANGE || HIWORD(wParam) == EN_CHANGE ||
+         HIWORD(wParam) == CBN_EDITCHANGE || HIWORD(wParam) == BN_CLICKED))
+      return 0;
     if (command == kIdNextTab || command == kIdPrevTab) {
       const int step = command == kIdNextTab ? 1 : kTabCount - 1;
       setActiveTab(window, *state, (state->activeTab + step) % kTabCount);
