@@ -762,18 +762,21 @@ void layoutControls(HWND window, AppState &state) {
       SetWindowPos(binding.control, nullptr, controlX, y,
                    controlWidth, controlHeight, SWP_NOZORDER | SWP_NOACTIVATE);
     } else {
+      const bool generalMisc = state.activeTab == 0 && binding.group == 3;
       const int rowStep = state.activeTab == 0 && binding.group == 0
                               ? scale(48, state.dpi)
-                              : scale(state.activeTab == 0 && binding.group == 3 ? 34 : 36,
-                                      state.dpi);
-      const int y = group.top + scale(26, state.dpi) + binding.row * rowStep;
+                              : scale(generalMisc ? 35 : 36, state.dpi);
+      const int topPadding = generalMisc ? scale(24, state.dpi) : scale(26, state.dpi);
+      const int labelHeight = generalMisc ? scale(13, state.dpi) : scale(14, state.dpi);
+      const int controlOffset = generalMisc ? scale(13, state.dpi) : scale(14, state.dpi);
+      const int y = group.top + topPadding + binding.row * rowStep;
       SetWindowPos(binding.labelWindow, nullptr, x, y,
-                   fieldWidth, scale(14, state.dpi), SWP_NOZORDER | SWP_NOACTIVATE);
+                   fieldWidth, labelHeight, SWP_NOZORDER | SWP_NOACTIVATE);
       const int controlHeight =
           binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool
               ? scale(126, state.dpi)
               : scale(20, state.dpi);
-      SetWindowPos(binding.control, nullptr, x, y + scale(14, state.dpi),
+      SetWindowPos(binding.control, nullptr, x, y + controlOffset,
                    fieldWidth, controlHeight, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     ShowWindow(binding.labelWindow, visible);
