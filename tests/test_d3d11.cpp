@@ -1464,7 +1464,7 @@ void testD3D11RenderTargetSelectionAndMrtLimit() {
   const u32 drawIndices[] = {1, 2, 3};
   A::BufferDesc indexDesc{};
   indexDesc.byteWidth = sizeof(drawIndices);
-  indexDesc.bindFlags = 0x2; // D3D11_BIND_INDEX_BUFFER
+  indexDesc.bindFlags = A::D3D11_BIND_INDEX_BUFFER;
   A::SubresourceData indexInitial{drawIndices, 0, 0};
   void *indexBuffer = nullptr;
   assert(method<CreateBuffer>(device, 3)(device, &indexDesc, &indexInitial, &indexBuffer) == ov::S_OK);
