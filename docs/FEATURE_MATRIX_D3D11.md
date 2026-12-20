@@ -117,7 +117,7 @@ state-specific IIDs, `ID3D11InputLayout`, `ID3D11VertexShader`,
 | Context | 46-47, 49, 51-52, 54-58 | Copies, structure counts, UAV clears, mip generation, resource LOD, resolve, command lists. |
 | Context | 59-82, 84-94, 97-109 | Shader-stage setters/getters other than PS/VS shaders, PS resources/samplers, topology and viewport/scissor getters. |
 | Context | 114 | `FinishCommandList`; deferred execution is unsupported. |
-| Swapchain | 6, 10-11, 13-17 | Parent, fullscreen state, resize, output, frame statistics and present count. |
+| Swapchain | 6, 10-11, 14-17 | Parent, fullscreen state, output, frame statistics and present count. |
 | Resource | 8-9 | Eviction priority. |
 | View | 8 | View `GetDesc`. |
 | State object | 7 | State `GetDesc` (kept as a stub because the existing core ABI test asserts `E_NOTIMPL`). |
