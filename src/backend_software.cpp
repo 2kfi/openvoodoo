@@ -156,6 +156,7 @@ public:
 #endif
     result.depthBuffer = true;
     result.textureSampling = true;
+    result.renderTargets = true;
     result.readback = true;
     const size_t maxByAllocation =
         std::numeric_limits<size_t>::max() / bytesPerPixel(PixelFormat::ARGB8888);
@@ -385,13 +386,10 @@ public:
       return status;
     if (!targets || targetCount == 0)
       return Status::InvalidArgument;
-    for (size_t i = 0; i < targetCount; ++i) {
-      status = drawRenderTarget(targets[i], primitive, vertices, count, vertexBuffer,
-                                indices, indexCount);
-      if (status != Status::Ok)
-        return status;
-    }
-    return Status::Ok;
+    if (targetCount != 1)
+      return Status::Unsupported;
+    return drawRenderTarget(targets[0], primitive, vertices, count, vertexBuffer, indices,
+                            indexCount);
   }
 
   Surface *renderTargetSurface(u64 target) override {
