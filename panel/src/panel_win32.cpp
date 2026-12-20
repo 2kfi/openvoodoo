@@ -379,6 +379,9 @@ void populateBindings(AppState &state) {
   addBool(state, 2, L"D3D12 CPU heaps", &s.d3d12CpuDescriptorHeaps,
           L"Descriptor heaps are CPU token heaps; no GPU-visible descriptors.", 0);
   setRow(8);
+  addChoice(state, 2, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
+            L"Recorded preference; no scanout or present-timing validation is performed.", 0);
+  setRow(9);
 
   addStatic(state, 2, L"VRAM",
             L"No hardware VRAM; CPU-backed software surfaces", 1);
@@ -389,9 +392,6 @@ void populateBindings(AppState &state) {
   addChoice(state, 2, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
             L"Profile preference only; this UI does not change a display mode.", 1);
   setRow(3);
-  addChoice(state, 2, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
-            L"Recorded preference; no scanout or present-timing validation is performed.", 1);
-  setRow(8);
   addNumber(state, 2, L"MSAA samples", &s.msaa, 0, 4,
             L"Recorded only; the shims do not perform hardware multisampling.", 1);
   setRow(7);
@@ -849,8 +849,8 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
     const int middleTop = top + scale(81, state.dpi);
     const int middleBottom = top + scale(181, state.dpi);
     const int lowerTop = top + scale(188, state.dpi);
-    const int lowerBottom = top + scale(261, state.dpi);
-    const int miscTop = top + scale(268, state.dpi);
+    const int lowerBottom = top + scale(281, state.dpi);
+    const int miscTop = top + scale(288, state.dpi);
     groups[0] = {{margin, top, width - margin, videoBottom}, L"Videocard"};
     groups[1] = {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"};
     groups[2] = {{rightX, middleTop, width - margin, middleBottom}, L"Resolution"};
