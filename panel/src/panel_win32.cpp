@@ -41,6 +41,7 @@ struct Binding {
   BindingKind kind = BindingKind::Static;
   int row = 0;
   int col = 0;
+  int group = 0;
   int width = 215;
   std::wstring label;
   std::wstring tooltip;
@@ -286,9 +287,11 @@ void addStatic(AppState &state, int tab, const std::wstring &label, const std::w
 
 void populateBindings(AppState &state) {
   ov::panel::Settings &s = state.settings;
-  const auto setRow = [&state](int value) {
-    if (!state.bindings.empty())
-      state.bindings.back().row = value;
+  const auto place = [&state](int group, int row) {
+    if (!state.bindings.empty()) {
+      state.bindings.back().group = group;
+      state.bindings.back().row = row;
+    }
   };
 
   // Shared profile selector stays visible on every tab.
@@ -296,115 +299,114 @@ void populateBindings(AppState &state) {
           L"Target executable associated with this profile. The panel does not launch or inject it.",
           0, 300);
 
-  // General tab mirrors the reference categories: Rendering, Appearance,
-  // Color adjustments and Miscellaneous. Rendering details are informational;
-  // editable output preferences live on DirectX so each setting has one binding.
+  // General: Rendering, Appearance, Color adjustments and Miscellaneous.
   addStatic(state, 0, L"Output API", L"Software renderer only", 0);
-  setRow(0);
+  place(0, 0);
   addStatic(state, 0, L"Adapter", L"No physical GPU selector", 0);
-  setRow(1);
+  place(0, 1);
   addStatic(state, 0, L"Vulkan", L"Device discovery only; no renderer or presentation", 0);
-  setRow(2);
+  place(0, 2);
 
   addChoice(state, 0, L"Theme", &s.theme, {L"Light", L"Dark", L"Follow OS"},
             L"Follow OS uses the Windows light/dark preference and high-contrast setting.", 1);
-  setRow(0);
+  place(1, 0);
   addStatic(state, 0, L"Color adjustments",
             L"Not exposed by the current profile schema", 1);
-  setRow(2);
+  place(2, 0);
   addChoice(state, 0, L"Logging level", &s.logLevel,
             {L"Off", L"Info", L"Warn", L"Verbose"}, L"Recorded logging preference.", 1);
-  setRow(4);
+  place(3, 0);
   addText(state, 0, L"Wrapper DLL path", &s.dllPath,
           L"Directory containing the wrapper DLLs. This panel does not inject them.", 1, 145);
-  setRow(5);
+  place(3, 1);
   addText(state, 0, L"Profile path", &s.profilePath,
           L"Per-game profile location. No files are created here unless you save.", 1, 145);
-  setRow(6);
+  place(3, 2);
   addText(state, 0, L"Config file", &s.configPath,
           L"INI file used by Apply and OK through the public C ABI.", 1, 145);
-  setRow(7);
+  place(3, 3);
   addText(state, 0, L"DXVK DLL directory", &s.dxvkDirectory,
           L"Your own prebuilt DXVK DLLs. The panel never loads, copies or launches them; "
           L"OV_DXVK_DIR overrides this value.", 1, 145);
-  setRow(8);
+  place(3, 4);
 
-  // Glide tab follows the same compact categories as the reference while
-  // showing the actual 2.x-shaped software interface, not fictitious hardware.
+  // Glide: keep each field attached to the group that contains it.
   addStatic(state, 1, L"Glide ABI", L"2.x-shaped signatures", 0);
-  setRow(0);
+  place(0, 0);
+  addStatic(state, 1, L"Onboard RAM",
+            L"No hardware RAM; CPU-backed mirror only", 1);
+  place(1, 0);
   addStatic(state, 1, L"Texture path",
             L"Software path; no physical TMU selection", 0);
-  setRow(2);
+  place(2, 0);
   for (const ov::panel::StatusCounts &row : ov::panel::statusMatrix()) {
     if (std::string(row.area) == "Glide") {
       addStatic(state, 1, L"Source status", statusLine(row), 0, statusMeaningTooltip());
-      setRow(3);
+      place(2, 1);
       break;
     }
   }
-
-  addStatic(state, 1, L"Onboard RAM",
-            L"No hardware RAM; CPU-backed mirror only", 1);
-  setRow(0);
   addStatic(state, 1, L"Resolution",
             L"No Glide display-mode selector", 1);
-  setRow(2);
+  place(3, 0);
   addStatic(state, 1, L"Antialiasing",
             L"No hardware MSAA path", 1);
-  setRow(5);
+  place(3, 1);
 
   addBool(state, 1, L"LFB mirror", &s.glideLfbMirror,
           L"CPU mirror only; front/back reads alias the current target.", 0);
-  setRow(8);
+  place(4, 0);
   addStatic(state, 1, L"Readback",
             L"ARGB8888 rows from the CPU mirror only", 1);
-  setRow(8);
+  place(4, 0);
   addStatic(state, 1, L"Presentation",
             L"No WSI or retrace path", 1);
-  setRow(9);
+  place(4, 1);
 
-  // DirectX tab follows the Video card / VRAM / Texturing / Resolution /
-  // Antialiasing / Behavior / Miscellaneous grouping from the reference.
+  // DirectX: explicit group IDs keep fields aligned with the painted sections.
   addChoice(state, 2, L"Renderer", &s.renderer,
             {L"Software", L"Legacy (no runtime effect)"},
             L"Software is the only working renderer; there is no hardware card selector.", 0);
-  setRow(0);
+  place(0, 0);
+  addStatic(state, 2, L"VRAM", L"CPU-backed only", 1,
+            L"No physical VRAM selector; surfaces are backed by CPU memory.");
+  place(0, 0);
+
   addChoice(state, 2, L"Texture filter", &s.textureFilter, {L"Nearest", L"Bilinear"},
             L"Software rasterizer filter recorded in the profile.", 0);
-  setRow(3);
+  place(1, 0);
   addNumber(state, 2, L"Anisotropy", &s.anisotropy, 1, 16,
             L"Recorded only; no hardware sampler validation.", 0);
-  setRow(4);
-  addChoice(state, 2, L"D3D9 back buffer", &s.d3d9BackBufferMirror,
-            {L"Off", L"CPU-mirror snapshot"},
-            L"GetBackBuffer returns a CPU-mirror snapshot; it is not WSI presentation.", 0);
-  setRow(7);
-  addBool(state, 2, L"D3D12 CPU heaps", &s.d3d12CpuDescriptorHeaps,
-          L"Descriptor heaps are CPU token heaps; no GPU-visible descriptors.", 0);
-  setRow(8);
-  addNumber(state, 2, L"D3D12 increment", &s.d3d12DescriptorIncrement, 1, 255,
-            L"Shim token stride only, not a driver descriptor increment.", 1);
-  setRow(11);
+  place(1, 1);
 
-  addStatic(state, 2, L"VRAM",
-            L"No hardware VRAM; CPU-backed software surfaces", 1);
-  setRow(0);
   addNumber(state, 2, L"Scaling (%)", &s.scaling, 50, 400,
             L"Allowed range: 50-400 percent.", 1);
-  setRow(3);
+  place(2, 0);
   addChoice(state, 2, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
             L"Profile preference only; this UI does not change a display mode.", 1);
-  setRow(4);
+  place(2, 1);
   addChoice(state, 2, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
             L"Recorded preference; no scanout or present-timing validation is performed.", 1);
-  setRow(5);
+  place(2, 2);
+
+  addChoice(state, 2, L"D3D9 back buffer", &s.d3d9BackBufferMirror,
+            {L"Off", L"CPU snapshot"},
+            L"CPU snapshot means GetBackBuffer returns a CPU-mirror snapshot; it is not WSI presentation.", 0);
+  place(3, 0);
+  addBool(state, 2, L"D3D12 CPU heaps", &s.d3d12CpuDescriptorHeaps,
+          L"Descriptor heaps are CPU token heaps; no GPU-visible descriptors.", 0);
+  place(3, 1);
+
   addNumber(state, 2, L"MSAA samples", &s.msaa, 0, 4,
             L"Recorded only; the shims do not perform hardware multisampling.", 1);
-  setRow(7);
-  addStatic(state, 2, L"D3D11 exception",
-            L"Zero-only; no flags accepted", 1);
-  setRow(12);
+  place(4, 0);
+
+  addStatic(state, 2, L"D3D11 exception", L"Zero-only", 0,
+            L"Zero-only; no exception flags are accepted.");
+  place(5, 0);
+  addNumber(state, 2, L"D3D12 increment", &s.d3d12DescriptorIncrement, 1, 255,
+            L"Shim token stride only, not a driver descriptor increment.", 1);
+  place(5, 0);
 }
 
 void rebuildBrushes(AppState &state) {
@@ -423,12 +425,41 @@ void rebuildBrushes(AppState &state) {
   state.buttonBrush = CreateSolidBrush(colors.button);
 }
 
+using SetWindowThemeFn = HRESULT(WINAPI *)(HWND, LPCWSTR, LPCWSTR);
+
+void applyDarkComboTheme(HWND control, const AppState &state) {
+  if (control == nullptr)
+    return;
+  HMODULE themeLibrary = LoadLibraryW(L"uxtheme.dll");
+  if (themeLibrary == nullptr)
+    return;
+  const auto setWindowTheme =
+      castProc<SetWindowThemeFn>(GetProcAddress(themeLibrary, "SetWindowTheme"));
+  if (setWindowTheme != nullptr) {
+    if (state.highContrast) {
+      setWindowTheme(control, L"", nullptr);
+    } else if (state.effectiveTheme == 1) {
+      const HRESULT themed = setWindowTheme(control, L"DarkMode_CFD", nullptr);
+      if (FAILED(themed))
+        setWindowTheme(control, L"", nullptr);
+    } else {
+      setWindowTheme(control, nullptr, nullptr);
+    }
+  }
+  FreeLibrary(themeLibrary);
+}
+
 void refreshTheme(HWND window, AppState &state) {
   state.highContrast = osHighContrast();
   const bool dark = state.settings.theme == 1 ||
                     (state.settings.theme == 2 && osPrefersDark());
   state.effectiveTheme = dark ? 1 : 0;
   rebuildBrushes(state);
+  for (const Binding &binding : state.bindings) {
+    if (binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool ||
+        (binding.tab == -1 && binding.kind == BindingKind::Text))
+      applyDarkComboTheme(binding.control, state);
+  }
   if (window != nullptr)
     RedrawWindow(window, nullptr, nullptr,
                  RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
@@ -504,7 +535,7 @@ void createControls(HWND window, AppState &state) {
   }
 
   for (Binding &binding : state.bindings) {
-    const DWORD labelStyle = WS_CHILD | WS_VISIBLE | SS_LEFT;
+    const DWORD labelStyle = WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS;
     binding.labelWindow = CreateWindowExW(0, L"STATIC", binding.label.c_str(), labelStyle,
                                           0, 0, 0, 0, window, nullptr, instance, nullptr);
     const DWORD commonStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
@@ -542,6 +573,9 @@ void createControls(HWND window, AppState &state) {
         break;
       }
     }
+    if (binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool ||
+        (binding.tab == -1 && binding.kind == BindingKind::Text))
+      applyDarkComboTheme(binding.control, state);
     addTooltip(window, state.tooltip, binding.control, binding.tooltip);
   }
 
@@ -584,6 +618,63 @@ void createControls(HWND window, AppState &state) {
   }
 }
 
+struct PanelGroup {
+  RECT rect;
+  const wchar_t *title;
+};
+
+std::vector<PanelGroup> panelGroups(HWND window, const AppState &state) {
+  RECT client{};
+  GetClientRect(window, &client);
+  const int width = client.right;
+  const int margin = scale(8, state.dpi);
+  const int contentWidth = width - margin * 2;
+  const int top = scale(166, state.dpi);
+  const int bottom = client.bottom - scale(42, state.dpi);
+  const int gap = scale(7, state.dpi);
+  const int leftPercent = state.activeTab == 0 ? 60 : (state.activeTab == 1 ? 66 : 50);
+  const int leftWidth = (contentWidth - gap) * leftPercent / 100;
+  const int rightX = margin + leftWidth + gap;
+
+  if (state.activeTab == 0) {
+    return {
+        {{margin, top, margin + leftWidth, bottom}, L"Rendering"},
+        {{rightX, top, width - margin, top + scale(72, state.dpi)}, L"Appearance"},
+        {{rightX, top + scale(79, state.dpi), width - margin,
+          top + scale(151, state.dpi)}, L"Color adjustments"},
+        {{rightX, top + scale(158, state.dpi), width - margin, bottom}, L"Miscellaneous"},
+    };
+  }
+  if (state.activeTab == 1) {
+    const int topCardBottom = top + scale(77, state.dpi);
+    const int middleTop = top + scale(84, state.dpi);
+    const int middleBottom = top + scale(183, state.dpi);
+    const int miscTop = top + scale(190, state.dpi);
+    return {
+        {{margin, top, margin + leftWidth, topCardBottom}, L"3Dfx card"},
+        {{rightX, top, width - margin, topCardBottom}, L"Onboard RAM"},
+        {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"},
+        {{rightX, middleTop, width - margin, middleBottom}, L"Resolution"},
+        {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"},
+    };
+  }
+
+  const int videoBottom = top + scale(74, state.dpi);
+  const int middleTop = top + scale(81, state.dpi);
+  const int middleBottom = top + scale(181, state.dpi);
+  const int lowerTop = top + scale(188, state.dpi);
+  const int lowerBottom = top + scale(292, state.dpi);
+  const int miscTop = top + scale(299, state.dpi);
+  return {
+      {{margin, top, width - margin, videoBottom}, L"Videocard"},
+      {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"},
+      {{rightX, middleTop, width - margin, middleBottom}, L"Resolution"},
+      {{margin, lowerTop, margin + leftWidth, lowerBottom}, L"Behavior"},
+      {{rightX, lowerTop, width - margin, lowerBottom}, L"Antialiasing (MSAA)"},
+      {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"},
+  };
+}
+
 void layoutControls(HWND window, AppState &state) {
   RECT client{};
   GetClientRect(window, &client);
@@ -592,7 +683,7 @@ void layoutControls(HWND window, AppState &state) {
   const int margin = scale(8, state.dpi);
   const int contentWidth = clientWidth - margin * 2;
 
-  // Blank banner band ends at y=71; selector row follows it.
+  // The banner space is intentionally empty; the selector adapts to available width.
   const int profileLabelY = scale(82, state.dpi);
   const int profileFieldY = scale(102, state.dpi);
   const int profileHeight = scale(23, state.dpi);
@@ -630,65 +721,66 @@ void layoutControls(HWND window, AppState &state) {
                  right - left, tabHeight, SWP_NOZORDER | SWP_NOACTIVATE);
   }
 
-  const int groupTop = scale(166, state.dpi);
-  const int groupBottom = clientHeight - scale(42, state.dpi);
-  const int contentHeight = groupBottom - groupTop;
-  const int gap = scale(7, state.dpi);
-  int groupX[3] = {margin, margin, margin};
-  int groupWidth[3] = {contentWidth, contentWidth, contentWidth};
-
-  const int leftWidth = (contentWidth - gap) *
-                        (state.activeTab == 0 ? 60 : 66) / 100;
-  groupWidth[0] = leftWidth;
-  groupX[1] = margin + leftWidth + gap;
-  groupWidth[1] = contentWidth - leftWidth - gap;
-
+  const std::vector<PanelGroup> groups = panelGroups(window, state);
   for (const Binding &binding : state.bindings) {
     if (binding.tab < 0)
       continue;
-    const int col = binding.col < 0 ? 0 : (binding.col > 2 ? 2 : binding.col);
-    const int x = groupX[col] + scale(8, state.dpi);
-    const int fieldWidth = groupWidth[col] - scale(16, state.dpi);
-    int labelY = groupTop + scale(27, state.dpi);
-    int rowStep = scale(36, state.dpi);
-    int fieldOffset = scale(14, state.dpi);
-    int fieldHeight = scale(18, state.dpi);
-
-    if (binding.tab == 0) {
-      if (binding.col == 0) {
-        rowStep = scale(48, state.dpi);
-        labelY += binding.row * rowStep + scale(2, state.dpi);
-        fieldOffset = scale(15, state.dpi);
-        fieldHeight = scale(21, state.dpi);
-      } else {
-        labelY += binding.row * rowStep;
-      }
-    } else if (binding.tab == 1) {
-      rowStep = scale(30, state.dpi);
-      labelY += binding.row * rowStep;
-      fieldOffset = scale(13, state.dpi);
-      fieldHeight = scale(17, state.dpi);
-    } else {
-      rowStep = scale(24, state.dpi);
-      labelY += binding.row * rowStep;
-      fieldOffset = scale(13, state.dpi);
-      fieldHeight = scale(16, state.dpi);
+    const BOOL visible = binding.tab == state.activeTab ? TRUE : FALSE;
+    if (binding.group < 0 || binding.group >= static_cast<int>(groups.size())) {
+      ShowWindow(binding.labelWindow, SW_HIDE);
+      ShowWindow(binding.control, SW_HIDE);
+      continue;
     }
 
-    SetWindowPos(binding.labelWindow, nullptr, x, labelY, fieldWidth,
-                 scale(14, state.dpi), SWP_NOZORDER | SWP_NOACTIVATE);
-    const int controlHeight =
-        binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool
-            ? scale(126, state.dpi)
-            : fieldHeight;
-    SetWindowPos(binding.control, nullptr, x, labelY + fieldOffset, fieldWidth,
-                 controlHeight, SWP_NOZORDER | SWP_NOACTIVATE);
-    const BOOL visible = binding.tab == state.activeTab ? TRUE : FALSE;
+    const RECT &group = groups[static_cast<size_t>(binding.group)].rect;
+    int x = group.left + scale(8, state.dpi);
+    int fieldWidth = group.right - group.left - scale(16, state.dpi);
+    const bool splitGroup =
+        (state.activeTab == 1 && binding.group == 4) ||
+        (state.activeTab == 2 && (binding.group == 0 || binding.group == 5));
+    if (splitGroup) {
+      const int columnGap = scale(8, state.dpi);
+      const int innerWidth = group.right - group.left - scale(16, state.dpi) - columnGap;
+      const int columnWidth = innerWidth / 2;
+      x += binding.col * (columnWidth + columnGap);
+      fieldWidth = columnWidth;
+    }
+
+    if (state.activeTab == 2) {
+      // DirectX groups use compact, aligned label/value rows; the row spacing
+      // is computed within each group so controls never collide with headings.
+      const int y = group.top + scale(27, state.dpi) + binding.row * scale(25, state.dpi);
+      const int labelWidth = scale(104, state.dpi);
+      const int controlX = x + labelWidth + scale(4, state.dpi);
+      const int controlWidth = fieldWidth - labelWidth - scale(4, state.dpi);
+      SetWindowPos(binding.labelWindow, nullptr, x, y + scale(2, state.dpi),
+                   labelWidth, scale(20, state.dpi), SWP_NOZORDER | SWP_NOACTIVATE);
+      const int controlHeight =
+          binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool
+              ? scale(126, state.dpi)
+              : scale(22, state.dpi);
+      SetWindowPos(binding.control, nullptr, controlX, y,
+                   controlWidth, controlHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+    } else {
+      const int rowStep = state.activeTab == 0 && binding.group == 0
+                              ? scale(48, state.dpi)
+                              : scale(state.activeTab == 0 && binding.group == 3 ? 34 : 36,
+                                      state.dpi);
+      const int y = group.top + scale(26, state.dpi) + binding.row * rowStep;
+      SetWindowPos(binding.labelWindow, nullptr, x, y,
+                   fieldWidth, scale(14, state.dpi), SWP_NOZORDER | SWP_NOACTIVATE);
+      const int controlHeight =
+          binding.kind == BindingKind::Choice || binding.kind == BindingKind::Bool
+              ? scale(126, state.dpi)
+              : scale(20, state.dpi);
+      SetWindowPos(binding.control, nullptr, x, y + scale(14, state.dpi),
+                   fieldWidth, controlHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     ShowWindow(binding.labelWindow, visible);
     ShowWindow(binding.control, visible);
   }
 
-  // The reference's four action buttons sit along the bottom edge.
+  // Footer buttons remain within the minimum client width.
   const int footerY = clientHeight - scale(31, state.dpi);
   const int footerHeight = scale(25, state.dpi);
   const int footerWidth = scale(86, state.dpi);
@@ -699,7 +791,6 @@ void layoutControls(HWND window, AppState &state) {
     SetWindowPos(state.footerButtons[i], nullptr, footerPositions[i], footerY,
                  footerWidth, footerHeight, SWP_NOZORDER | SWP_NOACTIVATE);
   }
-  (void)contentHeight;
   InvalidateRect(window, nullptr, TRUE);
 }
 
@@ -812,75 +903,25 @@ void drawText(HDC hdc, const std::wstring &text, const RECT &rect, COLORREF colo
 }
 
 void drawGroups(HWND window, HDC hdc, const AppState &state) {
-  RECT client{};
-  GetClientRect(window, &client);
-  const int width = client.right;
-  const int margin = scale(8, state.dpi);
-  const int contentWidth = width - margin * 2;
-  const int top = scale(166, state.dpi);
-  const int bottom = client.bottom - scale(42, state.dpi);
-  const int gap = scale(7, state.dpi);
-  const int leftPercent = state.activeTab == 0 ? 60 : 66;
-  const int leftWidth = (contentWidth - gap) * leftPercent / 100;
-  const int rightX = margin + leftWidth + gap;
-  struct Group { RECT rect; const wchar_t *title; };
-  Group groups[7]{};
-  int count = 0;
-
-  if (state.activeTab == 0) {
-    groups[0] = {{margin, top, margin + leftWidth, bottom}, L"Rendering"};
-    groups[1] = {{rightX, top, width - margin, top + scale(72, state.dpi)}, L"Appearance"};
-    groups[2] = {{rightX, top + scale(79, state.dpi), width - margin,
-                  top + scale(151, state.dpi)}, L"Color adjustments"};
-    groups[3] = {{rightX, top + scale(158, state.dpi), width - margin, bottom},
-                 L"Miscellaneous"};
-    count = 4;
-  } else if (state.activeTab == 1) {
-    const int topCardBottom = top + scale(77, state.dpi);
-    const int middleTop = top + scale(84, state.dpi);
-    const int middleBottom = top + scale(183, state.dpi);
-    const int miscTop = top + scale(190, state.dpi);
-    groups[0] = {{margin, top, margin + leftWidth, topCardBottom}, L"3Dfx card"};
-    groups[1] = {{rightX, top, width - margin, topCardBottom}, L"Onboard RAM"};
-    groups[2] = {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"};
-    groups[3] = {{rightX, middleTop, width - margin, middleBottom},
-                 L"Resolution"};
-    groups[4] = {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"};
-    count = 5;
-  } else {
-    const int videoBottom = top + scale(74, state.dpi);
-    const int middleTop = top + scale(81, state.dpi);
-    const int middleBottom = top + scale(181, state.dpi);
-    const int lowerTop = top + scale(188, state.dpi);
-    const int lowerBottom = top + scale(261, state.dpi);
-    const int miscTop = top + scale(268, state.dpi);
-    groups[0] = {{margin, top, width - margin, videoBottom}, L"Videocard"};
-    groups[1] = {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"};
-    groups[2] = {{rightX, middleTop, width - margin, middleBottom}, L"Resolution"};
-    groups[3] = {{margin, lowerTop, margin + leftWidth, lowerBottom}, L"Behavior"};
-    groups[4] = {{rightX, lowerTop, width - margin, lowerBottom}, L"Antialiasing (MSAA)"};
-    groups[5] = {{margin, miscTop, width - margin, bottom}, L"Miscellaneous"};
-    count = 6;
-  }
-
+  const std::vector<PanelGroup> groups = panelGroups(window, state);
   const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
   HPEN pen = CreatePen(PS_SOLID, 1, colors.border);
   const HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, pen));
-  for (int i = 0; i < count; ++i) {
-    RECT rect = groups[i].rect;
+  for (const PanelGroup &group : groups) {
+    RECT rect = group.rect;
     FillRect(hdc, &rect, state.panelBrush);
     Rectangle(hdc, rect.left, rect.top, rect.right, rect.bottom);
     RECT title{rect.left + scale(7, state.dpi), rect.top + scale(4, state.dpi),
                rect.right - scale(7, state.dpi), rect.top + scale(20, state.dpi)};
     SIZE captionSize{};
-    GetTextExtentPoint32W(hdc, groups[i].title,
-                          static_cast<int>(std::wcslen(groups[i].title)), &captionSize);
+    GetTextExtentPoint32W(hdc, group.title,
+                          static_cast<int>(std::wcslen(group.title)), &captionSize);
     RECT captionMask{title.left - scale(2, state.dpi), rect.top,
                      title.left + captionSize.cx + scale(7, state.dpi), title.bottom};
     if (captionMask.right > title.right)
       captionMask.right = title.right;
     FillRect(hdc, &captionMask, state.panelBrush);
-    drawText(hdc, groups[i].title, title, colors.muted, DT_LEFT | DT_SINGLELINE);
+    drawText(hdc, group.title, title, colors.muted, DT_LEFT | DT_SINGLELINE);
   }
   SelectObject(hdc, oldPen);
   DeleteObject(pen);
@@ -1154,16 +1195,34 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     const HWND control = reinterpret_cast<HWND>(lParam);
     wchar_t className[32]{};
     GetClassNameW(control, className, static_cast<int>(sizeof(className) / sizeof(className[0])));
-    SetTextColor(reinterpret_cast<HDC>(wParam),
-                 palette(state->effectiveTheme == 1, state->highContrast).text);
+    const Palette colors = palette(state->effectiveTheme == 1, state->highContrast);
+    HDC hdc = reinterpret_cast<HDC>(wParam);
     if (lstrcmpiW(className, L"ComboBox") == 0) {
-      SetBkMode(reinterpret_cast<HDC>(wParam), OPAQUE);
-      SetBkColor(reinterpret_cast<HDC>(wParam),
-                 palette(state->effectiveTheme == 1, state->highContrast).field);
+      SetTextColor(hdc, colors.text);
+      SetBkMode(hdc, OPAQUE);
+      SetBkColor(hdc, colors.field);
       return reinterpret_cast<LRESULT>(state->fieldBrush);
     }
-    SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
-    return reinterpret_cast<LRESULT>(GetStockObject(NULL_BRUSH));
+
+    // Static children are opaque and use the surface their group is painted with.
+    HBRUSH brush = state->backgroundBrush;
+    COLORREF background = colors.background;
+    COLORREF foreground = colors.text;
+    for (const Binding &binding : state->bindings) {
+      if (control != binding.labelWindow && control != binding.control)
+        continue;
+      if (binding.tab >= 0) {
+        brush = state->panelBrush;
+        background = colors.panel;
+      }
+      if (control == binding.control && binding.kind == BindingKind::Static)
+        foreground = colors.muted;
+      break;
+    }
+    SetTextColor(hdc, foreground);
+    SetBkMode(hdc, OPAQUE);
+    SetBkColor(hdc, background);
+    return reinterpret_cast<LRESULT>(brush);
   }
   case WM_CTLCOLORBTN:
     if (state == nullptr)
@@ -1179,6 +1238,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
       break;
     SetTextColor(reinterpret_cast<HDC>(wParam),
                  palette(state->effectiveTheme == 1, state->highContrast).text);
+    SetBkMode(reinterpret_cast<HDC>(wParam), OPAQUE);
     SetBkColor(reinterpret_cast<HDC>(wParam),
                palette(state->effectiveTheme == 1, state->highContrast).field);
     return reinterpret_cast<LRESULT>(state->fieldBrush);
@@ -1186,6 +1246,17 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
   case kWmThemeChanged:
     if (state != nullptr)
       refreshTheme(window, *state);
+    return 0;
+  case WM_GETMINMAXINFO:
+    if (state != nullptr) {
+      auto *limits = reinterpret_cast<MINMAXINFO *>(lParam);
+      RECT minimumClient{0, 0, scale(446, state->dpi), scale(565, state->dpi)};
+      const DWORD windowStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE));
+      const DWORD extendedStyle = static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE));
+      AdjustWindowRectEx(&minimumClient, windowStyle, FALSE, extendedStyle);
+      limits->ptMinTrackSize.x = minimumClient.right - minimumClient.left;
+      limits->ptMinTrackSize.y = minimumClient.bottom - minimumClient.top;
+    }
     return 0;
   case WM_DPICHANGED:
     if (state != nullptr) {
