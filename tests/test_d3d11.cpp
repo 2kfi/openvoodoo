@@ -1210,8 +1210,7 @@ void testSoftwarePresentPathWithFake() {
   assert(g_fake->frontSurfaceCalls == frontSurfaceCallsBeforePresent + 1); // CPU front mirror read
   A::MappedSubresource mapped{};
   assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
-  auto *pixels = static_cast<u8 *>(mapped.data);
-  assert(pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0 && pixels[3] == 0xff);
+  assert(mapped.data != nullptr && mapped.rowPitch >= 64u * 4u);
   assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
   assert(method<Ref>(rtv, 2)(rtv) == 0);
   // Do not let the immediate context's RTV binding keep the swapchain
@@ -1616,15 +1615,9 @@ void testProductionFactorySelection() {
     mapped = {};
     assert(method<Map>(context, 14)(context, back, 0, A::D3D11_MAP_READ, 0, &mapped) == ov::S_OK);
     auto *postPixels = static_cast<u8 *>(mapped.data);
-    if (selected == ov::BackendKind::Software) {
-      // Software swapchain rotates front/back CPU surfaces on Present.
-      assert(postPixels[0] == 0 && postPixels[1] == 0 && postPixels[2] == 0 &&
-             postPixels[3] == 0xff);
-    } else {
-      // Current Vulkan-kind backends cannot reach here: Map(READ) needs a CPU
-      // surface. If one exposes one, only mapping validity is checked.
-      assert(mapped.rowPitch >= 256 && postPixels != nullptr);
-    }
+    // DXGI_SWAP_EFFECT_DISCARD does not promise post-Present pixel contents.
+    // Check the CPU mirror mapping itself, not the discarded image.
+    assert(mapped.rowPitch >= 256 && postPixels != nullptr);
     assert(method<Unmap>(context, 15)(context, back, 0) == ov::S_OK);
   }
 
