@@ -643,6 +643,125 @@ static void test_resource_lifecycle_and_state() {
   std::printf("ok lifecycle/state\n");
 }
 
+static void test_offscreen_render_target_selection() {
+  using namespace ov;
+  using namespace ov::abi10;
+  void *device = nullptr;
+  assert(D3D10CreateDevice(nullptr, 1, nullptr, 0, D3D10_SDK_VERSION, &device) == S_OK);
+
+  D3D10_TEXTURE2D_DESC textureDesc{};
+  textureDesc.width = 16;
+  textureDesc.height = 16;
+  textureDesc.mipLevels = 1;
+  textureDesc.arraySize = 1;
+  textureDesc.format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  textureDesc.sampleDesc = {1, 0};
+  textureDesc.usage = D3D10_USAGE_DEFAULT;
+  textureDesc.bindFlags = 0x20; // D3D10_BIND_RENDER_TARGET
+  using CreateTexture = HRESULT(OV_STDCALL *)(void *, const D3D10_TEXTURE2D_DESC *,
+                                               const D3D10_SUBRESOURCE_DATA *, void **);
+  void *textureA = nullptr;
+  void *textureB = nullptr;
+  assert(m<CreateTexture>(device, 73)(device, &textureDesc, nullptr, &textureA) == S_OK);
+  assert(m<CreateTexture>(device, 73)(device, &textureDesc, nullptr, &textureB) == S_OK);
+
+  using CreateView = HRESULT(OV_STDCALL *)(void *, void *, void *, void **);
+  void *rtvA = nullptr;
+  void *rtvB = nullptr;
+  assert(m<CreateView>(device, 76)(device, textureA, nullptr, &rtvA) == S_OK);
+  assert(m<CreateView>(device, 76)(device, textureB, nullptr, &rtvB) == S_OK);
+
+  D3D10_VIEWPORT viewport{0, 0, 16, 16, 0.0f, 1.0f};
+  m<void(OV_STDCALL *)(void *, UINT, const D3D10_VIEWPORT *)>(device, 30)(
+      device, 1, &viewport);
+  using OMSetTargets = void(OV_STDCALL *)(void *, UINT, void *const *, void *);
+  using Clear = void(OV_STDCALL *)(void *, void *, const float *);
+  using MapTexture = HRESULT(OV_STDCALL *)(void *, UINT, UINT, UINT, void *);
+  using UnmapTexture = void(OV_STDCALL *)(void *, UINT);
+  const float red[4] = {1, 0, 0, 1};
+  const float blue[4] = {0, 0, 1, 1};
+
+  void *targetA[] = {rtvA};
+  m<OMSetTargets>(device, 24)(device, 1, targetA, nullptr);
+  m<Clear>(device, 35)(device, rtvA, red);
+  m<Clear>(device, 35)(device, rtvB, blue);
+
+  auto pixelAtCenter = [&](void *texture, u8 *rgba) {
+    D3D10_MAPPED_TEXTURE2D mapped{};
+    assert(m<MapTexture>(texture, 10)(texture, 0, 1, 0, &mapped) == S_OK);
+    const u8 *pixel = static_cast<const u8 *>(mapped.data) +
+                      8 * mapped.rowPitch + 8 * 4;
+    std::memcpy(rgba, pixel, 4);
+    m<UnmapTexture>(texture, 11)(texture, 0);
+  };
+  u8 a[4]{};
+  u8 b[4]{};
+  pixelAtCenter(textureA, a);
+  pixelAtCenter(textureB, b);
+  assert(a[2] == 0xff && a[0] == 0); // A is red in BGRA memory.
+  assert(b[0] == 0xff && b[2] == 0); // B is blue in BGRA memory.
+
+  BackendVertex triangle[3]{};
+  triangle[0].position = {-1, -1, 0, 1};
+  triangle[1].position = {3, -1, 0, 1};
+  triangle[2].position = {-1, 3, 0, 1};
+  for (auto &vertex : triangle)
+    vertex.diffuse = Color{0, 255, 0, 255};
+  D3D10_BUFFER_DESC bufferDesc{};
+  bufferDesc.byteWidth = sizeof(triangle);
+  bufferDesc.usage = D3D10_USAGE_DEFAULT;
+  D3D10_SUBRESOURCE_DATA initial{};
+  initial.sysMem = triangle;
+  initial.sysMemPitch = sizeof(triangle);
+  void *vertexBuffer = nullptr;
+  assert(m<HRESULT(OV_STDCALL *)(void *, const D3D10_BUFFER_DESC *,
+                                  const D3D10_SUBRESOURCE_DATA *, void **)>(device, 71)(
+             device, &bufferDesc, &initial, &vertexBuffer) == S_OK);
+  void *buffers[] = {vertexBuffer};
+  UINT stride = sizeof(BackendVertex);
+  UINT offset = 0;
+  m<void(OV_STDCALL *)(void *, UINT, UINT, void *const *, const UINT *, const UINT *)>(
+      device, 12)(device, 0, 1, buffers, &stride, &offset);
+  m<void(OV_STDCALL *)(void *, UINT)>(device, 18)(device, 4); // TRIANGLELIST
+  using Draw = void(OV_STDCALL *)(void *, UINT, UINT);
+  m<Draw>(device, 9)(device, 3, 0);
+  pixelAtCenter(textureA, a);
+  pixelAtCenter(textureB, b);
+  assert(a[1] > 200 && a[0] < 50 && a[2] < 50); // Bound target A receives draw.
+  assert(b[0] == 0xff && b[2] == 0);           // Unbound target B stays blue.
+
+  void *targetB[] = {rtvB};
+  m<OMSetTargets>(device, 24)(device, 1, targetB, nullptr);
+  m<Draw>(device, 9)(device, 3, 0);
+  pixelAtCenter(textureA, a);
+  pixelAtCenter(textureB, b);
+  assert(a[1] > 200 && a[0] < 50 && a[2] < 50); // Target A is unchanged.
+  assert(b[1] > 200 && b[0] < 50 && b[2] < 50); // Bound target B receives draw.
+
+  // With multiple distinct RTVs bound, shader outputs are unavailable; do not
+  // silently draw only to RTV[0].
+  void *bothTargets[] = {rtvA, rtvB};
+  m<OMSetTargets>(device, 24)(device, 2, bothTargets, nullptr);
+  m<Clear>(device, 35)(device, rtvA, red);
+  m<Clear>(device, 35)(device, rtvB, blue);
+  m<Draw>(device, 9)(device, 3, 0);
+  pixelAtCenter(textureA, a);
+  pixelAtCenter(textureB, b);
+  assert(a[2] == 0xff && a[1] == 0);
+  assert(b[0] == 0xff && b[1] == 0);
+
+  m<void(OV_STDCALL *)(void *)>(device, 69)(device);
+  auto release = [](void *object) {
+    m<ULONG(OV_STDCALL *)(void *)>(object, 2)(object);
+  };
+  release(vertexBuffer);
+  release(rtvA);
+  release(rtvB);
+  release(textureA);
+  release(textureB);
+  release(device);
+}
+
 static void test_draw_present_path() {
   using namespace ov;
   using namespace ov::abi10;
@@ -1283,6 +1402,7 @@ int main() {
   test_resource_lifecycle_and_state();
   test_private_data();
   test_device_lifetime_before_children();
+  test_offscreen_render_target_selection();
   test_draw_present_path();
   test_injected_present_mirror_pixels();
   test_injected_vulkan_mirror_pixels();
