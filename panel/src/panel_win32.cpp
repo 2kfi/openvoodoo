@@ -986,6 +986,28 @@ void drawBanner(HDC hdc, const RECT &client, const AppState &state) {
   if (width <= 0 || height <= 0)
     return;
 
+  const Palette colors = palette(false, state.highContrast);
+  const std::wstring wordmark = L"OpenVoodoo";
+  if (state.highContrast) {
+    FillRect(hdc, &banner, state.backgroundBrush);
+    HPEN border = CreatePen(PS_SOLID, 1, colors.border);
+    const HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, border));
+    const HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, banner.left, banner.top, banner.right, banner.bottom);
+    SelectObject(hdc, oldBrush);
+    SelectObject(hdc, oldPen);
+    DeleteObject(border);
+    HFONT font = CreateFontW(scale(35, state.dpi), 0, 0, 0, FW_BOLD, FALSE, FALSE,
+                             FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    const HFONT oldFont = static_cast<HFONT>(SelectObject(hdc, font));
+    drawText(hdc, wordmark, banner, colors.text, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(hdc, oldFont);
+    DeleteObject(font);
+    return;
+  }
+
   // Warm amber/orange gradient and restrained geometric texture: an original
   // OpenVoodoo header that follows the reference's proportions without copying
   // dgVoodoo's logo or artwork.
@@ -1014,7 +1036,6 @@ void drawBanner(HDC hdc, const RECT &client, const AppState &state) {
     DeleteObject(pen);
   }
 
-  const std::wstring wordmark = L"OpenVoodoo";
   HFONT font = CreateFontW(scale(35, state.dpi), 0, 0, 0, FW_BOLD, FALSE, FALSE,
                            FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -1043,7 +1064,8 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
     RECT mask{title.left - scale(2, state.dpi), rect.top - scale(1, state.dpi),
               title.left + extent.cx + scale(7, state.dpi), title.bottom};
     FillRect(hdc, &mask, state.backgroundBrush);
-    drawText(hdc, group.title, title, RGB(0, 0, 0), DT_LEFT | DT_SINGLELINE);
+    const Palette colors = palette(false, state.highContrast);
+    drawText(hdc, group.title, title, colors.text, DT_LEFT | DT_SINGLELINE);
   }
 }
 
@@ -1064,7 +1086,8 @@ void paint(HWND window, AppState &state) {
   RECT title{margin + scale(7, state.dpi), scale(74, state.dpi),
              margin + scale(205, state.dpi), scale(91, state.dpi)};
   FillRect(hdc, &title, state.backgroundBrush);
-  drawText(hdc, profileTitle, title, RGB(0, 0, 0), DT_LEFT | DT_SINGLELINE);
+  const Palette colors = palette(false, state.highContrast);
+  drawText(hdc, profileTitle, title, colors.text, DT_LEFT | DT_SINGLELINE);
 
   drawGroups(window, hdc, state);
   EndPaint(window, &paintInfo);
