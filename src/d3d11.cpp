@@ -1826,15 +1826,6 @@ HRESULT OV_STDCALL swapPresent(void *face, u32 syncInterval, u32 flags) {
   SwapChainObject *swap = asSwapChain(face);
   if (!swap->device || !swap->device->backend)
     return E_FAIL;
-  if (swap->device->localBackend) {
-    Surface *target = swap->device->backend->frontSurface();
-    if (!target || !swap->front)
-      return E_FAIL;
-    std::swap(*target, *swap->front);
-    return S_OK;
-  }
-  // The selected backend always presents. A software backend also advances the
-  // local CPU mirror so legacy Map(READ) sees the previous front buffer.
   if (flags == abi11::DXGI_PRESENT_TEST)
     return S_OK;
   if (!swap->back)
