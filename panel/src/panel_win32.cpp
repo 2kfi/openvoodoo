@@ -187,6 +187,7 @@ std::string narrow(const std::wstring &value) {
 
 std::wstring statusMeaningTooltip() {
   std::wostringstream text;
+  text << L"I = Implemented; A = Approximated; U = Unsupported; H = Hardware-only.\n\n";
   for (int i = 0; i < 4; ++i) {
     const auto status = static_cast<ov::panel::FeatureStatus>(i);
     text << widen(ov::panel::statusLabel(status)) << L": "
@@ -213,14 +214,8 @@ std::wstring windowText(HWND control) {
 
 std::wstring statusLine(const ov::panel::StatusCounts &counts) {
   std::wostringstream line;
-  line << widen(ov::panel::statusLabel(ov::panel::FeatureStatus::Implemented)) << L" "
-       << counts.implemented << L"  |  "
-       << widen(ov::panel::statusLabel(ov::panel::FeatureStatus::Approximated)) << L" "
-       << counts.approximated << L"  |  "
-       << widen(ov::panel::statusLabel(ov::panel::FeatureStatus::Unsupported)) << L" "
-       << counts.unsupported << L"  |  "
-       << widen(ov::panel::statusLabel(ov::panel::FeatureStatus::HardwareOnly)) << L" "
-       << counts.hardwareOnly;
+  line << L"I " << counts.implemented << L"  A " << counts.approximated
+       << L"  U " << counts.unsupported << L"  H " << counts.hardwareOnly;
   return line.str();
 }
 

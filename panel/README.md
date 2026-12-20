@@ -67,7 +67,7 @@ Save writes a sibling `.tmp` file through the public `ov_config_*` C ABI and the
 
 Status text is a snapshot of the `Counts` table in `docs/FEATURE_MATRIX.md` and uses exactly four labels: Implemented, Approximated, Unsupported, Hardware-only. It is a source/ABI inventory, not a runtime test or a parity score.
 
-The UI states these limits directly in its Diagnostics status area and About tooltips; the same canonical copy is exposed as `ov::panel::limitationText()` and asserted by the panel test:
+The UI states these limits in the persistent footer and through contextual tooltips; the same canonical copy is exposed as `ov::panel::limitationText()` and asserted by the panel test:
 
 - This panel is not dgVoodoo2 and makes no equivalence claim.
 - Software rasterizer is the fallback, not hardware acceleration.
