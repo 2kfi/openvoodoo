@@ -2278,7 +2278,7 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   const int height = static_cast<int>(swapChainDesc->bufferDesc.height);
   owner->width = width;
   owner->height = height;
-  d3d11::BackendWindowDesc window{};
+  BackendWindowDesc window{};
   window.nativeWindowHandle = reinterpret_cast<uintptr_t>(swapChainDesc->outputWindow);
   if (d3d11::initializeDevice(owner, width, height, window) != Status::Ok) {
     d3d11::destroyFresh(owner,
