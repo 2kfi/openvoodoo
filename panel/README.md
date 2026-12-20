@@ -18,9 +18,9 @@ MSVC builds x64 and Win32: configure with a Visual Studio generator and `-A x64`
 
 ## Panel layout
 
-The native Control Panel is organized into three tabs: **General**, **Glide**, and **DirectX**. A shared target-executable field remains visible above the active tab, while Save, Load, Restore defaults, and status/limitations remain available in the footer.
+The native Control Panel follows a compact configuration-dialog composition: a deliberately blank header band, a shared **Config folder / Running instance** selector with path actions, three tabs (**General**, **Glide**, and **DirectX**), grouped settings, and an **OK / Cancel / Apply / About** footer.
 
-The header band above the profile row is intentionally blank. It is reserved for a banner to be designed collaboratively later; no placeholder logo, text, or artwork is included.
+The client area follows the proportions of the supplied reference. The header band is intentionally blank and reserved for a banner to be designed collaboratively later; no placeholder logo, text, or artwork is included. Selector actions browse or clear a target, open its location, load an INI configuration, and add the current target to the session list.
 
 ## Config format
 
