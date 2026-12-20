@@ -7,18 +7,19 @@ implement the original pure-virtual methods.
 
 ## Compatibility rules
 
-- `initialize(const BackendDesc &)`, `present()`, and `frontSurface()` remain
-  unchanged.
-- The extended `initialize(desc, window, presentation)` overload defaults to
-  the legacy initializer for headless use. It returns `Status::Unsupported`
+- initialize(), present(), and frontSurface() retain their original signatures.
+- The extended initialize(desc, window, presentation) overload defaults to
+  the legacy initializer for headless use. It returns Status::Unsupported
   when a native window or native instance handle is supplied unless a backend
   overrides it.
-- `capabilities()` defaults to an all-false, zero-limit structure.
-- `resize()` and `readback()` default to `Status::Unsupported`; neither is a
-  new requirement for existing backends.
-- A capability must only be set when the corresponding operation is actually
-  implemented. In particular, offscreen rendering does not imply native
-  window presentation or a user-bindable render-target resource.
+- capabilities() defaults to an all-false, zero-limit structure.
+- resize(), readback(), and the explicit render-target methods default to
+  Status::Unsupported where they cannot be mapped to the original implicit
+  target. Existing backend implementations therefore remain source-compatible,
+  but a shim must not pretend an unsupported nonzero target was rendered.
+- Capabilities must only be set when the corresponding operation is actually
+  implemented. Offscreen rendering does not imply native window presentation;
+  render targets and presentation destinations are separate capabilities.
 
 ## Window and presentation descriptors
 
@@ -33,9 +34,29 @@ and a preferred swapchain image count. A preferred image count of zero leaves
 the choice to the backend. These are requests, not guarantees; a backend should
 apply only options supported by its presentation implementation.
 
+## Explicit render targets
+
+createRenderTarget allocates an independently addressable color target and
+returns a backend-owned, nonzero handle. Handles are backend-local and must not
+be mixed across devices. renderTargetSurface returns a CPU surface only when
+that backend exposes one. clearRenderTarget, drawRenderTarget, and
+presentRenderTarget identify the target explicitly; target zero is reserved
+for compatibility with the original implicit-target methods.
+
+drawRenderTargets is an optional multi-target operation. The default
+implementation accepts exactly one target. A backend without distinct shader
+outputs must return Status::Unsupported for multiple targets rather than
+replicating one output to every bound surface.
+
+resizeRenderTarget replaces a target's backing storage while preserving its
+handle. Any previously returned Surface pointer or pixel pointer must be
+reacquired after resize. Destroying a target invalidates its handle; later
+operations on that handle must fail. The owner is responsible for destroying
+targets before the backend is destroyed.
+
 ## Resize
 
-`resize(width, height)` updates the active color target and any associated
+resize(width, height) updates the legacy implicit target and its associated
 depth storage. Non-positive dimensions are invalid. On the Software backend,
 successful resize preserves resources and the currently bound render state,
 updates a full-surface viewport/scissor to the new extent, and clears the new
@@ -58,11 +79,20 @@ backend returns `Status::Unsupported` for `PAL8` output because no destination
 palette is part of this contract. Readback is optional and may be synchronous
 only on backends that explicitly advertise and implement it.
 
-## Software backend capabilities
+## Software backend capabilities and native presentation
 
 The Software backend reports offscreen rendering, a depth buffer, texture
-sampling, and synchronous readback. It does not report hardware acceleration,
-native window presentation, stencil, or separately bindable render targets.
-It supports one sample. Its per-axis texture dimension limit is the maximum
-representable positive `int`; practical allocation limits are lower and are
-reported as allocation failures.
+sampling, independently bindable color render targets, and synchronous readback.
+It does not report hardware acceleration or stencil, and supports one sample.
+
+On Windows builds, it also reports native window presentation. When a valid
+native HWND is supplied through BackendWindowDesc, present() and
+presentRenderTarget() copy the CPU-rendered image to the current client area
+using GDI (StretchDIBits/GdiFlush). The client rectangle is queried for each
+presentation, so the image is scaled to the current client area. This is CPU
+presentation, not GPU acceleration, a DXGI swapchain, WSI, or VSync. An invalid
+or unavailable destination is reported as a backend error. Non-Windows builds
+do not advertise this native-window path.
+
+Its per-axis texture dimension limit is the maximum representable positive int;
+practical allocation limits are lower and are reported as allocation failures.
