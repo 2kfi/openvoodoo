@@ -278,6 +278,7 @@ struct Texture2DObject {
   abi10::D3D10_TEXTURE2D_DESC desc{};
   Surface surface; // CPU mirror
   u64 backendHandle = 0;
+  u64 renderTargetHandle = 0;
   bool isBackBuffer = false;
   std::shared_ptr<Texture2DObject> keeper;
   PrivateDataStore privateData;
@@ -463,13 +464,16 @@ static const char *presentPathFor(BackendKind kind) {
   return kind == BackendKind::Vulkan ? "backend:vulkan" : "software-fallback";
 }
 
-Status ensureBackend(DeviceObject *device, int width, int height) {
+Status ensureBackend(DeviceObject *device, int width, int height, void *outputWindow = nullptr) {
   if (!device) return Status::InvalidArgument;
   if (device->backend) return Status::Ok;
   BackendDesc desc;
   desc.width = std::max(1, width);
   desc.height = std::max(1, height);
   desc.format = PixelFormat::ARGB8888;
+  BackendWindowDesc window{};
+  window.nativeWindowHandle = reinterpret_cast<uintptr_t>(outputWindow);
+  BackendPresentationConfig presentation{};
 
   BackendKind selected = BackendKind::Software;
   const char *reason = nullptr;
@@ -477,7 +481,7 @@ Status ensureBackend(DeviceObject *device, int width, int height) {
       g_testBackendFactory ? g_testBackendFactory(&selected, &reason)
                            : ov::createBestBackend(&selected, &reason);
   if (backend) {
-    Status st = backend->initialize(desc);
+    Status st = backend->initialize(desc, window, presentation);
     if (st == Status::Ok) {
       device->backendKind = backend->kind();
       device->backendReason = backend->kind() == BackendKind::Software ? vulkanFallbackReason(reason) : "";
@@ -490,7 +494,7 @@ Status ensureBackend(DeviceObject *device, int width, int height) {
 
   // D3D8/9 input shims and this output shim share one software backend.
   auto fallback = ov::createBackend(BackendKind::Software);
-  Status st = fallback->initialize(desc);
+  Status st = fallback->initialize(desc, window, presentation);
   if (st != Status::Ok) return st;
   device->backend = std::move(fallback);
   device->backendKind = BackendKind::Software;
@@ -656,9 +660,14 @@ ULONG OV_STDCALL textureRelease(void *face) {
   const ULONG refs = --tex->refs;
   if (refs == 0) {
     auto keeper = std::move(tex->keeper);
-    if (tex->device && tex->device->backend && tex->backendHandle != 0)
-      tex->device->backend->destroyResource(tex->backendHandle);
+    if (tex->device && tex->device->backend) {
+      if (tex->backendHandle != 0)
+        tex->device->backend->destroyResource(tex->backendHandle);
+      if (tex->renderTargetHandle != 0)
+        tex->device->backend->destroyRenderTarget(tex->renderTargetHandle);
+    }
     tex->backendHandle = 0;
+    tex->renderTargetHandle = 0;
     if (tex->device) deviceRelease(&tex->device->face);
     tex->device = nullptr;
     keeper.reset();
@@ -777,12 +786,19 @@ Texture2DObject *createTexture2D(DeviceObject *device, const abi10::D3D10_TEXTUR
   tex->isBackBuffer = backBuffer;
   tex->face = {&Texture2DObject::vtbl, tex};
   tex->keeper = std::shared_ptr<Texture2DObject>(tex);
-  if (device && device->backend && !backBuffer) {
-    u64 handle = 0;
-    if (device->backend->createTexture(w, h, PixelFormat::ARGB8888,
-                                       initialData && initialData->sysMem ? tex->surface.row(0) : nullptr,
-                                       &handle) == Status::Ok) {
-      tex->backendHandle = handle;
+  if (device && device->backend) {
+    if (!backBuffer) {
+      u64 handle = 0;
+      if (device->backend->createTexture(w, h, PixelFormat::ARGB8888,
+                                         initialData && initialData->sysMem ? tex->surface.row(0) : nullptr,
+                                         &handle) == Status::Ok)
+        tex->backendHandle = handle;
+    }
+    if (backBuffer || (tex->desc.bindFlags & 0x20u) != 0) {
+      u64 target = 0;
+      const BackendRenderTargetDesc targetDesc{w, h, PixelFormat::ARGB8888};
+      if (device->backend->createRenderTarget(targetDesc, &target) == Status::Ok)
+        tex->renderTargetHandle = target;
     }
   }
   return tex;
@@ -962,6 +978,27 @@ HRESULT OV_STDCALL deviceGetPrivateData(void *face, const Guid &guid, UINT *data
   return privateDataGet(asDevice(face)->privateData, guid, dataSize, data);
 }
 
+Surface *mappedSurface(Texture2DObject *tex) {
+  if (tex && tex->device && tex->device->backend && tex->renderTargetHandle != 0) {
+    Surface *target = tex->device->backend->renderTargetSurface(tex->renderTargetHandle);
+    if (target && target->valid())
+      return target;
+  }
+  return tex ? &tex->surface : nullptr;
+}
+
+void syncTextureMirror(Texture2DObject *tex) {
+  if (!tex || !tex->device || !tex->device->backend || !tex->renderTargetHandle)
+    return;
+  Surface *target = tex->device->backend->renderTargetSurface(tex->renderTargetHandle);
+  if (target && target->valid() && tex->surface.valid() &&
+      target->width() == tex->surface.width() && target->height() == tex->surface.height()) {
+    BlitFlags flags;
+    tex->surface.blit(*target, {0, 0, target->width(), target->height()},
+                      {0, 0, tex->surface.width(), tex->surface.height()}, flags);
+  }
+}
+
 HRESULT OV_STDCALL textureMap(void *face, UINT subresource, UINT, UINT, void *mapped) {
   if (!mapped) return E_INVALIDARG;
   auto *out = static_cast<abi10::D3D10_MAPPED_TEXTURE2D *>(mapped);
@@ -969,15 +1006,20 @@ HRESULT OV_STDCALL textureMap(void *face, UINT subresource, UINT, UINT, void *ma
   out->rowPitch = 0;
   Texture2DObject *tex = asTexture(face);
   if (subresource != 0) return E_INVALIDARG;
-  out->rowPitch = static_cast<u32>(tex->surface.pitch());
-  out->data = tex->surface.row(0);
+  Surface *surface = mappedSurface(tex);
+  if (!surface || !surface->valid()) return E_FAIL;
+  out->rowPitch = static_cast<u32>(surface->pitch());
+  out->data = surface->row(0);
   return S_OK;
 }
 void OV_STDCALL textureUnmap(void *face, UINT) {
   Texture2DObject *tex = asTexture(face);
-  if (tex->device && tex->device->backend && tex->backendHandle != 0 && tex->surface.row(0)) {
-    tex->device->backend->updateTexture(tex->backendHandle, tex->surface.width(),
-                                        tex->surface.height(), tex->surface.row(0));
+  Surface *surface = mappedSurface(tex);
+  if (surface && surface->valid() && tex->device && tex->device->backend) {
+    syncTextureMirror(tex);
+    if (tex->backendHandle != 0)
+      tex->device->backend->updateTexture(tex->backendHandle, surface->width(),
+                                          surface->height(), surface->row(0));
   }
 }
 HRESULT OV_STDCALL bufferMap(void *face, UINT, UINT, void **data) {
@@ -993,17 +1035,27 @@ void OV_STDCALL bufferUnmap(void *face) {
 }
 
 void OV_STDCALL deviceClearRenderTargetView(void *face, void *rtvFace, const float colorRGBA[4]) {
-  if (!rtvFace || !colorRGBA) return;
+  if (!face || !rtvFace || !colorRGBA) return;
   DeviceObject *device = asDevice(face);
   ViewObject *view = asView(rtvFace);
-  if (view->kind != ViewKind::RTV || !view->resource) return;
-  Color c = float4ToColor(colorRGBA);
-  // Always update CPU mirror
-  view->resource->surface.clear(c);
-  // Route through backend when targeting backbuffer
-  if (device->backend && isBackBufferRTV(view, device)) {
-    applyState(device);
-    device->backend->clear(c, 1.0f);
+  if (view->kind != ViewKind::RTV || !view->resource || view->device != device)
+    return;
+  Texture2DObject *resource = view->resource.get();
+  const bool implicitBackBuffer = resource->isBackBuffer && resource->renderTargetHandle == 0;
+  if (!device->backend || (!resource->renderTargetHandle && !implicitBackBuffer))
+    return;
+  const Color c = float4ToColor(colorRGBA);
+  applyState(device);
+  const Status status = device->backend->clearRenderTarget(resource->renderTargetHandle, c, 1.0f);
+  if (status != Status::Ok)
+    return;
+  Surface *target = mappedSurface(resource);
+  if (target && target != &resource->surface && resource->surface.valid()) {
+    BlitFlags flags;
+    resource->surface.blit(*target, {0, 0, target->width(), target->height()},
+                           {0, 0, resource->surface.width(), resource->surface.height()}, flags);
+  } else if (resource->surface.valid()) {
+    resource->surface.clear(c);
   }
 }
 
@@ -1017,9 +1069,18 @@ void OV_STDCALL deviceOMSetRenderTargets(void *face, UINT numViews, void *const 
   for (size_t i = 0; i < 8; ++i) device->state.rtvs[i].reset();
   device->state.dsv.reset();
   for (UINT i = 0; i < numViews && i < 8; ++i) {
-    if (rtvs && rtvs[i]) device->state.rtvs[i] = asView(rtvs[i])->keeper;
+    if (rtvs && rtvs[i]) {
+      ViewObject *view = asView(rtvs[i]);
+      if (view->device == device && view->kind == ViewKind::RTV && view->resource &&
+          (view->resource->renderTargetHandle != 0 || view->resource->isBackBuffer))
+        device->state.rtvs[i] = view->keeper;
+    }
   }
-  if (dsv) device->state.dsv = asView(dsv)->keeper;
+  if (dsv) {
+    ViewObject *view = asView(dsv);
+    if (view->device == device && view->kind == ViewKind::DSV)
+      device->state.dsv = view->keeper;
+  }
 }
 
 void OV_STDCALL devicePSSetSamplers(void *face, UINT startSlot, UINT numSamplers, void *const *samplers) {
@@ -1096,18 +1157,27 @@ bool buildVertices(DeviceObject *device, UINT start, UINT count, std::vector<Bac
 
 void OV_STDCALL deviceDraw(void *face, UINT vertexCount, UINT startVertexLocation) {
   DeviceObject *device = asDevice(face);
-  if (!device->backend) return;
-  if (!device->state.rtvs[0] || !isBackBufferRTV(device->state.rtvs[0].get(), device)) return;
+  if (!device->backend || !device->state.rtvs[0]) return;
+  ViewObject *view = device->state.rtvs[0].get();
+  if (view->device != device || !view->resource) return;
+  Texture2DObject *target = view->resource.get();
+  if (!target->renderTargetHandle && !target->isBackBuffer) return;
   std::vector<BackendVertex> verts;
   if (!buildVertices(device, startVertexLocation, vertexCount, verts)) return;
   applyState(device);
-  device->backend->draw(translateTopology(device->state.primitiveTopology), verts.data(), verts.size());
+  if (device->backend->drawRenderTarget(target->renderTargetHandle,
+                                        translateTopology(device->state.primitiveTopology),
+                                        verts.data(), verts.size()) == Status::Ok)
+    syncTextureMirror(target);
 }
 
 void OV_STDCALL deviceDrawIndexed(void *face, UINT indexCount, UINT startIndexLocation, i32 baseVertexLocation) {
   DeviceObject *device = asDevice(face);
-  if (!device->backend) return;
-  if (!device->state.rtvs[0] || !isBackBufferRTV(device->state.rtvs[0].get(), device)) return;
+  if (!device->backend || !device->state.rtvs[0]) return;
+  ViewObject *view = device->state.rtvs[0].get();
+  if (view->device != device || !view->resource) return;
+  Texture2DObject *target = view->resource.get();
+  if (!target->renderTargetHandle && !target->isBackBuffer) return;
   BufferObject *ib = device->state.indexBuffer.get();
   BufferObject *vb = device->state.vertexBuffers[0].get();
   if (!ib || !vb) return;
@@ -1132,8 +1202,11 @@ void OV_STDCALL deviceDrawIndexed(void *face, UINT indexCount, UINT startIndexLo
   std::vector<BackendVertex> verts;
   if (!buildVertices(device, 0, maxIdx + 1, verts)) return;
   applyState(device);
-  device->backend->draw(translateTopology(device->state.primitiveTopology), verts.data(), verts.size(),
-                        0, indices.data(), indices.size());
+  if (device->backend->drawRenderTarget(target->renderTargetHandle,
+                                        translateTopology(device->state.primitiveTopology),
+                                        verts.data(), verts.size(), 0,
+                                        indices.data(), indices.size()) == Status::Ok)
+    syncTextureMirror(target);
 }
 
 HRESULT OV_STDCALL swapChainPresent(void *face, UINT syncInterval, UINT flags) {
@@ -1151,7 +1224,8 @@ HRESULT OV_STDCALL swapChainPresent(void *face, UINT syncInterval, UINT flags) {
     return E_FAIL;
   }
   // Present is owned by the selected backend regardless of its label.
-  Status st = device->backend->present();
+  Status st = device->backend->presentRenderTarget(
+      sc->backBuffer ? sc->backBuffer->renderTargetHandle : 0);
   if (st != Status::Ok) {
     sc->lastPresentPath = "error-backend-present";
     return E_FAIL;
@@ -1161,17 +1235,15 @@ HRESULT OV_STDCALL swapChainPresent(void *face, UINT syncInterval, UINT flags) {
   // Copy only when the backend actually exposes a CPU front surface.
   Surface *front = device->backend->frontSurface();
   if (front && front->valid()) {
-    if (!sc->front.valid() || sc->front.width() != front->width() || sc->front.height() != front->height())
+    if (!sc->front.valid() || sc->front.width() != front->width() ||
+        sc->front.height() != front->height())
       sc->front.create(front->width(), front->height(), PixelFormat::ARGB8888);
     ov::BlitFlags flags;
     sc->front.blit(*front, {0, 0, front->width(), front->height()},
                    {0, 0, front->width(), front->height()}, flags);
-    if (sc->backBuffer && sc->backBuffer->surface.valid()) {
-      // keep CPU mirror in sync for readback
-      sc->backBuffer->surface.blit(*front, {0, 0, front->width(), front->height()},
-                                   {0, 0, front->width(), front->height()}, flags);
-    }
   }
+  if (sc->backBuffer)
+    syncTextureMirror(sc->backBuffer.get());
   return S_OK;
 }
 
@@ -1185,6 +1257,52 @@ HRESULT OV_STDCALL swapChainGetBuffer(void *face, UINT bufferIdx, const Guid &ri
 HRESULT OV_STDCALL swapChainGetDesc(void *face, abi10::DXGI_SWAP_CHAIN_DESC *desc) {
   if (!desc) return E_INVALIDARG;
   *desc = asSwapChain(face)->desc;
+  return S_OK;
+}
+
+HRESULT OV_STDCALL swapChainResizeBuffers(void *face, UINT bufferCount, UINT width, UINT height,
+                                          u32 newFormat, UINT flags) {
+  SwapChainObject *sc = asSwapChain(face);
+  if (!sc || !sc->device || !sc->device->backend)
+    return E_FAIL;
+  if ((bufferCount != 0 && bufferCount != 1) || flags != 0 ||
+      (newFormat != 0 && newFormat != sc->desc.bufferDesc.format))
+    return abi10::DXGI_ERROR_UNSUPPORTED;
+  const UINT newWidth = width ? width : sc->desc.bufferDesc.width;
+  const UINT newHeight = height ? height : sc->desc.bufferDesc.height;
+  if (!newWidth || !newHeight || newWidth > 8192 || newHeight > 8192)
+    return E_INVALIDARG;
+  if (!sc->backBuffer || sc->backBuffer->refs != 1 || sc->backBuffer.use_count() != 2)
+    return abi10::DXGI_ERROR_INVALID_CALL;
+
+  Surface nextMirror;
+  Surface nextFront;
+  if (!nextMirror.create(static_cast<int>(newWidth), static_cast<int>(newHeight),
+                         PixelFormat::ARGB8888) ||
+      !nextFront.create(static_cast<int>(newWidth), static_cast<int>(newHeight),
+                        PixelFormat::ARGB8888))
+    return E_OUTOFMEMORY;
+
+  Texture2DObject *buffer = sc->backBuffer.get();
+  const BackendRenderTargetDesc targetDesc{static_cast<int>(newWidth),
+                                            static_cast<int>(newHeight),
+                                            PixelFormat::ARGB8888};
+  Status status = buffer->renderTargetHandle
+                      ? sc->device->backend->resizeRenderTarget(buffer->renderTargetHandle, targetDesc)
+                      : sc->device->backend->resize(static_cast<int>(newWidth),
+                                                    static_cast<int>(newHeight));
+  if (status != Status::Ok)
+    return asHresult(status);
+  buffer->surface = std::move(nextMirror);
+  buffer->desc.width = newWidth;
+  buffer->desc.height = newHeight;
+  sc->front = std::move(nextFront);
+  sc->desc.bufferDesc.width = newWidth;
+  sc->desc.bufferDesc.height = newHeight;
+  if (sc->device->state.numViewports == 0) {
+    sc->device->state.viewports[0] = {0, 0, newWidth, newHeight, 0.0f, 1.0f};
+    sc->device->state.numViewports = 1;
+  }
   return S_OK;
 }
 HRESULT OV_STDCALL swapChainGetDevice(void *face, const Guid &riid, void **deviceOut) {
@@ -1215,7 +1333,11 @@ HRESULT OV_STDCALL deviceCreateRenderTargetView(void *face, void *resource, void
   if (!out) return E_INVALIDARG;
   *out = nullptr;
   if (!resource) return E_INVALIDARG;
-  *out = &createView(asDevice(face), ViewKind::RTV, asTexture(resource), desc)->face;
+  DeviceObject *device = asDevice(face);
+  Texture2DObject *texture = asTexture(resource);
+  if (texture->device != device || (!texture->renderTargetHandle && !texture->isBackBuffer))
+    return abi10::DXGI_ERROR_UNSUPPORTED;
+  *out = &createView(device, ViewKind::RTV, texture, desc)->face;
   return S_OK;
 }
 HRESULT OV_STDCALL deviceCreateDepthStencilView(void *face, void *resource, void *desc, void **out) {
@@ -1351,6 +1473,7 @@ void initVtables() {
   set<8>(SwapChainObject::vtbl, swapChainPresent);
   set<9>(SwapChainObject::vtbl, swapChainGetBuffer);
   set<12>(SwapChainObject::vtbl, swapChainGetDesc);
+  set<13>(SwapChainObject::vtbl, swapChainResizeBuffers);
 
   fillSlots(Texture2DObject::vtbl, texture2DSlots, 13);
   set<0>(Texture2DObject::vtbl, textureQuery);
@@ -1447,7 +1570,12 @@ SwapChainObject *createSwapChain(DeviceObject *device, const abi10::DXGI_SWAP_CH
   const int w = static_cast<int>(sc->desc.bufferDesc.width ? sc->desc.bufferDesc.width : 1);
   const int h = static_cast<int>(sc->desc.bufferDesc.height ? sc->desc.bufferDesc.height : 1);
   if (device) {
-    ensureBackend(device, w, h);
+    const Status status = ensureBackend(device, w, h, sc->desc.outputWindow);
+    if (status != Status::Ok) {
+      deviceRelease(&device->face);
+      delete sc;
+      return nullptr;
+    }
   }
 
   abi10::D3D10_TEXTURE2D_DESC texDesc{};
@@ -1461,6 +1589,8 @@ SwapChainObject *createSwapChain(DeviceObject *device, const abi10::DXGI_SWAP_CH
   texDesc.bindFlags = sc->desc.bufferUsage;
   Texture2DObject *bb = createTexture2D(device, &texDesc, nullptr, true);
   sc->backBuffer = bb->keeper;
+  if (device && device->backBufferRef)
+    device->backBufferRef.reset();
   sc->front.create(w, h, PixelFormat::ARGB8888);
   sc->lastPresentPath = device ? device->presentPath : "none";
   return sc;
@@ -1512,6 +1642,10 @@ OV_EXPORT HRESULT OV_STDCALL D3D10CreateDeviceAndSwapChain(void *adapter, u32 dr
 
   DeviceObject *dev = d3d10::createDevice();
   SwapChainObject *sc = d3d10::createSwapChain(dev, swapChainDesc);
+  if (!sc) {
+    deviceRelease(&dev->face);
+    return E_FAIL;
+  }
   *device = &dev->face;
   *swapChain = &sc->face;
   return S_OK;
