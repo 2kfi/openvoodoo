@@ -1583,9 +1583,13 @@ HRESULT drawVertices(ContextObject *context, u32 vertexCount, u32 startVertex, c
   ResourceObject *target = context->renderTargets[0]->resource.get();
   const u64 targetHandle = target->renderTargetHandle;
   applyBackendState(context);
+  // The shim has already applied the bound stream stride and Draw start
+  // vertex while decoding this array. Passing the backend buffer handle here
+  // would make SoftwareBackend decode the raw buffer again as tightly packed
+  // vertices from offset zero, discarding the decoded stream.
   const HRESULT status = asHresult(context->device->backend->drawRenderTarget(
       targetHandle, toPrimitive(context->topology), vertices.data(), vertices.size(),
-      context->vertexBuffer->backendHandle, indices, indexCount));
+      0, indices, indexCount));
   if (status == S_OK)
     syncRenderTargetMirror(target);
   return status;
