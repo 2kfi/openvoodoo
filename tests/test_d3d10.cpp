@@ -435,7 +435,7 @@ static void test_vtable_arity_and_stubs() {
   desc.sampleDesc.count = 1; desc.bufferCount = 1; desc.bufferUsage = 0x20;
   assert(D3D10CreateDeviceAndSwapChain(nullptr,1,nullptr,0,D3D10_SDK_VERSION,&desc,&sc,&device) == S_OK);
 
-  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc.count=1;
+  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc.count=1; td.bindFlags=0x20;
   void *tex = nullptr;
   using CreateTex = HRESULT(OV_STDCALL*)(void*,const D3D10_TEXTURE2D_DESC*,const D3D10_SUBRESOURCE_DATA*,void**);
   assert(m<CreateTex>(device,73)(device,&td,nullptr,&tex) == S_OK && tex);
@@ -509,7 +509,7 @@ static void test_resource_lifecycle_and_state() {
   memset(data, 0xAB, 64);
   m<UnmapBuf>(buf,11)(buf);
   // Texture2D
-  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc.count=1;
+  D3D10_TEXTURE2D_DESC td{}; td.width=4; td.height=4; td.mipLevels=1; td.arraySize=1; td.format=28; td.sampleDesc.count=1; td.bindFlags=0x20;
   void *tex = nullptr;
   using CreateTex = HRESULT(OV_STDCALL*)(void*,const D3D10_TEXTURE2D_DESC*,const D3D10_SUBRESOURCE_DATA*,void**);
   assert(m<CreateTex>(device,73)(device,&td,nullptr,&tex) == S_OK && tex);
