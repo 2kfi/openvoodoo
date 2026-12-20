@@ -432,7 +432,7 @@ public:
     auto it = renderTargets_.find(target);
     if (target == 0 || it == renderTargets_.end())
       return target == 0 ? present() : Status::InvalidArgument;
-    const Surface &source = it->second->surface;
+    Surface &source = it->second->surface;
     if (front_.width() != source.width() || front_.height() != source.height() ||
         front_.format() != source.format()) {
       Surface next;
@@ -444,10 +444,12 @@ public:
       }
       front_ = std::move(next);
     }
-    BlitFlags flags;
-    if (!front_.blit(source, {0, 0, source.width(), source.height()},
-                     {0, 0, source.width(), source.height()}, flags))
-      return Status::RuntimeError;
+    // Keep the target Surface object at a stable address for resource views and
+    // Rasterizer references, while exchanging its pixels with the presented
+    // front buffer. The next frame therefore renders to the previous front.
+    std::swap(front_, source);
+    it->second->rasterizer->resize();
+    applyStateTo(*it->second->rasterizer, state_);
     return presentNative(front_);
   }
 
