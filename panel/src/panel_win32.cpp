@@ -647,13 +647,15 @@ void layoutControls(HWND window, AppState &state) {
 
   const int footerY = clientHeight - scale(31, state.dpi);
   const int footerHeight = scale(25, state.dpi);
-  const int footerWidth = scale(70, state.dpi);
-  const int footerGap = scale(5, state.dpi);
-  int footerX = clientWidth - margin - footerWidth * 4 - footerGap * 3;
-  for (HWND button : state.footerButtons) {
-    SetWindowPos(button, nullptr, footerX, footerY, footerWidth, footerHeight,
-                 SWP_NOZORDER | SWP_NOACTIVATE);
-    footerX += footerWidth + footerGap;
+  const int footerWidth = scale(86, state.dpi);
+  const int footerPositions[4] = {
+      scale(18, state.dpi),
+      scale(116, state.dpi),
+      scale(233, state.dpi),
+      clientWidth - scale(107, state.dpi)};
+  for (size_t i = 0; i < state.footerButtons.size(); ++i) {
+    SetWindowPos(state.footerButtons[i], nullptr, footerPositions[i], footerY,
+                 footerWidth, footerHeight, SWP_NOZORDER | SWP_NOACTIVATE);
   }
   InvalidateRect(window, nullptr, TRUE);
 }
@@ -811,18 +813,7 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
   DeleteObject(pen);
 }
 
-void drawStatusFooter(HWND window, HDC hdc, const AppState &state) {
-  RECT client{};
-  GetClientRect(window, &client);
-  RECT textRect{scale(8, state.dpi), client.bottom - scale(29, state.dpi),
-                client.right - scale(300, state.dpi), client.bottom - scale(5, state.dpi)};
-  const Palette colors = palette(state.effectiveTheme == 1, state.highContrast);
-  std::wstring line = state.status;
-  if (!state.notices.empty())
-    line = L"! " + state.notices.front();
-  drawText(hdc, line, textRect, state.notices.empty() ? colors.muted : colors.warningText,
-           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-}
+
 void paint(HWND window, AppState &state) {
   PAINTSTRUCT paintInfo{};
   const HDC hdc = BeginPaint(window, &paintInfo);
@@ -838,7 +829,6 @@ void paint(HWND window, AppState &state) {
   SelectObject(hdc, oldDivider);
   DeleteObject(divider);
 
-  drawStatusFooter(window, hdc, state);
   EndPaint(window, &paintInfo);
 }
 
@@ -879,6 +869,10 @@ bool saveCurrentSettings(HWND window, AppState &state) {
   }
   state.status = L"Configuration was not saved.";
   state.notices = convertMessages(errors);
+  std::wstring details = state.status + L"\n";
+  for (const std::wstring &notice : state.notices)
+    details += L"\n" + notice;
+  MessageBoxW(window, details.c_str(), L"OpenVoodoo configuration", MB_OK | MB_ICONWARNING);
   InvalidateRect(window, nullptr, TRUE);
   return false;
 }
