@@ -458,7 +458,7 @@ static void test_vtable_arity_and_stubs() {
   const VTableSpec specs[] = {
     {"device",     *reinterpret_cast<Fn*const*>(device), device, 98, kDeviceSlotExpect,
      {0,1,2,6,8,9,11,12,13,18,24,25,26,29,30,31,35,36,63,66,67,68,69,70,71,73,75,76,77,83,84,85,86,94}},
-    {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,3,4,5,7,8,9,12}},
+    {"swapchain",  *reinterpret_cast<Fn*const*>(sc),     sc,     18, kSwapChainSlotExpect, {0,1,2,3,4,5,7,8,9,12,13}},
     {"texture2d",  *reinterpret_cast<Fn*const*>(tex),    tex,    13, kTextureSlotExpect,  {0,1,2,3,4,5,6,10,11,12}},
     {"buffer",     *reinterpret_cast<Fn*const*>(buf),    buf,    13, kBufferSlotExpect,   {0,1,2,3,4,5,6,10,11,12}},
     {"rtv",        *reinterpret_cast<Fn*const*>(rtv),    rtv,     9, kViewSlotExpect,     {0,1,2,3,4,5,6,7,8}},
@@ -700,7 +700,19 @@ static void test_draw_present_path() {
   using Draw = void(OV_STDCALL*)(void*,UINT,UINT);
   m<Draw>(device,9)(device,3,0);
 
-  // Present through backend
+  using ResizeBuffers = HRESULT(OV_STDCALL*)(void*, UINT, UINT, UINT, u32, UINT);
+  assert(m<ResizeBuffers>(sc,13)(sc,1,32,24,0,0) == DXGI_ERROR_INVALID_CALL);
+  assert(m<ResizeBuffers>(sc,13)(sc,1,32,24,0,0x2) == DXGI_ERROR_UNSUPPORTED);
+  assert(m<ResizeBuffers>(sc,13)(sc,1,8193,24,0,0) == E_INVALIDARG);
+
+  D3D10_MAPPED_TEXTURE2D prePresent{};
+  assert(m<MapTex>(bb,10)(bb,0,1,0,&prePresent) == S_OK && prePresent.data);
+  const u8 *prePx = static_cast<const u8 *>(prePresent.data) +
+                    32 * prePresent.rowPitch + 32 * 4;
+  assert(prePx[2] > 200 && prePx[1] < 50 && prePx[0] < 50);
+  m<UnmapTex>(bb,11)(bb,0);
+
+  // Present exchanges the backbuffer with the previous front image.
   using Present = HRESULT(OV_STDCALL*)(void*,UINT,UINT);
   assert(m<Present>(sc,8)(sc,0,0) == S_OK);
 
@@ -712,16 +724,14 @@ static void test_draw_present_path() {
   assert(path && (std::strcmp(path, "software-fallback") == 0 ||
                   std::strcmp(path, "backend:vulkan") == 0));
 
-  // CPU-mirror readback. On the software path Clear+Draw+Present must produce red at the center.
-  // A Vulkan backend exposes no CPU front surface here, so the mirror keeps the CPU-side clear.
+  // CPU-mirror readback after Present. Explicit software targets now contain
+  // the previous front image; injected legacy backends keep their legacy mirror path.
   D3D10_MAPPED_TEXTURE2D mt{};
   const bool softwarePath = std::strcmp(path, "software-fallback") == 0;
   if (m<MapTex>(bb,10)(bb,0,1,0,&mt) == S_OK && mt.data) {
     const u8 *px = static_cast<const u8*>(mt.data) + 32 * mt.rowPitch + 32 * 4;
     if (softwarePath) {
-      assert(px[2] > 200); // R
-      assert(px[1] < 50);  // G
-      assert(px[0] < 50);  // B
+      assert(px[0] < 50 && px[1] < 50 && px[2] < 50); // previous front image
     } else {
       assert(px[1] > 200); // green from ClearRenderTargetView's CPU mirror
       assert(px[2] < 50);  // no backend draw pixels copied without a CPU front surface
@@ -736,9 +746,28 @@ static void test_draw_present_path() {
     std::fprintf(stderr, "skip d3d10 draw/present pixel readback: Map(READ) unavailable\n");
   }
 
+  // Unbind and release all external backbuffer/view references before resizing.
+  m<void(OV_STDCALL*)(void*)>(device,69)(device);
   auto rel = [](void* o){ m<ULONG(OV_STDCALL*)(void*)>(o,2)(o); };
-  rel(vb); rel(rtv); rel(bb); rel(sc); rel(device);
-  std::printf("ok draw/present\n");
+  rel(rtv);
+  rel(bb);
+  assert(m<ResizeBuffers>(sc,13)(sc,1,32,24,0,0) == S_OK);
+  DXGI_SWAP_CHAIN_DESC resized{};
+  assert(m<HRESULT(OV_STDCALL*)(void*,DXGI_SWAP_CHAIN_DESC*)>(sc,12)(sc,&resized) == S_OK);
+  assert(resized.bufferDesc.width == 32 && resized.bufferDesc.height == 24);
+  void *resizedBackBuffer = nullptr;
+  assert(m<GB>(sc,9)(sc,0,IID_ID3D10Texture2D,&resizedBackBuffer) == S_OK);
+  D3D10_TEXTURE2D_DESC resizedDesc{};
+  m<void(OV_STDCALL*)(void*,D3D10_TEXTURE2D_DESC*)>(resizedBackBuffer,12)(
+      resizedBackBuffer,&resizedDesc);
+  assert(resizedDesc.width == 32 && resizedDesc.height == 24);
+  D3D10_MAPPED_TEXTURE2D resizedMap{};
+  assert(m<MapTex>(resizedBackBuffer,10)(resizedBackBuffer,0,1,0,&resizedMap) == S_OK);
+  assert(resizedMap.rowPitch == 32u * 4u);
+  m<UnmapTex>(resizedBackBuffer,11)(resizedBackBuffer,0);
+  rel(resizedBackBuffer);
+  rel(vb); rel(sc); rel(device);
+  std::printf("ok draw/present/resize\n");
 }
 
 static void test_injected_present_mirror_pixels() {
