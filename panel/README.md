@@ -18,9 +18,9 @@ MSVC builds x64 and Win32: configure with a Visual Studio generator and `-A x64`
 
 ## Panel layout
 
-The native Control Panel follows a compact configuration-dialog composition: a deliberately blank header band, a shared **Config folder / Running instance** selector with path actions, three tabs (**General**, **Glide**, and **DirectX**), grouped settings, and an **OK / Cancel / Apply / About** footer.
+The native Control Panel follows the supplied reference's classic Windows dialog composition: a warm, original **OpenVoodoo** banner, a shared **Config folder / Running instance** selector with compact path actions, a native three-tab strip (**General**, **Glide**, and **DirectX**), thin etched group frames, standard light Win32 controls, and an **OK / Cancel / Apply / About** footer.
 
-The client area follows the proportions of the supplied reference. The header band is intentionally blank and reserved for a banner to be designed collaboratively later; no placeholder logo, text, or artwork is included. Selector actions browse or clear a target, open its location, load an INI configuration, and add the current target to the session list.
+The page structure follows the reference tab by tab. **General** uses full-width Rendering and Appearance groups above paired Color adjustments and Miscellaneous groups. **Glide** uses a full-width 3Dfx card row, paired Texturing / Resolution / Antialiasing groups, and a two-column Miscellaneous group. **DirectX** uses Videocard, paired Texturing / Resolution, paired Behavior / Antialiasing, and full-width Miscellaneous groups. Unsupported hardware controls are shown as status text rather than simulated settings. The banner uses original OpenVoodoo artwork and lettering; no dgVoodoo2 logo or artwork is copied. Selector actions browse or clear a target, open its location, load an INI configuration, and add the current target to the session list.
 
 ## Config format
 
@@ -32,7 +32,7 @@ targetexecutable=C:\Games\legacy.exe
 dllpath=C:\Wrapper\bin
 profilepath=C:\Wrapper\profiles\legacy.ini
 configpath=C:\Wrapper\openvoodoo.ini
-theme=2
+theme=0
 loglevel=1
 renderer=0
 scaling=100
@@ -59,7 +59,7 @@ lfbmirror=true
 abishape=2
 ```
 
-`renderer=0` selects Software; `renderer=1` is a legacy recorded value with no runtime effect. `dxvk.directory` (or `OV_DXVK_DIR`) points to user-supplied prebuilt DXVK DLLs that are never loaded or launched by this tree; see `docs/DXVK.md`. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `theme` is `0` light, `1` dark, or `2` follow OS preference (Windows light/dark and high-contrast setting). `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
+`renderer=0` selects Software; `renderer=1` is a legacy recorded value with no runtime effect. `dxvk.directory` (or `OV_DXVK_DIR`) points to user-supplied prebuilt DXVK DLLs that are never loaded or launched by this tree; see `docs/DXVK.md`. `msaa`, `anisotropy`, and `vsync` are recorded preferences, not verified hardware features. `theme` is written as `0` by this light-only Control Panel. Older values `1` and `2` are still accepted by the profile core, but the GUI forces light mode whenever a profile is opened or saved. Windows high-contrast colors remain system-controlled. `d3d11.exceptionmode` must be `0`; `d3d12.descriptorincrement` is a shim stride; `glide.abishape` must be `2`. Invalid or out-of-range values fall back to defaults with a warning.
 
 Save writes a sibling `.tmp` file through the public `ov_config_*` C ABI and then atomically replaces the target with `ReplaceFileW`/`MoveFileExW` on Windows or `rename` elsewhere. The original is preserved and the temp is removed if any step fails; the detailed `Save failed:` message is shown in the status area. Load never truncates the file.
 
@@ -86,7 +86,7 @@ The UI states these limits in the persistent footer and through contextual toolt
 - D3D12 SetName is a stub; descriptor handles/increments are shim values.
 - D3D11 exception mode is zero-only; GetBackBuffer returns a CPU-mirror snapshot.
 
-The Windows export gate is PE inspection only. `Hardware-only` is a gap requiring GPU/driver/WSI, not an implementation; status-label meanings are available as tooltips on every source-status line. The panel follows the OS light/dark preference and high-contrast setting on Windows, and handles `WM_SETTINGCHANGE` and `WM_THEMECHANGED` so text, focus, disabled and error states stay readable.
+The Windows export gate is PE inspection only. `Hardware-only` is a gap requiring GPU/driver/WSI, not an implementation; status-label meanings are available as tooltips on every source-status line. The panel uses a fixed light Windows palette and standard light Win32 controls. High-contrast mode remains system-controlled, and the panel handles `WM_SETTINGCHANGE` and `WM_THEMECHANGED` so system accessibility colors can be applied.
 
 ## Why Win32 and not Qt
 
