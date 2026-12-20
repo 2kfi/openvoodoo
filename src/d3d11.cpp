@@ -582,6 +582,9 @@ struct ResourceObject {
   Surface *surface = nullptr;
   std::vector<u8> bytes;
   u64 backendHandle = 0;
+  u64 renderTargetHandle = 0;
+  DeviceObject *device = nullptr;
+  bool isBackBuffer = false;
   std::shared_ptr<ResourceObject> keeper;
 };
 
@@ -596,6 +599,7 @@ struct ViewObject {
   PrivateData privateData;
   ViewKind kind = ViewRenderTarget;
   std::shared_ptr<ResourceObject> resource;
+  ~ViewObject();
   std::shared_ptr<ViewObject> keeper;
 };
 
@@ -663,7 +667,7 @@ struct ContextObject {
   std::shared_ptr<ResourceObject> mapped;
   u32 mappedType = 0;
   std::shared_ptr<ResourceObject> pendingTextureWrite;
-  std::shared_ptr<ViewObject> renderTarget;
+  std::vector<std::shared_ptr<ViewObject>> renderTargets;
   std::shared_ptr<ViewObject> depthView;
   std::shared_ptr<ViewObject> shaderResource;
   std::shared_ptr<StateObject> blend;
@@ -729,6 +733,7 @@ ULONG OV_STDCALL deviceAddRef(void *face);
 ULONG OV_STDCALL contextAddRef(void *face);
 ULONG OV_STDCALL contextRelease(void *face);
 ULONG OV_STDCALL resourceAddRef(void *face);
+ULONG OV_STDCALL resourceRelease(void *face);
 ULONG OV_STDCALL viewAddRef(void *face);
 ULONG OV_STDCALL stateAddRef(void *face);
 ULONG OV_STDCALL swapAddRef(void *face);
@@ -854,6 +859,8 @@ HRESULT OV_STDCALL deviceCreateBuffer(void *face, const abi11::BufferDesc *desc,
   if (device->backend->createBuffer(nullptr, desc->byteWidth, &handle) != Status::Ok)
     return E_OUTOFMEMORY;
   ResourceObject *buffer = makeResource<ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_BUFFER);
+  buffer->device = device;
+  deviceAddRef(&device->face);
   buffer->bufferDesc = *desc;
   buffer->bytes.resize(desc->byteWidth);
   if (initialData && initialData->sysMem)
@@ -883,6 +890,18 @@ HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi11::Texture2DDesc 
   if (device->backend->createTexture(static_cast<int>(desc->width), static_cast<int>(desc->height),
                                      PixelFormat::ARGB8888, nullptr, &handle) != Status::Ok)
     return E_OUTOFMEMORY;
+  u64 renderTargetHandle = 0;
+  if (desc->bindFlags & abi11::D3D11_BIND_RENDER_TARGET) {
+    const BackendRenderTargetDesc targetDesc{static_cast<int>(desc->width),
+                                              static_cast<int>(desc->height),
+                                              PixelFormat::ARGB8888};
+    const Status targetStatus = device->backend->createRenderTarget(targetDesc,
+                                                                      &renderTargetHandle);
+    if (targetStatus != Status::Ok && targetStatus != Status::Unsupported) {
+      device->backend->destroyResource(handle);
+      return asHresult(targetStatus);
+    }
+  }
   std::vector<u8> pixels;
   if (initialData && initialData->sysMem) {
     const size_t step = pitch ? pitch : rowBytes;
@@ -896,9 +915,16 @@ HRESULT OV_STDCALL deviceCreateTexture2D(void *face, const abi11::Texture2DDesc 
       return E_OUTOFMEMORY;
   }
   ResourceObject *resource = makeResource<ResourceObject>(abi11::D3D11_RESOURCE_DIMENSION_TEXTURE2D);
+  resource->device = device;
+  deviceAddRef(&device->face);
   resource->textureDesc = *desc;
   resource->backendHandle = handle;
-  if (device->localBackend) {
+  resource->renderTargetHandle = renderTargetHandle;
+  if (renderTargetHandle != 0) {
+    resource->surface = device->backend->renderTargetSurface(renderTargetHandle);
+    if (resource->surface && !pixels.empty())
+      std::memcpy(resource->surface->pixels(), pixels.data(), pixels.size());
+  } else if (device->localBackend) {
     resource->owned.reset(new Surface());
     if (!resource->owned->create(static_cast<int>(desc->width), static_cast<int>(desc->height),
                                  PixelFormat::ARGB8888))
@@ -925,9 +951,12 @@ HRESULT makeView(void **result, ViewKind kind, const Vtbl *vtbl, void *resourceF
   ResourceObject *resource = textureResource(resourceFace, result);
   if (!resource || !resource->backendHandle)
     return E_INVALIDARG;
+  if (kind == ViewRenderTarget && !resource->renderTargetHandle && !resource->isBackBuffer)
+    return abi11::DXGI_ERROR_UNSUPPORTED;
   auto *view = new ViewObject();
   view->kind = kind;
   view->resource = resource->keeper;
+  resourceAddRef(&resource->face);
   view->face = {vtbl, view};
   view->keeper = std::shared_ptr<ViewObject>(view);
   *result = &view->face;
@@ -1134,6 +1163,30 @@ BackendPrimitive toPrimitive(u32 topology) {
   }
 }
 
+Surface *resourceRenderSurface(ResourceObject *resource) {
+  if (resource && resource->device && resource->device->backend &&
+      resource->renderTargetHandle != 0) {
+    Surface *surface = resource->device->backend->renderTargetSurface(resource->renderTargetHandle);
+    if (surface && surface->valid())
+      return surface;
+  }
+  return resource ? resource->surface : nullptr;
+}
+
+void syncRenderTargetMirror(ResourceObject *resource) {
+  if (!resource || !resource->device || !resource->device->backend ||
+      !resource->renderTargetHandle || !resource->surface)
+    return;
+  Surface *target = resourceRenderSurface(resource);
+  if (target && target != resource->surface && target->valid() &&
+      resource->surface->valid() && target->width() == resource->surface->width() &&
+      target->height() == resource->surface->height()) {
+    BlitFlags flags;
+    resource->surface->blit(*target, {0, 0, target->width(), target->height()},
+                            {0, 0, resource->surface->width(), resource->surface->height()}, flags);
+  }
+}
+
 void applyBackendState(ContextObject *context) {
   if (!context->device)
     return;
@@ -1143,6 +1196,10 @@ void applyBackendState(ContextObject *context) {
     const int y = static_cast<int>(context->viewport.topLeftY);
     state.viewport = {x, y, x + static_cast<int>(context->viewport.width),
                       y + static_cast<int>(context->viewport.height)};
+  } else if (!context->renderTargets.empty() && context->renderTargets[0] &&
+             context->renderTargets[0]->resource) {
+    const auto &desc = context->renderTargets[0]->resource->textureDesc;
+    state.viewport = {0, 0, static_cast<int>(desc.width), static_cast<int>(desc.height)};
   } else {
     state.viewport = {0, 0, context->device->width, context->device->height};
   }
@@ -1171,9 +1228,9 @@ void syncResource(ContextObject *context, ResourceObject *resource) {
   Backend *backend = context->device->backend.get();
   if (resource->dimension == abi11::D3D11_RESOURCE_DIMENSION_BUFFER) {
     backend->updateBuffer(resource->backendHandle, resource->bytes.data(), resource->bytes.size());
-  } else if (resource->surface) {
-    backend->updateTexture(resource->backendHandle, resource->surface->width(),
-                           resource->surface->height(), resource->surface->pixels());
+  } else if (Surface *surface = resourceRenderSurface(resource)) {
+    backend->updateTexture(resource->backendHandle, surface->width(), surface->height(),
+                           surface->pixels());
   }
 }
 
@@ -1191,10 +1248,10 @@ HRESULT OV_STDCALL contextMap(void *face, void *resource, u32, u32 mapType, u32,
     mapped->data = object->bytes.empty() ? nullptr : object->bytes.data();
     mapped->rowPitch = static_cast<u32>(object->bytes.size());
     mapped->depthPitch = mapped->rowPitch;
-  } else if (object->surface) {
-    mapped->data = object->surface->pixels();
-    mapped->rowPitch = static_cast<u32>(object->surface->pitch());
-    mapped->depthPitch = mapped->rowPitch * static_cast<u32>(object->surface->height());
+  } else if (Surface *surface = resourceRenderSurface(object)) {
+    mapped->data = surface->pixels();
+    mapped->rowPitch = static_cast<u32>(surface->pitch());
+    mapped->depthPitch = mapped->rowPitch * static_cast<u32>(surface->height());
   } else {
     context->mapped.reset();
     return E_INVALIDARG;
@@ -1307,19 +1364,33 @@ HRESULT OV_STDCALL contextIASetPrimitiveTopology(void *face, u32 topology) {
 }
 
 HRESULT OV_STDCALL contextOMSetRenderTargets(void *face, u32 count, void **views, void *depthView) {
-  if (count > 1 || (count && !views))
+  if (!face || count > 8 || (count && !views))
     return E_INVALIDARG;
   ContextObject *context = asContext(face);
-  context->renderTarget.reset();
-  context->depthView.reset();
-  if (count && views[0]) {
-    ViewObject *view = asView(views[0]);
-    if (view->kind != ViewRenderTarget)
+  std::vector<std::shared_ptr<ViewObject>> targets;
+  targets.reserve(count);
+  for (u32 i = 0; i < count; ++i) {
+    if (!views[i]) {
+      targets.emplace_back();
+      continue;
+    }
+    ViewObject *view = asView(views[i]);
+    if (view->kind != ViewRenderTarget || !view->resource ||
+        view->resource->device != context->device ||
+        (!view->resource->renderTargetHandle && !view->resource->isBackBuffer))
       return E_INVALIDARG;
-    context->renderTarget = view->keeper;
+    targets.push_back(view->keeper);
   }
-  if (depthView && asView(depthView)->kind == ViewDepthStencil)
-    context->depthView = asView(depthView)->keeper;
+  std::shared_ptr<ViewObject> depth;
+  if (depthView) {
+    ViewObject *view = asView(depthView);
+    if (view->kind != ViewDepthStencil || !view->resource ||
+        view->resource->device != context->device)
+      return E_INVALIDARG;
+    depth = view->keeper;
+  }
+  context->renderTargets = std::move(targets);
+  context->depthView = std::move(depth);
   return S_OK;
 }
 
@@ -1375,17 +1446,19 @@ HRESULT OV_STDCALL contextClearRenderTargetView(void *face, void *viewFace, cons
     return E_INVALIDARG;
   ContextObject *context = asContext(face);
   ViewObject *view = asView(viewFace);
-  if (view->kind != ViewRenderTarget || !view->resource || !context->device)
+  if (view->kind != ViewRenderTarget || !view->resource ||
+      view->resource->device != context->device)
     return E_INVALIDARG;
+  if (!view->resource->renderTargetHandle && !view->resource->isBackBuffer)
+    return abi11::DXGI_ERROR_UNSUPPORTED;
   applyBackendState(context);
   const Color clearColor{colorByte(color[0]), colorByte(color[1]), colorByte(color[2]),
                          colorByte(color[3])};
-  const HRESULT status = asHresult(context->device->backend->clear(clearColor, 1.0f));
-  // Only the local software path keeps offscreen CPU surfaces that must follow
-  // Backend::clear; non-local backends own their output target.
-  if (status == S_OK && context->device->localBackend && view->resource->surface) {
-    Surface *target = context->device->backend->frontSurface();
-    if (target && view->resource->surface != target)
+  const HRESULT status = asHresult(context->device->backend->clearRenderTarget(
+      view->resource->renderTargetHandle, clearColor, 1.0f));
+  if (status == S_OK) {
+    syncRenderTargetMirror(view->resource.get());
+    if (view->resource->surface && !view->resource->renderTargetHandle)
       view->resource->surface->clear(clearColor);
   }
   return status;
@@ -1399,12 +1472,12 @@ HRESULT OV_STDCALL contextClearDepthStencilView(void *face, void *viewFace, u32 
   ViewObject *view = asView(viewFace);
   if (view->kind != ViewDepthStencil || !view->resource || !context->device)
     return E_INVALIDARG;
-  if (flags & abi11::D3D11_CLEAR_STENCIL)
-    return E_NOTIMPL; // Backend has no stencil buffer.
-  if (!(flags & abi11::D3D11_CLEAR_DEPTH))
+  if (flags & ~(abi11::D3D11_CLEAR_DEPTH | abi11::D3D11_CLEAR_STENCIL))
+    return E_INVALIDARG;
+  if (!flags)
     return S_OK;
-  applyBackendState(context);
-  return asHresult(context->device->backend->clear({0, 0, 0, 0}, depth));
+  (void)depth;
+  return E_NOTIMPL; // No target-specific depth/stencil storage is implemented.
 }
 
 HRESULT OV_STDCALL contextUpdateSubresource(void *face, void *resourceFace, u32, const void *,
@@ -1434,7 +1507,8 @@ HRESULT OV_STDCALL contextUpdateSubresource(void *face, void *resourceFace, u32,
 
 HRESULT drawVertices(ContextObject *context, u32 vertexCount, u32 startVertex, const u32 *indices,
                      size_t indexCount) {
-  if (!context->vertexBuffer || !vertexCount || !context->device)
+  if (!context->vertexBuffer || !vertexCount || !context->device ||
+      context->renderTargets.empty())
     return abi11::DXGI_ERROR_INVALID_CALL;
   const std::vector<u8> &bytes = context->vertexBuffer->bytes;
   const size_t stride = context->stride ? context->stride : sizeof(BackendVertex);
@@ -1449,10 +1523,22 @@ HRESULT drawVertices(ContextObject *context, u32 vertexCount, u32 startVertex, c
     std::memcpy(&vertex, base + static_cast<size_t>(i) * stride, sizeof(vertex));
     vertices.push_back(vertex);
   }
+  std::vector<u64> targets;
+  targets.reserve(context->renderTargets.size());
+  for (const auto &view : context->renderTargets)
+    if (view && view->resource)
+      targets.push_back(view->resource->renderTargetHandle);
+  if (targets.empty())
+    return abi11::DXGI_ERROR_INVALID_CALL;
   applyBackendState(context);
-  return asHresult(context->device->backend->draw(
-      toPrimitive(context->topology), vertices.data(), vertices.size(),
-      context->vertexBuffer->backendHandle, indices, indexCount));
+  const HRESULT status = asHresult(context->device->backend->drawRenderTargets(
+      targets.data(), targets.size(), toPrimitive(context->topology), vertices.data(),
+      vertices.size(), context->vertexBuffer->backendHandle, indices, indexCount));
+  if (status == S_OK)
+    for (const auto &view : context->renderTargets)
+      if (view && view->resource)
+        syncRenderTargetMirror(view->resource.get());
+  return status;
 }
 
 HRESULT OV_STDCALL contextDraw(void *face, u32 vertexCount, u32 startVertex) {
@@ -1516,7 +1602,7 @@ void OV_STDCALL contextClearState(void *face) {
   context->vertexBuffer.reset();
   context->indexBuffer.reset();
   context->mapped.reset();
-  context->renderTarget.reset();
+  context->renderTargets.clear();
   context->depthView.reset();
   context->shaderResource.reset();
   context->blend.reset();
@@ -1570,9 +1656,27 @@ ULONG OV_STDCALL resourceAddRef(void *face) { return ++asResource(face)->refs; }
 ULONG OV_STDCALL resourceRelease(void *face) {
   ResourceObject *resource = asResource(face);
   const ULONG refs = --resource->refs;
-  if (refs == 0)
+  if (refs == 0) {
+    DeviceObject *device = resource->device;
+    if (device && device->backend) {
+      if (resource->backendHandle)
+        device->backend->destroyResource(resource->backendHandle);
+      if (resource->renderTargetHandle)
+        device->backend->destroyRenderTarget(resource->renderTargetHandle);
+    }
+    resource->backendHandle = 0;
+    resource->renderTargetHandle = 0;
+    resource->device = nullptr;
     resource->keeper.reset();
+    if (device)
+      deviceRelease(&device->face);
+  }
   return refs;
+}
+
+ViewObject::~ViewObject() {
+  if (resource)
+    resourceRelease(&resource->face);
 }
 
 HRESULT OV_STDCALL resourceGetType(void *face, u32 *dimension) {
@@ -1731,10 +1835,17 @@ HRESULT OV_STDCALL swapPresent(void *face, u32 syncInterval, u32 flags) {
   }
   // The selected backend always presents. A software backend also advances the
   // local CPU mirror so legacy Map(READ) sees the previous front buffer.
-  const HRESULT status = asHresult(swap->device->backend->present());
-  if (status == S_OK && swap->device->backend->kind() == BackendKind::Software &&
-      swap->back->surface && swap->front)
-    std::swap(*swap->back->surface, *swap->front);
+  const HRESULT status = asHresult(swap->device->backend->presentRenderTarget(
+      swap->back ? swap->back->renderTargetHandle : 0));
+  if (status == S_OK && swap->back) {
+    syncRenderTargetMirror(swap->back.get());
+    Surface *front = swap->device->backend->frontSurface();
+    if (front && front->valid() && swap->front && swap->front->valid()) {
+      BlitFlags flags;
+      swap->front->blit(*front, {0, 0, front->width(), front->height()},
+                        {0, 0, swap->front->width(), swap->front->height()}, flags);
+    }
+  }
   return status;
 }
 
@@ -1977,6 +2088,7 @@ void initVtables() {
   set<8>(SwapChainObject::vtbl, swapPresent);
   set<9>(SwapChainObject::vtbl, swapGetBuffer);
   set<12>(SwapChainObject::vtbl, swapGetDesc);
+  set<13>(SwapChainObject::vtbl, swapResizeBuffers);
 
   initResourceVtbl(ResourceObject::bufferVtbl);
   initResourceVtbl(ResourceObject::textureVtbl);
