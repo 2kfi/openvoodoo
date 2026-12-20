@@ -380,8 +380,8 @@ void populateBindings(AppState &state) {
           L"Descriptor heaps are CPU token heaps; no GPU-visible descriptors.", 0);
   setRow(8);
   addNumber(state, 2, L"D3D12 increment", &s.d3d12DescriptorIncrement, 1, 255,
-            L"Shim token stride only, not a driver descriptor increment.", 0);
-  setRow(9);
+            L"Shim token stride only, not a driver descriptor increment.", 1);
+  setRow(11);
 
   addStatic(state, 2, L"VRAM",
             L"No hardware VRAM; CPU-backed software surfaces", 1);
@@ -400,9 +400,6 @@ void populateBindings(AppState &state) {
   setRow(7);
   addStatic(state, 2, L"D3D11 exception",
             L"Zero-only; no flags accepted", 1);
-  setRow(11);
-  addStatic(state, 2, L"Source inventory",
-            L"Per-API counts in docs/FEATURE_MATRIX.md", 1, statusMeaningTooltip());
   setRow(12);
 }
 
@@ -849,8 +846,8 @@ void drawGroups(HWND window, HDC hdc, const AppState &state) {
     const int middleTop = top + scale(81, state.dpi);
     const int middleBottom = top + scale(181, state.dpi);
     const int lowerTop = top + scale(188, state.dpi);
-    const int lowerBottom = top + scale(281, state.dpi);
-    const int miscTop = top + scale(288, state.dpi);
+    const int lowerBottom = top + scale(261, state.dpi);
+    const int miscTop = top + scale(268, state.dpi);
     groups[0] = {{margin, top, width - margin, videoBottom}, L"Videocard"};
     groups[1] = {{margin, middleTop, margin + leftWidth, middleBottom}, L"Texturing"};
     groups[2] = {{rightX, middleTop, width - margin, middleBottom}, L"Resolution"};
