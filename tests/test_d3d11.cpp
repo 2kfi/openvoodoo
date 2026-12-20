@@ -1420,24 +1420,34 @@ void testD3D11RenderTargetSelectionAndMrtLimit() {
   assert(method<Unmap>(context, 15)(context, textureA, 0) == ov::S_OK);
   assert(method<Unmap>(context, 15)(context, textureB, 0) == ov::S_OK);
 
-  const ov::Vertex triangle[] = {vertex(-1, -1, 0, 0xff00ff00),
-                                 vertex(1, -1, 0, 0xff00ff00),
-                                 vertex(0, 1, 0, 0xff00ff00)};
+  struct PaddedVertex {
+    ov::Vertex vertex;
+    u32 padding;
+  };
+  // The first vertex is a red sentinel outside the viewport. The green
+  // triangle starts at vertex 1, and each entry has padding after its payload.
+  const PaddedVertex triangle[] = {
+      {vertex(2, 2, 0, 0xffff0000), 0xa5a5a5a5},
+      {vertex(-1, -1, 0, 0xff00ff00), 0x11111111},
+      {vertex(1, -1, 0, 0xff00ff00), 0x22222222},
+      {vertex(0, 1, 0, 0xff00ff00), 0x33333333},
+  };
   A::BufferDesc bufferDesc{};
   bufferDesc.byteWidth = sizeof(triangle);
   bufferDesc.bindFlags = A::D3D11_BIND_VERTEX_BUFFER;
   A::SubresourceData initial{triangle, 0, 0};
   void *vertexBuffer = nullptr;
   assert(method<CreateBuffer>(device, 3)(device, &bufferDesc, &initial, &vertexBuffer) == ov::S_OK);
-  const u32 stride = sizeof(ov::Vertex);
+  const u32 stride = sizeof(PaddedVertex);
   void *buffers[] = {vertexBuffer};
   assert(method<SetBuffers>(context, 18)(context, 0, 1, buffers, &stride, nullptr) == ov::S_OK);
   assert(method<Draw>(context, 13)(context, 3, 0) == A::DXGI_ERROR_UNSUPPORTED);
 
-  // Select only target B: Draw must affect B and leave target A unchanged.
+  // Select only target B: Draw must honor both the padded stream stride and
+  // nonzero StartVertexLocation, rather than reading raw bytes at offset zero.
   void *oneTarget[] = {rtvB};
   assert(method<SetTargets>(context, 33)(context, 1, oneTarget, nullptr) == ov::S_OK);
-  assert(method<Draw>(context, 13)(context, 3, 0) == ov::S_OK);
+  assert(method<Draw>(context, 13)(context, 3, 1) == ov::S_OK);
   mapA = {};
   mapB = {};
   assert(method<Map>(context, 14)(context, textureA, 0, A::D3D11_MAP_READ, 0, &mapA) == ov::S_OK);
@@ -1449,7 +1459,27 @@ void testD3D11RenderTargetSelectionAndMrtLimit() {
   assert(method<Unmap>(context, 15)(context, textureA, 0) == ov::S_OK);
   assert(method<Unmap>(context, 15)(context, textureB, 0) == ov::S_OK);
 
+  // DrawIndexed uses the same decoded stream path. Indices select the padded
+  // triangle vertices, so the backend must consume the decoded array here too.
+  const u32 drawIndices[] = {1, 2, 3};
+  A::BufferDesc indexDesc{};
+  indexDesc.byteWidth = sizeof(drawIndices);
+  indexDesc.bindFlags = 0x2; // D3D11_BIND_INDEX_BUFFER
+  A::SubresourceData indexInitial{drawIndices, 0, 0};
+  void *indexBuffer = nullptr;
+  assert(method<CreateBuffer>(device, 3)(device, &indexDesc, &indexInitial, &indexBuffer) == ov::S_OK);
+  assert(method<SetIndexBuffer>(context, 19)(context, indexBuffer, A::DXGI_FORMAT_R32_UINT, 0) ==
+         ov::S_OK);
+  assert(method<Clear>(context, 50)(context, rtvB, blue) == ov::S_OK);
+  assert(method<DrawIndexed>(context, 12)(context, 3, 0, 0) == ov::S_OK);
+  mapB = {};
+  assert(method<Map>(context, 14)(context, textureB, 0, A::D3D11_MAP_READ, 0, &mapB) == ov::S_OK);
+  pixelB = static_cast<const u8 *>(mapB.data) + 16 * mapB.rowPitch + 16 * 4;
+  assert(pixelB[1] > 200 && pixelB[0] < 50 && pixelB[2] < 50);
+  assert(method<Unmap>(context, 15)(context, textureB, 0) == ov::S_OK);
+
   method<ClearState>(context, 110)(context);
+  assert(method<Ref>(indexBuffer, 2)(indexBuffer) == 0);
   assert(method<Ref>(vertexBuffer, 2)(vertexBuffer) == 0);
   assert(method<Ref>(rtvA, 2)(rtvA) == 0);
   assert(method<Ref>(rtvB, 2)(rtvB) == 0);
