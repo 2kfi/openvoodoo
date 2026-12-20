@@ -586,6 +586,7 @@ struct ResourceObject {
   DeviceObject *device = nullptr;
   bool isBackBuffer = false;
   bool mapped = false;
+  u32 mappedType = 0;
   std::shared_ptr<ResourceObject> keeper;
 };
 
@@ -665,8 +666,6 @@ struct ContextObject {
   DeviceObject *device = nullptr;
   std::shared_ptr<ResourceObject> vertexBuffer;
   std::shared_ptr<ResourceObject> indexBuffer;
-  std::shared_ptr<ResourceObject> mapped;
-  u32 mappedType = 0;
   std::shared_ptr<ResourceObject> pendingTextureWrite;
   std::vector<std::shared_ptr<ViewObject>> renderTargets;
   std::shared_ptr<ViewObject> depthView;
@@ -1250,10 +1249,10 @@ HRESULT OV_STDCALL contextMap(void *face, void *resource, u32, u32 mapType, u32,
     return E_INVALIDARG;
   ContextObject *context = asContext(face);
   ResourceObject *object = asResource(resource);
+  if (object->device != context->device)
+    return E_INVALIDARG;
   if (object->mapped)
     return abi11::DXGI_ERROR_INVALID_CALL;
-  context->mapped = object->keeper;
-  context->mappedType = mapType;
   if (object->dimension == abi11::D3D11_RESOURCE_DIMENSION_BUFFER) {
     mapped->data = object->bytes.empty() ? nullptr : object->bytes.data();
     mapped->rowPitch = static_cast<u32>(object->bytes.size());
@@ -1263,27 +1262,28 @@ HRESULT OV_STDCALL contextMap(void *face, void *resource, u32, u32 mapType, u32,
     mapped->rowPitch = static_cast<u32>(surface->pitch());
     mapped->depthPitch = mapped->rowPitch * static_cast<u32>(surface->height());
   } else {
-    context->mapped.reset();
     return E_INVALIDARG;
   }
-  if (!mapped->data) {
-    context->mapped.reset();
+  if (!mapped->data)
     return E_INVALIDARG;
-  }
   object->mapped = true;
+  object->mappedType = mapType;
   return S_OK;
 }
 
 HRESULT OV_STDCALL contextUnmap(void *face, void *resource, u32) {
-  ContextObject *context = asContext(face);
-  if (!resource || !context)
+  if (!resource || !face)
     return E_INVALIDARG;
+  ContextObject *context = asContext(face);
   ResourceObject *object = asResource(resource);
-  if (context->mapped.get() == object && context->mappedType != abi11::D3D11_MAP_READ)
+  if (object->device != context->device)
+    return E_INVALIDARG;
+  if (!object->mapped)
+    return S_OK;
+  if (object->mappedType != abi11::D3D11_MAP_READ)
     syncResource(context, object);
   object->mapped = false;
-  context->mapped.reset();
-  context->mappedType = 0;
+  object->mappedType = 0;
   return S_OK;
 }
 
@@ -1617,7 +1617,6 @@ void OV_STDCALL contextClearState(void *face) {
   ContextObject *context = asContext(face);
   context->vertexBuffer.reset();
   context->indexBuffer.reset();
-  context->mapped.reset();
   context->renderTargets.clear();
   context->depthView.reset();
   context->shaderResource.reset();
@@ -2250,9 +2249,10 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDevice(
   auto *object = new d3d11::DeviceObject(d3d11::selectBackend(driverType));
   object->flags = flags;
   object->level = level;
-  if (d3d11::initializeDevice(object, object->width, object->height) != Status::Ok) {
+  const Status backendStatus = d3d11::initializeDevice(object, object->width, object->height);
+  if (backendStatus != Status::Ok) {
     delete object;
-    return E_OUTOFMEMORY;
+    return d3d11::asHresult(backendStatus);
   }
   auto *context = new d3d11::ContextObject(object);
   object->context = context;
@@ -2290,13 +2290,14 @@ extern "C" OV_EXPORT HRESULT OV_STDCALL D3D11CreateDeviceAndSwapChain(
   owner->height = height;
   BackendWindowDesc window{};
   window.nativeWindowHandle = reinterpret_cast<uintptr_t>(swapChainDesc->outputWindow);
-  if (d3d11::initializeDevice(owner, width, height, window) != Status::Ok) {
+  const Status backendStatus = d3d11::initializeDevice(owner, width, height, window);
+  if (backendStatus != Status::Ok) {
     d3d11::destroyFresh(owner,
                         static_cast<d3d11::ContextObject *>(
                             static_cast<d3d11::Face *>(*immediateContext)->object));
     *device = nullptr;
     *immediateContext = nullptr;
-    return E_OUTOFMEMORY;
+    return d3d11::asHresult(backendStatus);
   }
   d3d11::ContextObject *context = static_cast<d3d11::ContextObject *>(
       static_cast<d3d11::Face *>(*immediateContext)->object);
