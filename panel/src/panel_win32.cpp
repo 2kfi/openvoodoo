@@ -388,10 +388,10 @@ void populateBindings(AppState &state) {
   setRow(0);
   addNumber(state, 2, L"Scaling (%)", &s.scaling, 50, 400,
             L"Allowed range: 50-400 percent.", 1);
-  setRow(2);
+  setRow(3);
   addChoice(state, 2, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
             L"Profile preference only; this UI does not change a display mode.", 1);
-  setRow(3);
+  setRow(4);
   addChoice(state, 2, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
             L"Recorded preference; no scanout or present-timing validation is performed.", 1);
   setRow(5);
