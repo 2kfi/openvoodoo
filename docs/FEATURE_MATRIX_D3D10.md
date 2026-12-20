@@ -49,20 +49,19 @@ creation input, not backend state.
   bytes. Slot order, arity, and the 98-slot count are unchanged. Not
   backend/driver private data.
 - Views/state objects: RTV/DSV/SRV creation, blend/depth-stencil/rasterizer/sampler
-  state creation, `OMSetRenderTargets`, `OMSetBlendState`, `OMSetDepthStencilState`,
-  `RSSetState`, `RSSetViewports`, `RSSetScissorRects`, `IASetPrimitiveTopology`,
-  `IASetVertexBuffers`, `IASetIndexBuffer`, `IASetInputLayout` (stored),
-  `PSSetSamplers` (slot 6), `ClearState`, `Flush`.
-  In the feature matrix `IASetInputLayout`, `OMSetRenderTargets`, `OMSetBlendState`,
-  `OMSetDepthStencilState` and `RSSetState` are `Approximated`: state is stored and
-  only partially mapped (no layout semantics, no bound DSV/depth target in draws,
-  blend op/`BlendFactor`/sample mask and stencil ref/funcs/ops/mask ignored, fill
-  mode/depth func/depth bias ignored).
-- Rendering: `ClearRenderTargetView` clears CPU mirror and, when backend path is
-  active, translates to `ov::Backend::clear` with `ov::BackendState`. `ClearDepthStencilView`
-  clears depth/stencil mirror for supported formats. `Draw`/`DrawIndexed` build
-  `ov::BackendVertex` data from bound vertex/index buffers and issue `Backend::draw`
-  after `Backend::restoreState`; state is captured with `Backend::saveState`.
+  state creation, OMSetRenderTargets, OMSetBlendState, OMSetDepthStencilState,
+  RSSetState, RSSetViewports, RSSetScissorRects, IASetPrimitiveTopology,
+  IASetVertexBuffers, IASetIndexBuffer, IASetInputLayout (stored),
+  PSSetSamplers (slot 6), ClearState, and Flush. Bound RTV resources own
+  independent backend target handles. Clear routes to the supplied view;
+  Draw/DrawIndexed route to RTV[0]. Depth/stencil clear is not implemented
+  because the shim has no D3D10 depth/stencil storage.
+- Rendering: ClearRenderTargetView routes through Backend::clearRenderTarget
+  for the supplied RTV target handle; Draw and DrawIndexed use
+  Backend::drawRenderTarget for RTV slot 0 after applying BackendState. The CPU
+  mirror maps the selected target surface, and target writes are synchronized
+  to the texture resource used for later sampling. Depth/stencil clear is a
+  no-op because there is no D3D10 depth/stencil storage.
 - State translation (`buildBackendState`): first viewport (or RTV[0] resource
   size), first scissor rect when `scissorEnable`, cull mode, blend enable and
   slot-0 source/destination factors as a best-effort `BlendMode`, depth
