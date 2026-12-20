@@ -585,6 +585,7 @@ struct ResourceObject {
   u64 renderTargetHandle = 0;
   DeviceObject *device = nullptr;
   bool isBackBuffer = false;
+  bool mapped = false;
   std::shared_ptr<ResourceObject> keeper;
 };
 
@@ -1249,6 +1250,8 @@ HRESULT OV_STDCALL contextMap(void *face, void *resource, u32, u32 mapType, u32,
     return E_INVALIDARG;
   ContextObject *context = asContext(face);
   ResourceObject *object = asResource(resource);
+  if (object->mapped)
+    return abi11::DXGI_ERROR_INVALID_CALL;
   context->mapped = object->keeper;
   context->mappedType = mapType;
   if (object->dimension == abi11::D3D11_RESOURCE_DIMENSION_BUFFER) {
@@ -1263,7 +1266,12 @@ HRESULT OV_STDCALL contextMap(void *face, void *resource, u32, u32 mapType, u32,
     context->mapped.reset();
     return E_INVALIDARG;
   }
-  return mapped->data ? S_OK : E_INVALIDARG;
+  if (!mapped->data) {
+    context->mapped.reset();
+    return E_INVALIDARG;
+  }
+  object->mapped = true;
+  return S_OK;
 }
 
 HRESULT OV_STDCALL contextUnmap(void *face, void *resource, u32) {
@@ -1273,6 +1281,7 @@ HRESULT OV_STDCALL contextUnmap(void *face, void *resource, u32) {
   ResourceObject *object = asResource(resource);
   if (context->mapped.get() == object && context->mappedType != abi11::D3D11_MAP_READ)
     syncResource(context, object);
+  object->mapped = false;
   context->mapped.reset();
   context->mappedType = 0;
   return S_OK;
@@ -1889,7 +1898,8 @@ HRESULT OV_STDCALL swapResizeBuffers(void *face, u32 bufferCount, u32 width, u32
   if (!newWidth || !newHeight || newWidth > MaxTextureDimension ||
       newHeight > MaxTextureDimension)
     return E_INVALIDARG;
-  if (!swap->back || swap->back->refs != 1 || swap->back.use_count() != 2)
+  if (!swap->back || swap->back->mapped || swap->back->refs != 1 ||
+      swap->back.use_count() != 2)
     return abi11::DXGI_ERROR_INVALID_CALL;
 
   std::unique_ptr<Surface> nextFront(new Surface());
