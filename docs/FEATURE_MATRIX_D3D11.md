@@ -31,10 +31,11 @@ destination fails initialization or presentation rather than reporting success.
 - OMSetRenderTargets stores up to eight device-owned RTVs and an optional DSV.
   ClearRenderTargetView routes to the resource named by its view, regardless of
   which RTV is currently bound.
-- Draw and DrawIndexed use RTV slot 0. A draw with another non-null RTV slot
-  also bound returns DXGI_ERROR_UNSUPPORTED: shader execution and distinct
-  pixel-shader MRT outputs are not implemented. A missing slot-0 RTV returns
-  DXGI_ERROR_INVALID_CALL.
+- Draw and DrawIndexed use RTV slot 0. With no color RTV bound, a valid
+  draw call succeeds as a no-op because there is no color output destination.
+  A non-null RTV in a later slot while slot 0 is empty, or another non-null RTV
+  alongside slot 0, returns DXGI_ERROR_UNSUPPORTED: shader execution and
+  distinct pixel-shader MRT outputs are not implemented.
 - ClearDepthStencilView returns E_NOTIMPL for requested depth/stencil clears.
   There is no D3D11 depth/stencil storage; a depth clear must not accidentally
   clear the color target.
