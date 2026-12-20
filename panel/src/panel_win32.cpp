@@ -292,24 +292,14 @@ void populateBindings(AppState &state) {
           0, 300);
 
   // General tab mirrors the reference categories: Rendering, Appearance,
-  // Color adjustments and Miscellaneous. Only settings that OpenVoodoo stores
-  // are editable; unsupported categories are explanatory text, not fake controls.
-  addChoice(state, 0, L"Renderer", &s.renderer,
-            {L"Software", L"Legacy (no runtime effect)"},
-            L"Software is the only working renderer. Vulkan currently provides device discovery only.", 0);
+  // Color adjustments and Miscellaneous. Rendering details are informational;
+  // editable output preferences live on DirectX so each setting has one binding.
+  addStatic(state, 0, L"Output API", L"Software renderer only", 0);
   setRow(0);
-  addNumber(state, 0, L"Scaling (%)", &s.scaling, 50, 400,
-            L"Allowed range: 50-400 percent.", 0);
+  addStatic(state, 0, L"Adapter", L"No physical GPU selector", 0);
   setRow(1);
-  addChoice(state, 0, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
-            L"Profile preference only; this UI does not change a display mode.", 0);
+  addStatic(state, 0, L"Vulkan", L"Device discovery only; no renderer or presentation", 0);
   setRow(2);
-  addChoice(state, 0, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
-            L"Recorded preference; no scanout or present-timing validation is performed.", 0);
-  setRow(3);
-  addStatic(state, 0, L"Output boundary",
-            L"Software output only; no hardware presentation path", 0);
-  setRow(4);
 
   addChoice(state, 0, L"Theme", &s.theme, {L"Light", L"Dark", L"Follow OS"},
             L"Follow OS uses the Windows light/dark preference and high-contrast setting.", 1);
