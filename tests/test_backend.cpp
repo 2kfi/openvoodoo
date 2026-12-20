@@ -293,7 +293,11 @@ void testSoftwareCapabilitiesAndResize() {
 
   const ov::BackendCapabilities caps = backend->capabilities();
   CHECK(!caps.hardwareAcceleration);
+#ifdef _WIN32
+  CHECK(caps.windowPresentation);
+#else
   CHECK(!caps.windowPresentation);
+#endif
   CHECK(caps.offscreenRendering);
   CHECK(caps.depthBuffer);
   CHECK(!caps.stencilBuffer);
@@ -376,7 +380,10 @@ void testSoftwareExplicitRenderTargets() {
   CHECK(isRed(firstSurface->get(16, 16)));
   CHECK(isBlue(secondSurface->get(16, 16)));
 
-  CHECK(backend->restoreState(drawState()) == ov::Status::Ok);
+  ov::BackendState targetState = drawState();
+  targetState.viewport = {0, 0, 32, 32};
+  targetState.scissor = targetState.viewport;
+  CHECK(backend->restoreState(targetState) == ov::Status::Ok);
   const ov::BackendVertex triangle[] = {makeVertex(-1, -1, 0, 0xff00ff00),
                                         makeVertex(1, -1, 0, 0xff00ff00),
                                         makeVertex(0, 1, 0, 0xff00ff00)};
@@ -439,6 +446,8 @@ void testSoftwareNativeWindowPresentation() {
   CHECK(window != nullptr);
   if (!window)
     return;
+  ShowWindow(window, SW_SHOWNOACTIVATE);
+  UpdateWindow(window);
 
   auto backend = ov::createBackend(ov::BackendKind::Software);
   CHECK(backend != nullptr);
