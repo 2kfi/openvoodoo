@@ -379,8 +379,8 @@ void populateBindings(AppState &state) {
   addBool(state, 2, L"D3D12 CPU heaps", &s.d3d12CpuDescriptorHeaps,
           L"Descriptor heaps are CPU token heaps; no GPU-visible descriptors.", 0);
   setRow(8);
-  addChoice(state, 2, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
-            L"Recorded preference; no scanout or present-timing validation is performed.", 0);
+  addNumber(state, 2, L"D3D12 increment", &s.d3d12DescriptorIncrement, 1, 255,
+            L"Shim token stride only, not a driver descriptor increment.", 0);
   setRow(9);
 
   addStatic(state, 2, L"VRAM",
@@ -392,12 +392,12 @@ void populateBindings(AppState &state) {
   addChoice(state, 2, L"Display mode", &s.fullscreen, {L"Windowed", L"Fullscreen"},
             L"Profile preference only; this UI does not change a display mode.", 1);
   setRow(3);
+  addChoice(state, 2, L"VSync behavior", &s.vsync, {L"Off", L"On", L"Adaptive"},
+            L"Recorded preference; no scanout or present-timing validation is performed.", 1);
+  setRow(5);
   addNumber(state, 2, L"MSAA samples", &s.msaa, 0, 4,
             L"Recorded only; the shims do not perform hardware multisampling.", 1);
   setRow(7);
-  addNumber(state, 2, L"D3D12 increment", &s.d3d12DescriptorIncrement, 1, 255,
-            L"Shim token stride only, not a driver descriptor increment.", 1);
-  setRow(10);
   addStatic(state, 2, L"D3D11 exception",
             L"Zero-only; no flags accepted", 1);
   setRow(11);
