@@ -166,6 +166,17 @@ public:
     return target == 0 ? draw(primitive, vertices, count, vertexBuffer, indices, indexCount)
                        : Status::Unsupported;
   }
+  virtual Status drawRenderTargets(const u64 *targets, size_t targetCount,
+                                   BackendPrimitive primitive, const BackendVertex *vertices,
+                                   size_t count, u64 vertexBuffer = 0,
+                                   const u32 *indices = nullptr, size_t indexCount = 0) {
+    if (!targets || targetCount == 0)
+      return Status::InvalidArgument;
+    if (targetCount != 1)
+      return Status::Unsupported;
+    return drawRenderTarget(targets[0], primitive, vertices, count, vertexBuffer, indices,
+                            indexCount);
+  }
   virtual Surface *renderTargetSurface(u64 target) {
     return target == 0 ? frontSurface() : nullptr;
   }
