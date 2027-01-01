@@ -1194,7 +1194,10 @@ FxBool FX_CALL grLfbReadRegion(GrBuffer_t src_buffer, FxU32 src_x, FxU32 src_y, 
       src_width == 0 || src_height == 0)
     return FXFALSE;
   const size_t rowBytes = static_cast<size_t>(src_width) * 4;
-  if (static_cast<size_t>(dst_stride) < rowBytes)
+  const size_t stride = static_cast<size_t>(dst_stride);
+  if (stride < rowBytes)
+    return FXFALSE;
+  if (src_height > 1 && stride > (static_cast<size_t>(-1) / static_cast<size_t>(src_height - 1)))
     return FXFALSE;
   ov::Surface *surface = cpuSurface(s, src_buffer);
   if (!surface) {
@@ -1207,8 +1210,12 @@ FxBool FX_CALL grLfbReadRegion(GrBuffer_t src_buffer, FxU32 src_x, FxU32 src_y, 
       src_height > height - src_y)
     return FXFALSE;
   auto *out = static_cast<unsigned char *>(dst_data);
+  if (src_x == 0 && src_width == width && stride == rowBytes) {
+    std::memcpy(out, surface->row(static_cast<int>(src_y)), rowBytes * static_cast<size_t>(src_height));
+    return FXTRUE;
+  }
   for (FxU32 row = 0; row < src_height; ++row)
-    std::memcpy(out + static_cast<size_t>(row) * dst_stride,
+    std::memcpy(out + static_cast<size_t>(row) * stride,
                 surface->row(static_cast<int>(src_y + row)) + static_cast<size_t>(src_x) * 4,
                 rowBytes);
   return FXTRUE;

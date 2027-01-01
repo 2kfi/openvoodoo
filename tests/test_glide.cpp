@@ -708,6 +708,15 @@ void testSoftwareLfbContract() {
   assert(grLfbReadRegion(GR_BUFFER_BACKBUFFER, 0, 0, 0, 1, 4, &pixel) == FXFALSE);
   assert(grLfbReadRegion(99, 0, 0, 1, 1, 4, &pixel) == FXFALSE);
 
+  {
+    grBufferClear(0x112233, 255, GR_ZDEPTHVALUE_FARTHEST);
+    unsigned char fullRow[640 * 4];
+    assert(grLfbReadRegion(GR_BUFFER_BACKBUFFER, 0, 0, 640, 1, 640 * 4, fullRow) == FXTRUE);
+    FxU32 fullPixel = 0;
+    memcpy(&fullPixel, fullRow, 4);
+    assert(fullPixel == 0xff112233u);
+  }
+
   grBufferClear(0x010203, 255, GR_ZDEPTHVALUE_FARTHEST);
   GrLfbInfo_t info{};
   assert(grLfbLock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER, GR_LFBWRITEMODE_8888,
