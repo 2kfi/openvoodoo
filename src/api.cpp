@@ -142,12 +142,16 @@ extern "C" OVRasterizer *ov_rasterizer_create(OVSurface *target) {
 extern "C" void ov_rasterizer_destroy(OVRasterizer *rasterizer) { delete rasterizer; }
 
 extern "C" void ov_rasterizer_set_viewport(OVRasterizer *rasterizer, int x, int y, int w, int h) {
+  if (!rasterizer)
+    return;
   rasterizer->rasterizer.setViewport({x, y, x + w, y + h});
   rasterizer->rasterizer.setScissor({x, y, x + w, y + h});
 }
 
 extern "C" void ov_rasterizer_set_transform(OVRasterizer *rasterizer, int state,
                                            const float *matrix16) {
+  if (!rasterizer || !matrix16)
+    return;
   if (state < OV_TRANSFORM_VIEW || state > OV_TRANSFORM_WORLD)
     return;
   ov::Mat4 matrix{};
@@ -156,23 +160,33 @@ extern "C" void ov_rasterizer_set_transform(OVRasterizer *rasterizer, int state,
 }
 
 extern "C" void ov_rasterizer_set_texture(OVRasterizer *rasterizer, const OVSurface *texture) {
+  if (!rasterizer)
+    return;
   rasterizer->rasterizer.setTexture(texture ? &texture->surface : nullptr);
 }
 
 extern "C" void ov_rasterizer_set_blend(OVRasterizer *rasterizer, int mode) {
+  if (!rasterizer)
+    return;
   rasterizer->rasterizer.setBlendMode(static_cast<ov::BlendMode>(mode));
 }
 
 extern "C" void ov_rasterizer_set_depth_test(OVRasterizer *rasterizer, int enabled) {
+  if (!rasterizer)
+    return;
   rasterizer->rasterizer.setDepthTest(enabled != 0);
 }
 
 extern "C" void ov_rasterizer_set_fog(OVRasterizer *rasterizer, int enabled, uint32_t argb,
                                      float start, float end) {
+  if (!rasterizer)
+    return;
   rasterizer->rasterizer.setFog(enabled != 0, ov::makeColor(argb), start, end);
 }
 
 extern "C" void ov_rasterizer_clear(OVRasterizer *rasterizer, uint32_t argb, float depth) {
+  if (!rasterizer)
+    return;
   rasterizer->rasterizer.clear(ov::makeColor(argb), depth);
 }
 
