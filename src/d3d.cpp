@@ -4996,14 +4996,19 @@ HRESULT OV_STDCALL textureGetDevice9(void *face, void **result) {
 
 HRESULT OV_STDCALL surfaceLockRect9(void *face, abi::D3DLockedRect *locked, const Rect *rect,
                                     DWORD flags) {
+  TextureObject *texture = asSurface(face);
+  if (texture->locked)
+    return abi::D3DERR_INVALIDCALL;
   const HRESULT result = surfaceLockRect(face, locked, rect, flags);
   if (result == S_OK)
-    asSurface(face)->locked = true;
+    texture->locked = true;
   return result;
 }
 
 HRESULT OV_STDCALL surfaceUnlockRect9(void *face) {
   TextureObject *texture = asSurface(face);
+  if (!texture->locked)
+    return abi::D3DERR_INVALIDCALL;
   texture->locked = false;
   updateTexture9(texture);
   return S_OK;
@@ -5026,6 +5031,8 @@ HRESULT OV_STDCALL textureUnlockRect9(void *face, DWORD level) {
   if (level != 0)
     return abi::D3DERR_INVALIDCALL;
   TextureObject *texture = asTexture(face);
+  if (!texture->locked)
+    return abi::D3DERR_INVALIDCALL;
   texture->locked = false;
   updateTexture9(texture);
   return S_OK;
