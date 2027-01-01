@@ -12,6 +12,7 @@ public:
 
   bool load(const std::string &path);
   bool save(const std::string &path) const;
+  void clear();
   bool has(const std::string &key) const;
 
   int getInt(const std::string &key, int fallback) const;

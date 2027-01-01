@@ -64,8 +64,10 @@ unsafe extern "C" {
     fn ov_rasterizer_clear(r: *mut OVRasterizer, argb: u32, depth: f32);
     fn ov_rasterizer_draw_triangles(r: *mut OVRasterizer, vertices: *const f32, count: c_int);
     fn ov_rasterizer_draw_lines(r: *mut OVRasterizer, vertices: *const f32, count: c_int);
+    fn ov_config_new() -> *mut OVConfig;
     fn ov_config_load(path: *const c_char) -> *mut OVConfig;
     fn ov_config_free(config: *mut OVConfig);
+    fn ov_config_clear(config: *mut OVConfig);
     fn ov_config_has(config: *const OVConfig, key: *const c_char) -> c_int;
     fn ov_config_get_int(config: *const OVConfig, key: *const c_char, fallback: c_int) -> c_int;
     fn ov_config_get_bool(config: *const OVConfig, key: *const c_char, fallback: c_int) -> c_int;
@@ -226,10 +228,20 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn new() -> Self {
+        let ptr = unsafe { ov_config_new() };
+        assert!(!ptr.is_null(), "failed to create config");
+        Self { ptr }
+    }
+
     pub fn load(path: &str) -> Option<Self> {
         let path = c_string(path);
         let ptr = unsafe { ov_config_load(path.as_ptr()) };
         (!ptr.is_null()).then_some(Self { ptr })
+    }
+
+    pub fn clear(&mut self) {
+        unsafe { ov_config_clear(self.ptr) }
     }
 
     pub fn has(&self, key: &str) -> bool {
@@ -281,6 +293,12 @@ impl Config {
     pub fn save(&self, path: &str) -> bool {
         let path = c_string(path);
         unsafe { ov_config_save(self.ptr, path.as_ptr()) != 0 }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
