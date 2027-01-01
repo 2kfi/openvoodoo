@@ -5456,9 +5456,11 @@ HRESULT OV_STDCALL makeIndexBuffer9(void *face, UINT bytes, DWORD usage, DWORD f
                                     void **result, void *) {
   (void)usage;
   (void)pool;
-  if (!result || (format != d3d9Index16 && format != d3d9Index32))
+  if (!result)
     return E_INVALIDARG;
   *result = nullptr;
+  if (bytes == 0 || (format != d3d9Index16 && format != d3d9Index32))
+    return E_INVALIDARG;
   DeviceObject *device = asDevice(face);
   BufferObject *buffer = createBuffer(9, bytes, 0);
   buffer->format = format;
