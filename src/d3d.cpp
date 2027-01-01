@@ -3714,16 +3714,25 @@ HRESULT OV_STDCALL queryGetData(void *face, void *data, DWORD size, DWORD flags)
 
 HRESULT setStreamSource(void *face, void *stream, UINT stride) {
   DeviceObject *device = asDevice(face);
-  device->stream.reset();
-  device->stride = stride;
   if (stream) {
-    device->stream = std::static_pointer_cast<BufferObject>(asBuffer(stream)->keeper);
-    device->fvf = device->stream->fvf;
+    auto *f = static_cast<Face *>(stream);
+    if (!f || f->vtbl != &BufferObject::vtbl8)
+      return abi::D3DERR_INVALIDCALL;
+    BufferObject *buffer = asBuffer(stream);
+    if (buffer->version != 8 || buffer->format != 0)
+      return abi::D3DERR_INVALIDCALL;
+    device->stream = std::static_pointer_cast<BufferObject>(buffer->keeper);
+    device->stride = stride;
+    device->fvf = buffer->fvf;
     if (device->version == 8)
       static_cast<D3D8Backend *>(device->backend.get())
-          ->setStream(device->stream->backendHandle, stride, device->stream->fvf);
-  } else if (device->version == 8) {
-    static_cast<D3D8Backend *>(device->backend.get())->setStream(0, 0, 0);
+          ->setStream(buffer->backendHandle, stride, buffer->fvf);
+  } else {
+    device->stream.reset();
+    device->stride = stride;
+    device->fvf = 0;
+    if (device->version == 8)
+      static_cast<D3D8Backend *>(device->backend.get())->setStream(0, 0, 0);
   }
   return S_OK;
 }
