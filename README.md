@@ -5,15 +5,15 @@
 </p>
 
 <p align="center">
-  <strong>An open compatibility layer for legacy graphics APIs.</strong><br>
-  <em>Legacy graphics. Open by design.</em>
+  <strong>A source-available compatibility layer for legacy graphics APIs.</strong><br>
+  <em>Legacy graphics. Source visible by design.</em>
 </p>
 
 <p align="center">
   <a href="https://github.com/2kfi/openvoodoo/releases/latest"><img src="https://img.shields.io/github/v/release/2kfi/openvoodoo?display_name=tag&color=59D6F5" alt="Latest release"></a>
   <a href="https://github.com/2kfi/openvoodoo/actions/workflows/msvc-x64.yml"><img src="https://github.com/2kfi/openvoodoo/actions/workflows/msvc-x64.yml/badge.svg" alt="Windows CI"></a>
   <img src="https://img.shields.io/badge/C%2B%2B-17-568CFA" alt="C++17">
-  <img src="https://img.shields.io/badge/license-MIT-78CDAA" alt="MIT License">
+  <img src="https://img.shields.io/badge/source-available-78CDAA" alt="Source-available">
 </p>
 
 ---
@@ -26,7 +26,7 @@ New APIs arrive. Hardware changes. Drivers evolve. Operating systems move forwar
 
 The compatibility layer is where those generations meet.
 
-**OpenVoodoo is an independent, clean-room effort to build that layer as open software:** a shared C++ foundation for legacy Windows graphics interfaces, backed by explicit ABI work, a software reference renderer, developer libraries, and practical Windows deployment tools.
+**OpenVoodoo is an independent, clean-room project published as source-available software:** a shared C++ foundation for legacy Windows graphics interfaces, backed by explicit ABI work, a software reference renderer, developer libraries, and practical Windows deployment tools.
 
 This is not a promise that every old application already works. It is a project to make the compatibility problem understandable, testable, and progressively more complete.
 
@@ -220,6 +220,6 @@ For implementation details, start with:
 
 OpenVoodoo is independent. It is not dgVoodoo2, does not claim to be an equivalent replacement, and is not affiliated with or endorsed by dgVoodoo2 or any graphics API or hardware vendor.
 
-**Legacy graphics. Open by design.**
+**Legacy graphics. Source visible by design.**
 
-Distributed under the [MIT License](LICENSE). Maintained by **2kfi**.
+Distributed under the custom source-available terms in [LICENSE](LICENSE). This is not the standard MIT License or an OSI-approved open-source license. See [Source availability and repository visibility](docs/SOURCE_AVAILABILITY_AND_TRACKING.md). Maintained by **2kfi**.
