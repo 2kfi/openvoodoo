@@ -1851,7 +1851,10 @@ HRESULT OV_STDCALL deviceGetBackBuffer8(void *face, UINT backBuffer, DWORD type,
   if (backBuffer != 0 || type != 0)
     return abi::D3DERR_INVALIDCALL;
   DeviceObject *device = asDevice(face);
-  *result = &createSurfaceView(device, *device->backend->frontSurface())->surfaceFace8;
+  Surface *front = device->backend ? device->backend->frontSurface() : nullptr;
+  if (!front)
+    return abi::D3DERR_INVALIDCALL;
+  *result = &createSurfaceView(device, *front)->surfaceFace8;
   return S_OK;
 }
 
@@ -1916,8 +1919,12 @@ HRESULT OV_STDCALL deviceSetRenderTarget8(void *, void *target, void *) {
 HRESULT OV_STDCALL deviceGetRenderTarget8(void *face, void **result) {
   if (!result)
     return E_INVALIDARG;
+  *result = nullptr;
   DeviceObject *device = asDevice(face);
-  *result = &createSurfaceView(device, *device->backend->frontSurface())->surfaceFace8;
+  Surface *front = device->backend ? device->backend->frontSurface() : nullptr;
+  if (!front)
+    return abi::D3DERR_INVALIDCALL;
+  *result = &createSurfaceView(device, *front)->surfaceFace8;
   return S_OK;
 }
 
