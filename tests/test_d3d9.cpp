@@ -718,6 +718,17 @@ void testStateBlockRoundTrip() {
   CHECK(method<SetScissor>(device, 75)(device, &otherScissor) == ov::S_OK);
   CHECK(method<SetFVF>(device, 89)(device, 0) == ov::S_OK);
   CHECK(method<SetTexture>(device, 65)(device, 0, nullptr) == ov::S_OK);
+  void *boundNull = texture;
+  CHECK(method<GetTexture>(device, 64)(device, 0, &boundNull) == ov::S_OK);
+  CHECK(boundNull == nullptr);
+  void *boundStream = texture;
+  ov::UINT streamOffset = 99;
+  ov::UINT streamStride = 99;
+  CHECK(method<ov::HRESULT (*)(void *, ov::UINT, void **, ov::UINT *, ov::UINT *)>(device, 101)(
+            device, 0, &boundStream, &streamOffset, &streamStride) == ov::S_OK);
+  CHECK(boundStream == nullptr);
+  CHECK(streamOffset == 0);
+  CHECK(streamStride == 0);
 
   CHECK(method<NoArgs>(block, 5)(block) == ov::S_OK);
 
