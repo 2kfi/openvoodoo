@@ -1251,11 +1251,17 @@ FxBool FX_CALL grLfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writ
   const size_t bpp = bytesPerLfbPixel(static_cast<FxU32>(writeMode));
   const FxU32 stride = width * static_cast<FxU32>(bpp);
   s.lockedCopy.assign(static_cast<size_t>(stride) * height, 0);
-  for (FxU32 y = 0; y < height; ++y)
-    for (FxU32 x = 0; x < width; ++x)
-      writeLfbPixel(s.lockedCopy.data() + static_cast<size_t>(y) * stride +
-                        static_cast<size_t>(x) * bpp,
-                    static_cast<FxU32>(writeMode), surface->get(static_cast<int>(x), static_cast<int>(y)));
+  if (static_cast<FxU32>(writeMode) == kLfbFmt8888 && surface->format() == ov::PixelFormat::ARGB8888) {
+    for (FxU32 y = 0; y < height; ++y)
+      std::memcpy(s.lockedCopy.data() + static_cast<size_t>(y) * stride,
+                  surface->row(static_cast<int>(y)), static_cast<size_t>(stride));
+  } else {
+    for (FxU32 y = 0; y < height; ++y)
+      for (FxU32 x = 0; x < width; ++x)
+        writeLfbPixel(s.lockedCopy.data() + static_cast<size_t>(y) * stride +
+                          static_cast<size_t>(x) * bpp,
+                      static_cast<FxU32>(writeMode), surface->get(static_cast<int>(x), static_cast<int>(y)));
+  }
   info->size = static_cast<int>(sizeof(GrLfbInfo_t));
   info->lfbPtr = s.lockedCopy.data();
   info->strideInBytes = stride;
@@ -1283,14 +1289,26 @@ FxBool FX_CALL grLfbUnlock(GrLock_t type, GrBuffer_t buffer) {
   }
   auto *lfb = s.lockedInfo;
   const size_t bpp = bytesPerLfbPixel(s.lockedFormat);
+  const FxU32 expectedStride = s.lockedWidth * static_cast<FxU32>(bpp);
+  // Use stored stride for the locked copy; ignore caller-mutated strideInBytes to avoid OOB reads.
+  const FxU32 stride = expectedStride;
+  (void)lfb->strideInBytes;
   if (lfb->lfbPtr == s.lockedCopy.data()) {
-    for (FxU32 y = 0; y < s.lockedHeight; ++y)
-      for (FxU32 x = 0; x < s.lockedWidth; ++x)
-        surface->set(static_cast<int>(x), static_cast<int>(y),
-                     readLfbPixel(static_cast<const unsigned char *>(lfb->lfbPtr) +
-                                      static_cast<size_t>(y) * lfb->strideInBytes +
-                                      static_cast<size_t>(x) * bpp,
-                                  s.lockedFormat));
+    if (s.lockedFormat == kLfbFmt8888 && surface->format() == ov::PixelFormat::ARGB8888) {
+      for (FxU32 y = 0; y < s.lockedHeight; ++y) {
+        std::memcpy(surface->row(static_cast<int>(y)),
+                    static_cast<const unsigned char *>(lfb->lfbPtr) + static_cast<size_t>(y) * expectedStride,
+                    static_cast<size_t>(expectedStride));
+      }
+    } else {
+      for (FxU32 y = 0; y < s.lockedHeight; ++y) {
+        const unsigned char *srcRow =
+            static_cast<const unsigned char *>(lfb->lfbPtr) + static_cast<size_t>(y) * expectedStride;
+        for (FxU32 x = 0; x < s.lockedWidth; ++x)
+          surface->set(static_cast<int>(x), static_cast<int>(y),
+                       readLfbPixel(srcRow + static_cast<size_t>(x) * bpp, s.lockedFormat));
+      }
+    }
   }
   s.locked = false;
   s.lockedInfo = nullptr;
