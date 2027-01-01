@@ -983,6 +983,12 @@ void testInjectedBackend() {
   assert(fakeBackendInstance->lastBufferBytes.size() == sizeof(indices));
   assert(std::memcmp(fakeBackendInstance->lastBufferBytes.data(), indices, sizeof(indices)) == 0);
 
+  // Reject texture objects and index buffers as vertex stream sources.
+  assert(method<SetStream>(device, 83)(device, 0, texture, sizeof(Vertex)) ==
+         ov::abi::D3DERR_INVALIDCALL);
+  assert(method<SetStream>(device, 83)(device, 0, indexBuffer, sizeof(Vertex)) ==
+         ov::abi::D3DERR_INVALIDCALL);
+
   clearTarget(device);
   assert(fakeBackendInstance->clearCalls == 1);
 
