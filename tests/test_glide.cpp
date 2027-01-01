@@ -657,6 +657,10 @@ void testGlideNullArguments() {
                     GR_ORIGIN_UPPER_LEFT, FXTRUE, nullptr) == FXFALSE);
   assert(grLfbUnlock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER) == FXFALSE);
   assert(grLfbWriteRegion(GR_BUFFER_BACKBUFFER, 0, 0, GR_LFB_SRC_FMT_8888, 1, 1, 4, nullptr) == FXFALSE);
+  {
+    unsigned char dummy[4] = {0,0,0,0};
+    assert(grLfbWriteRegion(GR_BUFFER_BACKBUFFER, 0, 0, (GrLfbSrcFmt_t)99, 1, 1, 4, dummy) == FXFALSE);
+  }
   assertOnlyReadbackProbeError();
 
   grTexDownloadMipMap(GR_TMU0, 0x4000, 0, nullptr);
