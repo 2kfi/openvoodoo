@@ -324,6 +324,8 @@ void testStateRoundTrip() {
   grDepthBufferMode(GR_DEPTHBUFFER_WBUFFER);
   grDepthBufferFunction(GR_CMP_GREATER);
   grDepthMask(FXFALSE);
+  grColorMask(FXFALSE, FXTRUE);
+  grColorMask(FXTRUE, FXTRUE);
   grCullMode(GR_CULL_POSITIVE);
   grFogMode(GR_FOG_WITH_TABLE);
   grFogColorValue(0x112233);

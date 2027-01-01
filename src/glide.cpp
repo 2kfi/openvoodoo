@@ -1015,8 +1015,10 @@ void FX_CALL grClipWindow(FxU32 minx, FxU32 miny, FxU32 maxx, FxU32 maxy) {
 
 void FX_CALL grColorMask(FxBool rgb, FxBool a) {
   std::lock_guard<std::mutex> lock(stateMutex());
-  state().colorRGB = rgb != FXFALSE;
-  state().colorAlpha = a != FXFALSE;
+  GlideState &s = state();
+  s.colorRGB = rgb != FXFALSE;
+  s.colorAlpha = a != FXFALSE;
+  syncBackendState(s);
 }
 
 void FX_CALL grCullMode(GrCullMode_t mode) {
