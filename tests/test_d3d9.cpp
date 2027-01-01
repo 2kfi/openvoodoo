@@ -574,6 +574,9 @@ void testInjectedBackendInputMapping() {
   CHECK(method<SetRenderState>(device, 57)(device, 19, 5) == ov::S_OK);
   CHECK(method<SetRenderState>(device, 57)(device, 20, 6) == ov::S_OK);
   CHECK(fakeBackend->savedState().blend == ov::BlendMode::Alpha);
+  // Wrong-type/wrong-kind objects must not be accepted as vertex stream source.
+  CHECK(method<SetStreamSource9>(device, 100)(device, 0, texture, 0, sizeof(ColoredVertex)) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<SetStreamSource9>(device, 100)(device, 0, ib, 0, sizeof(ColoredVertex)) == ov::abi::D3DERR_INVALIDCALL);
   CHECK(method<SetStreamSource9>(device, 100)(device, 0, vb, 0, sizeof(ColoredVertex)) == ov::S_OK);
   // Wrong-type object must not be accepted as an index buffer.
   CHECK(method<SetIndices9>(device, 104)(device, texture) == ov::abi::D3DERR_INVALIDCALL);
