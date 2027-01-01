@@ -1863,7 +1863,7 @@ HRESULT OV_STDCALL deviceGetFrontBuffer8(void *face, void *destination) {
     return E_INVALIDARG;
   DeviceObject *device = asDevice(face);
   TextureObject *target = asSurface(destination);
-  const Surface *front = device->backend->frontSurface();
+  const Surface *front = device->backend ? device->backend->frontSurface() : nullptr;
   if (!front || !target->surface.blit(*front, Rect{0, 0, front->width(), front->height()},
                                       Rect{0, 0, target->surface.width(), target->surface.height()}))
     return abi::D3DERR_INVALIDCALL;
@@ -3760,10 +3760,6 @@ HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT streamNumber, void *s
   BufferObject *buffer = asBuffer(stream);
   if (buffer->version != 9 || buffer->format != 0)
     return abi::D3DERR_INVALIDCALL;
-  device->stream.reset();
-  device->streamBuffer = 0;
-  device->streamVertexCount = 0;
-  device->stride = stride;
   std::vector<BackendVertex> decoded;
   input::Reason reason = input::Reason::None;
   const Status status = d3d9MapFvfVertices(buffer->bytes.data(), buffer->bytes.size(), stride,
