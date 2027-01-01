@@ -50,6 +50,7 @@ constexpr u32 DDGFS_ISFLIPDONE = 0x00000002;
 constexpr u32 DDSCAPS_OVERLAY = 0x00000080;
 constexpr u32 DDSCAPS_FRONTBUFFER = 0x00000020;
 constexpr HRESULT DDERR_NOTLOCKED = static_cast<HRESULT>(0x88760248u);
+constexpr HRESULT DDERR_SURFACEBUSY = static_cast<HRESULT>(0x88760249u);
 
 constexpr Guid IID_IDirectDrawSurface = {0x6c14db81, 0xa733, 0x11ce, {0xa5, 0x21, 0x00, 0x20, 0xaf, 0x0b, 0xe5, 0x60}};
 constexpr Guid IID_IDirectDrawSurface2 = {0x57805885, 0x6eec, 0x11cf, {0x94, 0x41, 0xa8, 0x23, 0x03, 0xc1, 0x0e, 0x27}};
@@ -1177,6 +1178,8 @@ HRESULT OV_STDCALL surfaceLock(void *object, Rect *rect, abi::SurfaceDesc2 *desc
   if (descSize != sizeof(abi::SurfaceDesc) && descSize < sizeof(abi::SurfaceDesc2))
     return E_INVALIDARG;
   SurfaceObject *surface = surfaceFace(object)->object;
+  if (surface->locked)
+    return DDERR_SURFACEBUSY;
   Surface &target = surface->surface;
   const Rect area = rect ? clipRect(*rect, target) : fullRect(target);
   surface->locked = true;

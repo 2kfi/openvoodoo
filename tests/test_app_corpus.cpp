@@ -130,12 +130,14 @@ void testDirectDrawFrame() {
   assert(frame != nullptr);
   assert(frame[20 * 64 + 20] == 0xffff0000u);
   assert(frame[32 * 64 + 32] == 0xff0000ffu);
+  assert(method<ov::HRESULT (*)(void *, ov::Rect *)>(primary, 32)(primary, nullptr) == ov::S_OK);
 
   const ov::Rect outside{100, 100, 200, 200};
   A::SurfaceDesc2 clipped{};
   assert(method<Lock>(primary, 25)(primary, const_cast<ov::Rect *>(&outside), &clipped, 0,
                                    nullptr) == ov::S_OK);
   assert(clipped.surface == nullptr);
+  assert(method<ov::HRESULT (*)(void *, ov::Rect *)>(primary, 32)(primary, nullptr) == ov::S_OK);
 
   A::SurfaceDesc2 described{};
   described.size = sizeof(described);
@@ -542,8 +544,11 @@ void testDirectDrawThenD3D7Frame() {
     assert(method<Lock>(primary, 25)(primary, nullptr, &desc, 0, nullptr) == ov::S_OK);
     const auto *words = static_cast<const ov::u32 *>(desc.surface);
     assert(words != nullptr && desc.pitch > 0);
-    return words[static_cast<size_t>(y) * static_cast<size_t>(desc.pitch) / sizeof(ov::u32) +
-                 static_cast<size_t>(x)];
+    const ov::u32 value =
+        words[static_cast<size_t>(y) * static_cast<size_t>(desc.pitch) / sizeof(ov::u32) +
+              static_cast<size_t>(x)];
+    assert(method<ov::HRESULT (*)(void *, ov::Rect *)>(primary, 32)(primary, nullptr) == ov::S_OK);
+    return value;
   };
   assert(flippedWord(4, 4) == 0xff0000ffu);
   std::fprintf(stderr, "  app_corpus: ddraw flip probed\n");
@@ -598,6 +603,7 @@ void testDirectDrawThenD3D7Frame() {
                  "skip app_corpus D3D7 draw readback: backend has no CPU mirror of the frame\n");
     assert(center[0] == 0xff && center[1] == 0 && center[2] == 0);
   }
+  assert(method<ov::HRESULT (*)(void *, ov::Rect *)>(primary, 32)(primary, nullptr) == ov::S_OK);
 
   assert(method<Release>(device, 2)(device) == 0);
   assert(method<Release>(d3d7, 2)(d3d7) == 0);

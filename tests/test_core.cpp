@@ -2041,10 +2041,13 @@ void testDrawV1Semantics() {
   CHECK(method<Lock>(back, 25)(back, nullptr, &backLocked, 0, nullptr) == ov::S_OK);
   static_cast<ov::u32 *>(frontLocked.surface)[0] = 0xff111111;
   static_cast<ov::u32 *>(backLocked.surface)[0] = 0xff222222;
+  CHECK(method<ov::HRESULT (*)(void *, ov::Rect *)>(back, 32)(back, nullptr) == ov::S_OK);
+  CHECK(method<ov::HRESULT (*)(void *, ov::Rect *)>(primary, 32)(primary, nullptr) == ov::S_OK);
   CHECK(method<NoArgs>(draw, 10)(draw) == ov::S_OK);
   ov::abi::SurfaceDesc2 flipped{};
   CHECK(method<Lock>(primary, 25)(primary, nullptr, &flipped, 0, nullptr) == ov::S_OK);
   CHECK(static_cast<ov::u32 *>(flipped.surface)[0] == 0xff222222);
+  CHECK(method<ov::HRESULT (*)(void *, ov::Rect *)>(primary, 32)(primary, nullptr) == ov::S_OK);
   CHECK(method<Release>(back, 2)(back) == 1);
   CHECK(method<Release>(back, 2)(back) == 0);
   CHECK(method<Release>(primary, 2)(primary) == 0);
