@@ -903,6 +903,26 @@ void testDrawPresentAndUnsupported() {
   const auto *bytes = static_cast<const unsigned char *>(locked.bits);
   CHECK(bytes[2] == 0xff && bytes[1] == 0 && bytes[0] == 0 && bytes[3] == 0xff);
   CHECK(method<UnlockRect>(surface, 14)(surface) == ov::S_OK);
+  // D3D9 lock contract: unlock-when-not-locked and double-lock are invalid.
+  CHECK(method<UnlockRect>(surface, 14)(surface) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<LockRect>(surface, 13)(surface, &locked, &area, 0) == ov::S_OK);
+  CHECK(method<LockRect>(surface, 13)(surface, &locked, &area, 0) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<UnlockRect>(surface, 14)(surface) == ov::S_OK);
+  // Texture uses a separate unlock path; guard it too.
+  using CreateTex9 = ov::HRESULT (*)(void *, ov::UINT, ov::UINT, ov::UINT, ov::DWORD, ov::DWORD,
+                                     ov::DWORD, void **, void *);
+  using TexLock = ov::HRESULT (*)(void *, ov::DWORD, ov::abi::D3DLockedRect *, const ov::Rect *,
+                                  ov::DWORD);
+  using TexUnlock = ov::HRESULT (*)(void *, ov::DWORD);
+  void *tex = nullptr;
+  CHECK(method<CreateTex9>(device, 23)(device, 2, 2, 1, 0, ov::abi::D3DFMT_A8R8G8B8, 0, &tex,
+                                       nullptr) == ov::S_OK);
+  ov::abi::D3DLockedRect texLocked{};
+  CHECK(method<TexUnlock>(tex, 20)(tex, 0) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<TexLock>(tex, 19)(tex, 0, &texLocked, nullptr, 0) == ov::S_OK);
+  CHECK(method<TexLock>(tex, 19)(tex, 0, &texLocked, nullptr, 0) == ov::abi::D3DERR_INVALIDCALL);
+  CHECK(method<TexUnlock>(tex, 20)(tex, 0) == ov::S_OK);
+  CHECK(method<Release>(tex, 2)(tex) == 0);
 
   void *out = reinterpret_cast<void *>(1);
   CHECK(method<GetBackBuffer>(device, 18)(device, 0, 0, 0, nullptr) == ov::E_INVALIDARG);
