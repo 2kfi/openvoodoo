@@ -3760,10 +3760,6 @@ HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT streamNumber, void *s
   BufferObject *buffer = asBuffer(stream);
   if (buffer->version != 9 || buffer->format != 0)
     return abi::D3DERR_INVALIDCALL;
-  device->stream.reset();
-  device->streamBuffer = 0;
-  device->streamVertexCount = 0;
-  device->stride = stride;
   std::vector<BackendVertex> decoded;
   input::Reason reason = input::Reason::None;
   const Status status = d3d9MapFvfVertices(buffer->bytes.data(), buffer->bytes.size(), stride,
@@ -5084,9 +5080,22 @@ HRESULT OV_STDCALL textureAddDirtyRect9(void *face, const Rect *) {
 void copySurface9(const Surface &source, Surface &destination) {
   const int width = std::min(source.width(), destination.width());
   const int height = std::min(source.height(), destination.height());
-  const size_t bytes = static_cast<size_t>(width) * bytesPerPixel(source.format());
+  if (width <= 0 || height <= 0)
+    return;
+  if (source.format() == destination.format()) {
+    const size_t bytes = static_cast<size_t>(width) * bytesPerPixel(source.format());
+    if (static_cast<size_t>(source.pitch()) == bytes &&
+        static_cast<size_t>(destination.pitch()) == bytes) {
+      std::memcpy(destination.row(0), source.row(0), bytes * static_cast<size_t>(height));
+      return;
+    }
+    for (int y = 0; y < height; ++y)
+      std::memcpy(destination.row(y), source.row(y), bytes);
+    return;
+  }
   for (int y = 0; y < height; ++y)
-    std::memcpy(destination.row(y), source.row(y), bytes);
+    for (int x = 0; x < width; ++x)
+      destination.set(x, y, source.get(x, y));
 }
 
 HRESULT OV_STDCALL devicePresent9(void *face, const Rect *, const Rect *, void *, const void *) {
