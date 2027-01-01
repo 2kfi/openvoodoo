@@ -614,6 +614,14 @@ void testStateBlocks(void *device) {
   assert(method<StageSet>(device, 63)(device, 0, ov::abi::D3DTSS_CONSTANT, 0) == ov::S_OK);
   assert(method<SetTexture>(device, 61)(device, 0, nullptr) == ov::S_OK);
   assert(method<SetStream>(device, 83)(device, 0, nullptr, 0) == ov::S_OK);
+  void *boundNull = texture;
+  assert(method<GetTexture>(device, 60)(device, 0, &boundNull) == ov::S_OK);
+  assert(boundNull == nullptr);
+  void *boundStreamNull = vb;
+  ov::UINT nullStride = 99;
+  assert(method<GetStream>(device, 84)(device, 0, &boundStreamNull, &nullStride) == ov::S_OK);
+  assert(boundStreamNull == nullptr);
+  assert(nullStride == 0);
 
   assert(method<StateHandle>(device, 54)(device, token) == ov::S_OK);
 

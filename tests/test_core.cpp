@@ -2599,7 +2599,7 @@ void testD3dStateBlockNonCapture() {
   CHECK(method<GetTransform>(device8, 38)(device8, ov::abi::D3DTS_WORLD, &matrix) == ov::S_OK);
   CHECK(same(matrix, changed7));
   void *bound = reinterpret_cast<void *>(1);
-  CHECK(method<GetTexture>(device8, 60)(device8, 0, &bound) == ov::E_FAIL);
+  CHECK(method<GetTexture>(device8, 60)(device8, 0, &bound) == ov::S_OK);
   CHECK(bound == nullptr);
   CHECK(method<Release>(texture8, 2)(texture8) == 0);
   CHECK(method<Release>(device8, 2)(device8) == 0);
@@ -2628,7 +2628,7 @@ void testD3dStateBlockNonCapture() {
   CHECK(method<GetTransform>(device9, 45)(device9, ov::abi::D3DTS_WORLD, &matrix) == ov::S_OK);
   CHECK(same(matrix, changed7));
   bound = reinterpret_cast<void *>(1);
-  CHECK(method<GetTexture>(device9, 64)(device9, 0, &bound) == ov::E_FAIL);
+  CHECK(method<GetTexture>(device9, 64)(device9, 0, &bound) == ov::S_OK);
   CHECK(bound == nullptr);
   CHECK(method<Release>(block, 2)(block) == 0);
   CHECK(method<Release>(texture9, 2)(texture9) == 0);

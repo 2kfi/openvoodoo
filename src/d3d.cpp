@@ -1771,7 +1771,7 @@ HRESULT OV_STDCALL deviceGetTexture(void *face, DWORD stage, void **result) {
     return E_FAIL;
   DeviceObject *device = asDevice(face);
   if (!device->texture)
-    return E_FAIL;
+    return S_OK;
   *result = &device->texture->face;
   textureAddRef(*result);
   return S_OK;
@@ -3749,12 +3749,16 @@ HRESULT OV_STDCALL deviceGetStreamSource9(void *face, UINT streamNumber, void **
   if (!stream || !stride)
     return E_INVALIDARG;
   DeviceObject *device = asDevice(face);
-  if (streamNumber != 0 || !device->stream)
+  if (streamNumber != 0)
     return abi::D3DERR_INVALIDCALL;
+  *stream = nullptr;
+  if (offset)
+    *offset = 0;
+  *stride = device->stride;
+  if (!device->stream)
+    return S_OK;
   *stream = &device->stream->face;
   bufferAddRef(*stream);
-  *offset = 0;
-  *stride = device->stride;
   return S_OK;
 }
 
