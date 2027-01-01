@@ -211,6 +211,29 @@ void testConfig() {
   CHECK(reloaded.getInt("directx.vsync", 0) == 1);
   CHECK(reloaded.getInt("directx.scale", 0) == 2);
   std::filesystem::remove(orderPath, ec);
+
+  // load() replaces prior contents (no stale keys from previous loads/sets).
+  const std::string pathA = tempTestPath("ov_test_config_a").string() + ".ini";
+  const std::string pathB = tempTestPath("ov_test_config_b").string() + ".ini";
+  ov::Config a;
+  a.set("general.width", 800);
+  CHECK(a.save(pathA));
+  ov::Config b;
+  b.set("other.name", std::string("x"));
+  CHECK(b.save(pathB));
+  CHECK(b.load(pathA));
+  CHECK(b.getInt("general.width", 0) == 800);
+  CHECK(b.getString("other.name", "gone") == "gone");
+  std::filesystem::remove(pathA, ec);
+  std::filesystem::remove(pathB, ec);
+
+  OVConfig *n = ov_config_new();
+  CHECK(n != nullptr);
+  ov_config_set_int(n, "general.width", 320);
+  CHECK(ov_config_get_int(n, "general.width", 0) == 320);
+  ov_config_clear(n);
+  CHECK(ov_config_get_int(n, "general.width", 7) == 7);
+  ov_config_free(n);
 }
 
 void testDrawAbi() {

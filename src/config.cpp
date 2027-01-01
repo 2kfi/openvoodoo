@@ -34,6 +34,7 @@ bool Config::load(const std::string &path) {
   std::ifstream file(path);
   if (!file)
     return false;
+  values_.clear();
   std::string section;
   std::string line;
   while (std::getline(file, line)) {
@@ -119,5 +120,7 @@ void Config::set(const std::string &key, int value) { values_[lower(key)] = std:
 void Config::set(const std::string &key, bool value) { values_[lower(key)] = value ? "true" : "false"; }
 
 void Config::set(const std::string &key, const std::string &value) { values_[lower(key)] = value; }
+
+void Config::clear() { values_.clear(); }
 
 } // namespace ov

@@ -191,6 +191,8 @@ extern "C" void ov_rasterizer_draw_lines(OVRasterizer *rasterizer, const float *
   rasterizer->rasterizer.drawLines(decoded.data(), decoded.size());
 }
 
+extern "C" OVConfig *ov_config_new(void) { return new OVConfig(); }
+
 extern "C" OVConfig *ov_config_load(const char *path) {
   auto *result = new OVConfig();
   if (!result->config.load(path)) {
@@ -201,6 +203,8 @@ extern "C" OVConfig *ov_config_load(const char *path) {
 }
 
 extern "C" void ov_config_free(OVConfig *config) { delete config; }
+
+extern "C" void ov_config_clear(OVConfig *config) { config->config.clear(); }
 
 extern "C" int ov_config_has(const OVConfig *config, const char *key) {
   return config->config.has(key) ? 1 : 0;
