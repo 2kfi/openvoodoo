@@ -954,6 +954,11 @@ void testDrawPresentAndUnsupported() {
   out = reinterpret_cast<void *>(1);
   CHECK(method<CreateIndexBuffer>(device, 27)(device, 16, 0, 99, 0, &out, nullptr) ==
         ov::E_INVALIDARG);
+  CHECK(out == nullptr);
+  out = reinterpret_cast<void *>(1);
+  CHECK(method<CreateIndexBuffer>(device, 27)(device, 0, 0, 101, 0, &out, nullptr) ==
+        ov::E_INVALIDARG);
+  CHECK(out == nullptr);
   CHECK(method<SetRenderTarget>(device, 37)(device, 0, surface) ==
         ov::abi::D3DERR_NOTAVAILABLE);
   CHECK(method<GetRenderTarget>(device, 38)(device, 0, &out) == ov::abi::D3DERR_NOTAVAILABLE);
