@@ -770,6 +770,8 @@ HRESULT OV_STDCALL drawCreatePalette(void *, u32 flags, abi::PaletteEntry *entri
   if (!result)
     return E_INVALIDARG;
   *result = nullptr;
+  if ((flags & abi::DDPCAPS_INITIALIZE) && !entries)
+    return E_INVALIDARG;
   auto palette = std::make_shared<PaletteObject>();
   if ((flags & abi::DDPCAPS_INITIALIZE) && entries) {
     const u32 count = paletteEntryCount(flags);

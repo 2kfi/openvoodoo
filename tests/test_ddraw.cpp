@@ -683,6 +683,9 @@ void testSurfaceBehavior() {
   CHECK(method<PageCall>(primary, 37)(primary, 0) == ov::S_OK);
   CHECK(method<PageCall>(primary, 38)(primary, 0) == ov::S_OK);
 
+  void *badPalette = reinterpret_cast<void *>(1);
+  CHECK(method<CreatePalette>(draw, 5)(draw, ov::abi::DDPCAPS_INITIALIZE | ov::abi::DDPCAPS_4BIT,
+                                        nullptr, &badPalette, nullptr) == ov::E_INVALIDARG);
   void *palette = nullptr;
   ov::abi::PaletteEntry entries[16] = {};
   entries[0] = {1, 2, 3, 0};
