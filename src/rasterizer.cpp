@@ -91,11 +91,16 @@ void Rasterizer::resize() {
 }
 
 void Rasterizer::setTransform(TransformState state, const Mat4 &matrix) {
-  transforms_[static_cast<size_t>(state)] = matrix;
+  const size_t i = static_cast<size_t>(state);
+  if (i < transforms_.size())
+    transforms_[i] = matrix;
 }
 
 Mat4 Rasterizer::transform(TransformState state) const {
-  return transforms_[static_cast<size_t>(state)];
+  const size_t i = static_cast<size_t>(state);
+  if (i < transforms_.size())
+    return transforms_[i];
+  return Mat4::identity();
 }
 
 Mat4 Rasterizer::combinedTransform() const {

@@ -371,6 +371,15 @@ void testCapiBreadth() {
   ov_rasterizer_draw_triangles(nullptr, nullptr, 0);
   ov_rasterizer_draw_lines(nullptr, nullptr, 0);
 
+  OVSurface *ts = ov_surface_create(2, 2, OV_FORMAT_ARGB8888);
+  OVRasterizer *tr = ov_rasterizer_create(ts);
+  float bad[16] = {2,0,0,0, 0,2,0,0, 0,0,2,0, 0,0,0,2};
+  ov_rasterizer_set_transform(tr, 99, bad); /* invalid state must be ignored */
+  ov_rasterizer_set_transform(tr, OV_TRANSFORM_WORLD, bad);
+  ov_rasterizer_clear(tr, 0xff000000, 1.0f);
+  ov_rasterizer_destroy(tr);
+  ov_surface_destroy(ts);
+
   OVSurface *sized = ov_surface_create(7, 5, OV_FORMAT_ARGB8888);
   CHECK(sized != nullptr);
   CHECK(ov_surface_width(sized) == 7);

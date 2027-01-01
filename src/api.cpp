@@ -148,6 +148,8 @@ extern "C" void ov_rasterizer_set_viewport(OVRasterizer *rasterizer, int x, int 
 
 extern "C" void ov_rasterizer_set_transform(OVRasterizer *rasterizer, int state,
                                            const float *matrix16) {
+  if (state < OV_TRANSFORM_VIEW || state > OV_TRANSFORM_WORLD)
+    return;
   ov::Mat4 matrix{};
   std::memcpy(matrix.m, matrix16, sizeof(matrix.m));
   rasterizer->rasterizer.setTransform(static_cast<ov::TransformState>(state), matrix);
