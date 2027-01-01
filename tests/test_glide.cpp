@@ -560,6 +560,13 @@ void testLfbAndSwap() {
   assert(grBufferNumPending() == 0);
   if (g_lfbReadback) assert(readPixel(300, 300) == before);
   assert(has(ov_glideDiagnostics(), "swaps=1 interval=2"));
+
+  // WinClose must invalidate active LFB lock (no stale unlock after close).
+  GrLfbInfo_t lockInfo{};
+  assert(grLfbLock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER, GR_LFBWRITEMODE_8888,
+                   GR_ORIGIN_UPPER_LEFT, FXTRUE, &lockInfo) == FXTRUE);
+  grSstWinClose();
+  assert(grLfbUnlock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER) == FXFALSE);
   shutdown();
 }
 

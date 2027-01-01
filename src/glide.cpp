@@ -802,6 +802,9 @@ void FX_CALL grGlideShutdown(void) {
   s.initialized = false;
   s.locked = false;
   s.lockedInfo = nullptr;
+  s.lockedCopy.clear();
+  s.lockedWidth = 0;
+  s.lockedHeight = 0;
   s.backend.reset();
   s.lastError.clear();
 }
@@ -839,7 +842,15 @@ FxBool FX_CALL grSstWinOpen(FxU32 hWnd, FxU32 res, FxU32 refresh, FxU32 color_fo
   return FXTRUE;
 }
 
-void FX_CALL grSstWinClose(void) {}
+void FX_CALL grSstWinClose(void) {
+  std::lock_guard<std::mutex> lock(stateMutex());
+  GlideState &s = state();
+  s.locked = false;
+  s.lockedInfo = nullptr;
+  s.lockedCopy.clear();
+  s.lockedWidth = 0;
+  s.lockedHeight = 0;
+}
 
 FxU32 FX_CALL grColorPackRGBA(FxU32 r, FxU32 g, FxU32 b, FxU32 a) {
   return ((a & 0xffu) << 24) | ((r & 0xffu) << 16) | ((g & 0xffu) << 8) | (b & 0xffu);
