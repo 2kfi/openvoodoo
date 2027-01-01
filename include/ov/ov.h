@@ -62,6 +62,7 @@ OV_EXPORT void ov_rasterizer_draw_lines(OVRasterizer *rasterizer, const float *v
 
 OV_EXPORT OVConfig *ov_config_load(const char *path);
 OV_EXPORT void ov_config_free(OVConfig *config);
+OV_EXPORT int ov_config_has(const OVConfig *config, const char *key);
 OV_EXPORT int ov_config_get_int(const OVConfig *config, const char *key, int fallback);
 OV_EXPORT int ov_config_get_bool(const OVConfig *config, const char *key, int fallback);
 OV_EXPORT const char *ov_config_get_string(const OVConfig *config, const char *key, const char *fallback);

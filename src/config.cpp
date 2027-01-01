@@ -1,7 +1,9 @@
 #include "ov/config.h"
+#include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 namespace ov {
 namespace {
@@ -58,10 +60,15 @@ bool Config::save(const std::string &path) const {
   std::ofstream file(path);
   if (!file)
     return false;
+  std::vector<std::string> keys;
+  keys.reserve(values_.size());
+  for (const auto &entry : values_)
+    keys.push_back(entry.first);
+  std::sort(keys.begin(), keys.end());
   std::string section;
-  for (const auto &entry : values_) {
-    const size_t dot = entry.first.find('.');
-    const std::string current = dot == std::string::npos ? "" : entry.first.substr(0, dot);
+  for (const auto &key : keys) {
+    const size_t dot = key.find('.');
+    const std::string current = dot == std::string::npos ? "" : key.substr(0, dot);
     if (current != section) {
       if (!section.empty())
         file << '\n';
@@ -69,10 +76,14 @@ bool Config::save(const std::string &path) const {
       if (!section.empty())
         file << '[' << section << "]\n";
     }
-    file << (dot == std::string::npos ? entry.first : entry.first.substr(dot + 1)) << '='
-         << entry.second << '\n';
+    file << (dot == std::string::npos ? key : key.substr(dot + 1)) << '=' << values_.at(key)
+         << '\n';
   }
   return static_cast<bool>(file);
+}
+
+bool Config::has(const std::string &key) const {
+  return values_.find(lower(key)) != values_.end();
 }
 
 int Config::getInt(const std::string &key, int fallback) const {
