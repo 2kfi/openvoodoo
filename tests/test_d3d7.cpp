@@ -262,6 +262,9 @@ void testStateBlocks(void *device7) {
   ov::abi::D3DViewport other{0, 0, 50, 50, 0, 1};
   CHECK(method<SetViewport>(device7, 13)(device7, &other) == ov::S_OK);
   CHECK(method<SetTexture>(device7, 35)(device7, 0, nullptr) == ov::S_OK);
+  void *unbound = reinterpret_cast<void *>(1);
+  CHECK(method<GetTexture>(device7, 34)(device7, 0, &unbound) == ov::S_OK);
+  CHECK(unbound == nullptr);
 
   CHECK(method<ApplyBlock>(device7, 39)(device7, block) == ov::S_OK);
   ov::DWORD value = 0;

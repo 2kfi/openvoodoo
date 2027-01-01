@@ -2335,6 +2335,7 @@ HRESULT OV_STDCALL deviceSetTexture7(void *face, DWORD stage, void *texture) {
     if (state.texture &&
         device->d7->backend->updateTexture(state.texture, view.width, view.height,
                                            pixels.data()) != Status::Ok) {
+      device->d7->backend->destroyResource(state.texture);
       state.texture = 0;
     }
     if (!state.texture) {
@@ -2343,7 +2344,10 @@ HRESULT OV_STDCALL deviceSetTexture7(void *face, DWORD stage, void *texture) {
     }
     addRefSurfaceFace7(texture);
   } else {
-    state.texture = 0;
+    if (state.texture) {
+      device->d7->backend->destroyResource(state.texture);
+      state.texture = 0;
+    }
   }
   releaseSurfaceFace7(device->d7->boundSurface);
   device->d7->boundSurface = texture;
@@ -2356,8 +2360,10 @@ HRESULT OV_STDCALL deviceGetTexture7(void *face, DWORD stage, void **result) {
     return E_INVALIDARG;
   *result = nullptr;
   DeviceObject *device = asDevice(face);
-  if (stage != 0 || !device->d7 || !device->d7->boundSurface)
+  if (stage != 0 || !device->d7)
     return E_FAIL;
+  if (!device->d7->boundSurface)
+    return S_OK;
   *result = device->d7->boundSurface;
   addRefSurfaceFace7(*result);
   return S_OK;
