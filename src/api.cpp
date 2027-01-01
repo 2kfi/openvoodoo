@@ -157,6 +157,10 @@ extern "C" OVConfig *ov_config_load(const char *path) {
 
 extern "C" void ov_config_free(OVConfig *config) { delete config; }
 
+extern "C" int ov_config_has(const OVConfig *config, const char *key) {
+  return config->config.has(key) ? 1 : 0;
+}
+
 extern "C" int ov_config_get_int(const OVConfig *config, const char *key, int fallback) {
   return config->config.getInt(key, fallback);
 }

@@ -65,6 +65,7 @@ unsafe extern "C" {
     fn ov_rasterizer_draw_lines(r: *mut OVRasterizer, vertices: *const f32, count: c_int);
     fn ov_config_load(path: *const c_char) -> *mut OVConfig;
     fn ov_config_free(config: *mut OVConfig);
+    fn ov_config_has(config: *const OVConfig, key: *const c_char) -> c_int;
     fn ov_config_get_int(config: *const OVConfig, key: *const c_char, fallback: c_int) -> c_int;
     fn ov_config_get_bool(config: *const OVConfig, key: *const c_char, fallback: c_int) -> c_int;
     fn ov_config_get_string(
@@ -224,6 +225,11 @@ impl Config {
         let path = c_string(path);
         let ptr = unsafe { ov_config_load(path.as_ptr()) };
         (!ptr.is_null()).then_some(Self { ptr })
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        let key = c_string(key);
+        unsafe { ov_config_has(self.ptr, key.as_ptr()) != 0 }
     }
 
     pub fn get_int(&self, key: &str, fallback: c_int) -> c_int {

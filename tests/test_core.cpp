@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <system_error>
 
@@ -172,6 +173,8 @@ void testConfig() {
 
   OVConfig *c = ov_config_load(path.c_str());
   CHECK(c != nullptr);
+  CHECK(ov_config_has(c, "general.width") == 1);
+  CHECK(ov_config_has(c, "general.missing") == 0);
   CHECK(ov_config_get_int(c, "general.width", 0) == 1024);
   ov_config_set_int(c, "general.height", 768);
   CHECK(ov_config_save(c, path.c_str()) == 1);
@@ -179,6 +182,35 @@ void testConfig() {
   CHECK(ov::Config(path).getInt("general.height", 0) == 768);
   std::error_code ec;
   std::filesystem::remove(path, ec);
+
+  // save() must group sections deterministically (no duplicate headers).
+  const std::string orderPath = tempTestPath("ov_test_config_order").string() + ".ini";
+  ov::Config ordered;
+  ordered.set("voodoo.width", 640);
+  ordered.set("directx.vsync", 1);
+  ordered.set("voodoo.height", 480);
+  ordered.set("directx.scale", 2);
+  CHECK(ordered.has("voodoo.width"));
+  CHECK(!ordered.has("voodoo.missing"));
+  CHECK(ordered.save(orderPath));
+  std::ifstream in(orderPath);
+  std::string line;
+  int voodooHeaders = 0;
+  int directxHeaders = 0;
+  while (std::getline(in, line)) {
+    if (line == "[voodoo]")
+      ++voodooHeaders;
+    if (line == "[directx]")
+      ++directxHeaders;
+  }
+  CHECK(voodooHeaders == 1);
+  CHECK(directxHeaders == 1);
+  const ov::Config reloaded(orderPath);
+  CHECK(reloaded.getInt("voodoo.width", 0) == 640);
+  CHECK(reloaded.getInt("voodoo.height", 0) == 480);
+  CHECK(reloaded.getInt("directx.vsync", 0) == 1);
+  CHECK(reloaded.getInt("directx.scale", 0) == 2);
+  std::filesystem::remove(orderPath, ec);
 }
 
 void testDrawAbi() {
