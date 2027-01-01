@@ -1813,9 +1813,14 @@ TextureObject *createSurfaceView(DeviceObject *device, const Surface &source) {
   texture->version = 8;
   texture->device = device;
   texture->deviceAlive = device->alive;
-  texture->surface.create(source.width(), source.height(), source.format());
-  for (int y = 0; y < source.height(); ++y)
-    std::memcpy(texture->surface.row(y), source.row(y), source.pitch());
+  if (!texture->surface.create(source.width(), source.height(), source.format())) {
+    delete texture;
+    return nullptr;
+  }
+  const size_t bytes = static_cast<size_t>(source.width()) * bytesPerPixel(source.format());
+  const size_t total = bytes * static_cast<size_t>(source.height());
+  if (total != 0)
+    std::memcpy(texture->surface.pixels(), source.pixels(), total);
   texture->face = {&TextureObject::vtbl8, texture};
   texture->surfaceFace8 = {&TextureObject::surfaceVtbl8, texture};
   texture->surfaceFace9 = {&TextureObject::surfaceVtbl9, texture};
@@ -1854,7 +1859,10 @@ HRESULT OV_STDCALL deviceGetBackBuffer8(void *face, UINT backBuffer, DWORD type,
   Surface *front = device->backend ? device->backend->frontSurface() : nullptr;
   if (!front)
     return abi::D3DERR_INVALIDCALL;
-  *result = &createSurfaceView(device, *front)->surfaceFace8;
+  TextureObject *view = createSurfaceView(device, *front);
+  if (!view)
+    return abi::D3DERR_INVALIDCALL;
+  *result = &view->surfaceFace8;
   return S_OK;
 }
 
@@ -1924,7 +1932,10 @@ HRESULT OV_STDCALL deviceGetRenderTarget8(void *face, void **result) {
   Surface *front = device->backend ? device->backend->frontSurface() : nullptr;
   if (!front)
     return abi::D3DERR_INVALIDCALL;
-  *result = &createSurfaceView(device, *front)->surfaceFace8;
+  TextureObject *view = createSurfaceView(device, *front);
+  if (!view)
+    return abi::D3DERR_INVALIDCALL;
+  *result = &view->surfaceFace8;
   return S_OK;
 }
 
@@ -1944,7 +1955,10 @@ HRESULT OV_STDCALL deviceCreateSurface8(void *face, UINT width, UINT height, DWO
   DeviceObject *device = asDevice(face);
   Surface surface(static_cast<int>(width), static_cast<int>(height), PixelFormat::ARGB8888);
   surface.clear({0, 0, 0, 255});
-  *result = &createSurfaceView(device, surface)->surfaceFace8;
+  TextureObject *view = createSurfaceView(device, surface);
+  if (!view)
+    return abi::D3DERR_INVALIDCALL;
+  *result = &view->surfaceFace8;
   return S_OK;
 }
 
@@ -3760,10 +3774,6 @@ HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT streamNumber, void *s
   BufferObject *buffer = asBuffer(stream);
   if (buffer->version != 9 || buffer->format != 0)
     return abi::D3DERR_INVALIDCALL;
-  device->stream.reset();
-  device->streamBuffer = 0;
-  device->streamVertexCount = 0;
-  device->stride = stride;
   std::vector<BackendVertex> decoded;
   input::Reason reason = input::Reason::None;
   const Status status = d3d9MapFvfVertices(buffer->bytes.data(), buffer->bytes.size(), stride,
@@ -5140,6 +5150,8 @@ HRESULT OV_STDCALL deviceGetBackBuffer9(void *face, UINT swapChain, UINT backBuf
   if (!front)
     return abi::D3DERR_INVALIDCALL;
   TextureObject *view = createSurfaceView(device, *front);
+  if (!view)
+    return abi::D3DERR_INVALIDCALL;
   // createSurfaceView tags views as D3D8; this snapshot is exposed through the D3D9 surface vtbl.
   view->version = 9;
   *result = &view->surfaceFace9;
