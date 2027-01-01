@@ -361,6 +361,15 @@ void testCapi() {
 
 void testCapiBreadth() {
   CHECK(std::strcmp(ov_version(), "0.2.0") == 0);
+  CHECK(ov_rasterizer_create(nullptr) == nullptr);
+  CHECK(ov_surface_width(nullptr) == 0);
+  CHECK(ov_surface_height(nullptr) == 0);
+  CHECK(ov_surface_pixel(nullptr, 0, 0) == 0);
+  ov_surface_clear(nullptr, 0);
+  ov_surface_set(nullptr, 0, 0, 0);
+  CHECK(ov_surface_blit(nullptr, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0) == 0);
+  ov_rasterizer_draw_triangles(nullptr, nullptr, 0);
+  ov_rasterizer_draw_lines(nullptr, nullptr, 0);
 
   OVSurface *sized = ov_surface_create(7, 5, OV_FORMAT_ARGB8888);
   CHECK(sized != nullptr);

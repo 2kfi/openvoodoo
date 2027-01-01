@@ -79,9 +79,9 @@ extern "C" OVSurface *ov_surface_create(int width, int height, int format) {
 
 extern "C" void ov_surface_destroy(OVSurface *surface) { delete surface; }
 
-extern "C" int ov_surface_width(const OVSurface *surface) { return surface->surface.width(); }
+extern "C" int ov_surface_width(const OVSurface *surface) { return surface ? surface->surface.width() : 0; }
 
-extern "C" int ov_surface_height(const OVSurface *surface) { return surface->surface.height(); }
+extern "C" int ov_surface_height(const OVSurface *surface) { return surface ? surface->surface.height() : 0; }
 
 extern "C" int ov_surface_format(const OVSurface *surface) {
   switch (surface->surface.format()) {
@@ -102,19 +102,27 @@ extern "C" int ov_surface_format(const OVSurface *surface) {
 }
 
 extern "C" void ov_surface_clear(OVSurface *surface, uint32_t argb) {
+  if (!surface)
+    return;
   surface->surface.clear(ov::makeColor(argb));
 }
 
 extern "C" uint32_t ov_surface_pixel(const OVSurface *surface, int x, int y) {
+  if (!surface)
+    return 0;
   return ov::packColor(surface->surface.get(x, y));
 }
 
 extern "C" void ov_surface_set(OVSurface *surface, int x, int y, uint32_t argb) {
+  if (!surface)
+    return;
   surface->surface.set(x, y, ov::makeColor(argb));
 }
 
 extern "C" int ov_surface_blit(OVSurface *dst, const OVSurface *src, int sx, int sy, int sw, int sh,
                                int dx, int dy, int dw, int dh, int flags) {
+  if (!dst || !src)
+    return 0;
   ov::BlitFlags blitFlags;
   blitFlags.sourceColorKey = (flags & 1) != 0;
   blitFlags.destColorKey = (flags & 2) != 0;
@@ -126,6 +134,8 @@ extern "C" int ov_surface_blit(OVSurface *dst, const OVSurface *src, int sx, int
 }
 
 extern "C" OVRasterizer *ov_rasterizer_create(OVSurface *target) {
+  if (!target)
+    return nullptr;
   return new OVRasterizer(target->surface);
 }
 
@@ -166,11 +176,15 @@ extern "C" void ov_rasterizer_clear(OVRasterizer *rasterizer, uint32_t argb, flo
 
 extern "C" void ov_rasterizer_draw_triangles(OVRasterizer *rasterizer, const float *vertices,
                                             int count) {
+  if (!rasterizer || !vertices || count <= 0)
+    return;
   std::vector<ov::Vertex> decoded = decodeVertices(vertices, count);
   rasterizer->rasterizer.drawTriangles(decoded.data(), decoded.size());
 }
 
 extern "C" void ov_rasterizer_draw_lines(OVRasterizer *rasterizer, const float *vertices, int count) {
+  if (!rasterizer || !vertices || count <= 0)
+    return;
   std::vector<ov::Vertex> decoded = decodeVertices(vertices, count);
   rasterizer->rasterizer.drawLines(decoded.data(), decoded.size());
 }
