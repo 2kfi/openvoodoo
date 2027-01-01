@@ -404,6 +404,14 @@ void testCapi() {
 
 void testCapiBreadth() {
   CHECK(std::strcmp(ov_version(), "0.2.0") == 0);
+
+  ov_rasterizer_set_viewport(nullptr, 0, 0, 1, 1);
+  ov_rasterizer_set_transform(nullptr, OV_TRANSFORM_WORLD, nullptr);
+  ov_rasterizer_set_texture(nullptr, nullptr);
+  ov_rasterizer_set_blend(nullptr, OV_BLEND_NONE);
+  ov_rasterizer_set_depth_test(nullptr, 0);
+  ov_rasterizer_set_fog(nullptr, 0, 0, 0.0f, 1.0f);
+  ov_rasterizer_clear(nullptr, 0, 1.0f);
   CHECK(ov_rasterizer_create(nullptr) == nullptr);
   CHECK(ov_surface_width(nullptr) == 0);
   CHECK(ov_surface_height(nullptr) == 0);
