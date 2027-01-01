@@ -1215,7 +1215,14 @@ FxBool FX_CALL grLfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writ
   (void)pixelPipeline;
   std::lock_guard<std::mutex> lock(stateMutex());
   GlideState &s = state();
-  if (!s.initialized || !info || (buffer != GR_BUFFER_FRONTBUFFER && buffer != GR_BUFFER_BACKBUFFER))
+  if (!s.initialized || s.locked || !info ||
+      (buffer != GR_BUFFER_FRONTBUFFER && buffer != GR_BUFFER_BACKBUFFER))
+    return FXFALSE;
+  if (writeMode != static_cast<GrLfbWriteMode_t>(kLfbFmt565) &&
+      writeMode != static_cast<GrLfbWriteMode_t>(kLfbFmt555) &&
+      writeMode != static_cast<GrLfbWriteMode_t>(kLfbFmt1555) &&
+      writeMode != static_cast<GrLfbWriteMode_t>(kLfbFmt888) &&
+      writeMode != static_cast<GrLfbWriteMode_t>(kLfbFmt8888))
     return FXFALSE;
   ov::Surface *surface = cpuSurface(s, buffer);
   if (!surface) {

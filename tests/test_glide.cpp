@@ -537,6 +537,16 @@ void testLfbAndSwap() {
   assert(info.strideInBytes == 640 * 4);
   assert(info.writeMode == GR_LFBWRITEMODE_8888);
   assert(info.origin == GR_ORIGIN_UPPER_LEFT);
+  // double-lock must fail without clobbering active lock state
+  GrLfbInfo_t info2{};
+  assert(grLfbLock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER, GR_LFBWRITEMODE_8888,
+                   GR_ORIGIN_UPPER_LEFT, FXTRUE, &info2) == FXFALSE);
+  // unsupported write mode must be rejected
+  assert(grLfbUnlock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER) == FXTRUE);
+  assert(grLfbLock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER, static_cast<GrLfbWriteMode_t>(99),
+                   GR_ORIGIN_UPPER_LEFT, FXTRUE, &info) == FXFALSE);
+  assert(grLfbLock(GR_LFB_WRITE_ONLY, GR_BUFFER_BACKBUFFER, GR_LFBWRITEMODE_8888,
+                   GR_ORIGIN_UPPER_LEFT, FXTRUE, &info) == FXTRUE);
   auto *bytes = static_cast<unsigned char *>(info.lfbPtr);
   bytes[0] = 0x11;
   bytes[1] = 0x22;
