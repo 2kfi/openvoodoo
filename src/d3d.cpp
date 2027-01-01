@@ -3724,12 +3724,13 @@ HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT streamNumber, void *s
   if (streamNumber != 0)
     return abi::D3DERR_INVALIDCALL;
   DeviceObject *device = asDevice(face);
-  device->stream.reset();
-  device->streamBuffer = 0;
-  device->streamVertexCount = 0;
-  device->stride = stride;
-  if (!stream)
+  if (!stream) {
+    device->stream.reset();
+    device->streamBuffer = 0;
+    device->streamVertexCount = 0;
+    device->stride = stride;
     return S_OK;
+  }
   BufferObject *buffer = asBuffer(stream);
   std::vector<BackendVertex> decoded;
   input::Reason reason = input::Reason::None;
@@ -3741,12 +3742,13 @@ HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT streamNumber, void *s
   device->fvf = buffer->fvf;
   device->streamBuffer = buffer->backendBuffer;
   device->streamVertexCount = decoded.size();
+  device->stride = stride;
   return S_OK;
 }
 
 HRESULT OV_STDCALL deviceGetStreamSource9(void *face, UINT streamNumber, void **stream,
                                           UINT *offset, UINT *stride) {
-  if (!stream || !stride)
+  if (!stream || !offset || !stride)
     return E_INVALIDARG;
   DeviceObject *device = asDevice(face);
   if (streamNumber != 0 || !device->stream)
