@@ -318,6 +318,7 @@ constexpr ov::u32 DDGBS_CANBLT = 0x00000001;
 constexpr ov::u32 DDGFS_CANFLIP = 0x00000001;
 constexpr ov::u32 DDSCAPS_OVERLAY = 0x00000080;
 constexpr ov::HRESULT DDERR_NOTLOCKED = static_cast<ov::HRESULT>(0x88760248u);
+constexpr ov::HRESULT DDERR_SURFACEBUSY = static_cast<ov::HRESULT>(0x88760249u);
 const ov::Guid unsupportedIid = {0xdeadbeef, 0x1111, 0x2222,
                                  {0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa}};
 
@@ -1130,6 +1131,9 @@ void testLockUnlockBoundsPitchAndLegacyDesc() {
   full.size = sizeof(full);
   CHECK(method<Lock>(surface, 25)(surface, nullptr, &full, 0, nullptr) == ov::S_OK);
   CHECK(full.width == 8 && full.height == 8 && full.pitch == 32);
+  ov::abi::SurfaceDesc2 busy{};
+  busy.size = sizeof(busy);
+  CHECK(method<Lock>(surface, 25)(surface, nullptr, &busy, 0, nullptr) == DDERR_SURFACEBUSY);
   auto *base = static_cast<unsigned char *>(full.surface);
   CHECK(method<Unlock>(surface, 32)(surface, nullptr) == ov::S_OK);
 
