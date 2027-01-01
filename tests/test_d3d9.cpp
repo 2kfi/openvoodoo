@@ -495,6 +495,7 @@ void testInjectedBackendInputMapping() {
   using SetRenderState = ov::HRESULT (*)(void *, ov::DWORD, ov::DWORD);
   using SetFVF = ov::HRESULT (*)(void *, ov::DWORD);
   using SetStreamSource9 = ov::HRESULT (*)(void *, ov::UINT, void *, ov::UINT, ov::UINT);
+  using GetStreamSource9 = ov::HRESULT (*)(void *, ov::UINT, void **, ov::UINT *, ov::UINT *);
   using SetIndices9 = ov::HRESULT (*)(void *, void *);
   using DrawIndexedPrimitive9 = ov::HRESULT (*)(void *, ov::DWORD, int, ov::UINT, ov::UINT,
                                                 ov::UINT, ov::UINT);
@@ -574,6 +575,30 @@ void testInjectedBackendInputMapping() {
   CHECK(method<SetRenderState>(device, 57)(device, 20, 6) == ov::S_OK);
   CHECK(fakeBackend->savedState().blend == ov::BlendMode::Alpha);
   CHECK(method<SetStreamSource9>(device, 100)(device, 0, vb, 0, sizeof(ColoredVertex)) == ov::S_OK);
+  {
+    void *got = nullptr;
+    ov::UINT offset = 99;
+    ov::UINT stride = 0;
+    CHECK(method<GetStreamSource9>(device, 101)(device, 0, &got, &offset, &stride) == ov::S_OK);
+    CHECK(got == vb);
+    CHECK(offset == 0);
+    CHECK(stride == sizeof(ColoredVertex));
+    CHECK(method<Release>(got, 2)(got) == 1);
+
+    // Invalid stride must fail without corrupting the existing binding.
+    CHECK(method<SetStreamSource9>(device, 100)(device, 0, vb, 0, 1) == ov::abi::D3DERR_INVALIDCALL);
+    got = nullptr;
+    offset = 99;
+    stride = 0;
+    CHECK(method<GetStreamSource9>(device, 101)(device, 0, &got, &offset, &stride) == ov::S_OK);
+    CHECK(got == vb);
+    CHECK(offset == 0);
+    CHECK(stride == sizeof(ColoredVertex));
+    CHECK(method<Release>(got, 2)(got) == 1);
+
+    // API hardening: null offset out-pointer is rejected.
+    CHECK(method<GetStreamSource9>(device, 101)(device, 0, &got, nullptr, &stride) == ov::E_INVALIDARG);
+  }
   CHECK(method<SetIndices9>(device, 104)(device, ib) == ov::S_OK);
   CHECK(method<DrawIndexedPrimitive9>(device, 82)(device, ov::abi::D3DPT_TRIANGLELIST, 0, 0, 3, 0,
                                                   1) == ov::S_OK);
