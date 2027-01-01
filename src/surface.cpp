@@ -169,20 +169,56 @@ bool Surface::blit(const Surface &src, const Rect &srcRect, const Rect &dstRect,
   const int srcW = srcRect.right - srcRect.left;
   const int srcH = srcRect.bottom - srcRect.top;
 
-  for (int y = 0; y < dstH; ++y) {
+  int y0 = 0;
+  int y1 = dstH;
+  int x0 = 0;
+  int x1 = dstW;
+  if (!flags.stretch) {
+    y0 = std::max(y0, -srcRect.top);
+    y0 = std::max(y0, -dstRect.top);
+    y1 = std::min(y1, src.height() - srcRect.top);
+    y1 = std::min(y1, height_ - dstRect.top);
+    x0 = std::max(x0, -srcRect.left);
+    x0 = std::max(x0, -dstRect.left);
+    x1 = std::min(x1, src.width() - srcRect.left);
+    x1 = std::min(x1, width_ - dstRect.left);
+  }
+
+  // A fully clipped non-stretch blit is a successful no-op. Check before
+  // converting the clipped dimensions to size_t for memcpy.
+  if (!flags.stretch && (x0 >= x1 || y0 >= y1))
+    return true;
+
+  const bool fastCopy = &src != this && !flags.stretch && !flags.sourceColorKey &&
+                        !flags.destColorKey && !flags.alphaBlend && src.format() == format_;
+  if (fastCopy) {
+    const size_t rowBytes = static_cast<size_t>(x1 - x0) * bytesPerPixel(format_);
+    for (int y = y0; y < y1; ++y) {
+      const int sy = srcRect.top + y;
+      const int dy = dstRect.top + y;
+      const std::uint8_t *srcRow = src.row(sy) + static_cast<size_t>(srcRect.left + x0) * bytesPerPixel(format_);
+      std::uint8_t *dstRow = row(dy) + static_cast<size_t>(dstRect.left + x0) * bytesPerPixel(format_);
+      std::memcpy(dstRow, srcRow, rowBytes);
+    }
+    return true;
+  }
+
+  for (int y = y0; y < y1; ++y) {
     const int sy = srcRect.top + (flags.stretch ? y * srcH / dstH : y);
-    if (sy < 0 || sy >= src.height())
+    if (flags.stretch && (sy < 0 || sy >= src.height()))
       continue;
-    for (int x = 0; x < dstW; ++x) {
+    const int dy = dstRect.top + y;
+    if (flags.stretch && (dy < 0 || dy >= height_))
+      continue;
+    for (int x = x0; x < x1; ++x) {
       const int sx = srcRect.left + (flags.stretch ? x * srcW / dstW : x);
-      if (sx < 0 || sx >= src.width())
+      if (flags.stretch && (sx < 0 || sx >= src.width()))
+        continue;
+      const int dx = dstRect.left + x;
+      if (flags.stretch && (dx < 0 || dx >= width_))
         continue;
       const u32 srcPixel = src.raw(sx, sy);
       if (flags.sourceColorKey && srcPixel == flags.colorKey)
-        continue;
-      const int dx = dstRect.left + x;
-      const int dy = dstRect.top + y;
-      if (dx < 0 || dx >= width_ || dy < 0 || dy >= height_)
         continue;
       if (flags.destColorKey && raw(dx, dy) != flags.colorKey)
         continue;

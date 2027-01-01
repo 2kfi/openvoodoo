@@ -1871,7 +1871,7 @@ HRESULT OV_STDCALL deviceGetFrontBuffer8(void *face, void *destination) {
     return E_INVALIDARG;
   DeviceObject *device = asDevice(face);
   TextureObject *target = asSurface(destination);
-  const Surface *front = device->backend->frontSurface();
+  const Surface *front = device->backend ? device->backend->frontSurface() : nullptr;
   if (!front || !target->surface.blit(*front, Rect{0, 0, front->width(), front->height()},
                                       Rect{0, 0, target->surface.width(), target->surface.height()}))
     return abi::D3DERR_INVALIDCALL;
