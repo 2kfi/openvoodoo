@@ -84,6 +84,8 @@ extern "C" int ov_surface_width(const OVSurface *surface) { return surface ? sur
 extern "C" int ov_surface_height(const OVSurface *surface) { return surface ? surface->surface.height() : 0; }
 
 extern "C" int ov_surface_format(const OVSurface *surface) {
+  if (!surface)
+    return OV_FORMAT_ARGB8888;
   switch (surface->surface.format()) {
   case ov::PixelFormat::PAL8:
     return OV_FORMAT_PAL8;
@@ -110,6 +112,9 @@ extern "C" void ov_surface_clear(OVSurface *surface, uint32_t argb) {
 extern "C" uint32_t ov_surface_pixel(const OVSurface *surface, int x, int y) {
   if (!surface)
     return 0;
+  // ARGB8888 raw value is already packed AARRGGBB; skip get/unmap/pack round-trip.
+  if (surface->surface.format() == ov::PixelFormat::ARGB8888)
+    return surface->surface.raw(x, y);
   return ov::packColor(surface->surface.get(x, y));
 }
 
