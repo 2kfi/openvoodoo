@@ -1408,6 +1408,7 @@ void FX_CALL grTexSource(GrChipID_t tmu, FxU32 startAddress, FxU32 evenOdd, GrTe
     s.textureAddress[tmu] = GR_NULL_HANDLE;
     s.textureHandle[tmu] = 0;
     setErrorLocked("grTexSource address was not downloaded; texture unbound");
+    syncBackendState(s);
     return;
   }
   s.textureAddress[tmu] = startAddress;
