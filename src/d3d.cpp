@@ -3785,8 +3785,10 @@ HRESULT OV_STDCALL deviceSetIndices9(void *face, void *indices) {
     device->indices.reset();
     return S_OK;
   }
+  if (static_cast<Face *>(indices)->vtbl != &BufferObject::vtbl89)
+    return abi::D3DERR_INVALIDCALL;
   BufferObject *buffer = asBuffer(indices);
-  if (buffer->format != d3d9Index16 && buffer->format != d3d9Index32)
+  if (buffer->version != 9 || (buffer->format != d3d9Index16 && buffer->format != d3d9Index32))
     return abi::D3DERR_INVALIDCALL;
   device->indices = std::static_pointer_cast<BufferObject>(buffer->keeper);
   return S_OK;
