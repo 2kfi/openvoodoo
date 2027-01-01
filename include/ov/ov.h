@@ -42,6 +42,7 @@ OV_EXPORT OVSurface *ov_surface_create(int width, int height, int format);
 OV_EXPORT void ov_surface_destroy(OVSurface *surface);
 OV_EXPORT int ov_surface_width(const OVSurface *surface);
 OV_EXPORT int ov_surface_height(const OVSurface *surface);
+OV_EXPORT int ov_surface_format(const OVSurface *surface);
 OV_EXPORT void ov_surface_clear(OVSurface *surface, uint32_t argb);
 OV_EXPORT uint32_t ov_surface_pixel(const OVSurface *surface, int x, int y);
 OV_EXPORT void ov_surface_set(OVSurface *surface, int x, int y, uint32_t argb);

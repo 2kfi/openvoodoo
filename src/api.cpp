@@ -7,20 +7,28 @@
 
 namespace {
 
-ov::PixelFormat formatFromInt(int format) {
+bool formatFromInt(int format, ov::PixelFormat *out) {
   switch (format) {
   case OV_FORMAT_PAL8:
-    return ov::PixelFormat::PAL8;
+    *out = ov::PixelFormat::PAL8;
+    return true;
   case OV_FORMAT_L8:
-    return ov::PixelFormat::L8;
+    *out = ov::PixelFormat::L8;
+    return true;
   case OV_FORMAT_RGB555:
-    return ov::PixelFormat::RGB555;
+    *out = ov::PixelFormat::RGB555;
+    return true;
   case OV_FORMAT_RGB565:
-    return ov::PixelFormat::RGB565;
+    *out = ov::PixelFormat::RGB565;
+    return true;
   case OV_FORMAT_RGB888:
-    return ov::PixelFormat::RGB888;
+    *out = ov::PixelFormat::RGB888;
+    return true;
+  case OV_FORMAT_ARGB8888:
+    *out = ov::PixelFormat::ARGB8888;
+    return true;
   default:
-    return ov::PixelFormat::ARGB8888;
+    return false;
   }
 }
 
@@ -58,8 +66,11 @@ struct OVConfig {
 extern "C" const char *ov_version(void) { return "0.2.0"; }
 
 extern "C" OVSurface *ov_surface_create(int width, int height, int format) {
+  ov::PixelFormat parsed = ov::PixelFormat::ARGB8888;
+  if (!formatFromInt(format, &parsed))
+    return nullptr;
   auto *result = new OVSurface();
-  if (!result->surface.create(width, height, formatFromInt(format))) {
+  if (!result->surface.create(width, height, parsed)) {
     delete result;
     return nullptr;
   }
@@ -71,6 +82,24 @@ extern "C" void ov_surface_destroy(OVSurface *surface) { delete surface; }
 extern "C" int ov_surface_width(const OVSurface *surface) { return surface->surface.width(); }
 
 extern "C" int ov_surface_height(const OVSurface *surface) { return surface->surface.height(); }
+
+extern "C" int ov_surface_format(const OVSurface *surface) {
+  switch (surface->surface.format()) {
+  case ov::PixelFormat::PAL8:
+    return OV_FORMAT_PAL8;
+  case ov::PixelFormat::L8:
+    return OV_FORMAT_L8;
+  case ov::PixelFormat::RGB555:
+    return OV_FORMAT_RGB555;
+  case ov::PixelFormat::RGB565:
+    return OV_FORMAT_RGB565;
+  case ov::PixelFormat::RGB888:
+    return OV_FORMAT_RGB888;
+  case ov::PixelFormat::ARGB8888:
+  default:
+    return OV_FORMAT_ARGB8888;
+  }
+}
 
 extern "C" void ov_surface_clear(OVSurface *surface, uint32_t argb) {
   surface->surface.clear(ov::makeColor(argb));

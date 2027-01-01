@@ -36,6 +36,7 @@ unsafe extern "C" {
     fn ov_surface_destroy(surface: *mut OVSurface);
     fn ov_surface_width(surface: *const OVSurface) -> c_int;
     fn ov_surface_height(surface: *const OVSurface) -> c_int;
+    fn ov_surface_format(surface: *const OVSurface) -> c_int;
     fn ov_surface_clear(surface: *mut OVSurface, argb: u32);
     fn ov_surface_pixel(surface: *const OVSurface, x: c_int, y: c_int) -> u32;
     fn ov_surface_set(surface: *mut OVSurface, x: c_int, y: c_int, argb: u32);
@@ -108,6 +109,10 @@ impl Surface {
 
     pub fn height(&self) -> c_int {
         unsafe { ov_surface_height(self.ptr) }
+    }
+
+    pub fn format(&self) -> c_int {
+        unsafe { ov_surface_format(self.ptr) }
     }
 
     pub fn clear(&mut self, argb: u32) {
