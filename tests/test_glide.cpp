@@ -364,7 +364,7 @@ void testTextureSampling() {
   GrTexInfo info{};
   info.smallLod = 0; info.largeLod = 1; info.aspectRatio = 0; info.format = 5; // 2x2, 1:1, ARGB8888 internal encoding
   info.data = const_cast<unsigned char *>(texels);
-  assert(grTexCalcMemRequired(0, 1, 0, 5) == 16);
+  assert(grTexCalcMemRequired(0, 1, 0, 5) == 20); /* lod1:2x2 + lod0:1x1, 4 bytes/texel */
   assert(grTexMinAddress(GR_TMU0) == 0 && grTexMaxAddress(GR_TMU0) != 0);
   grTexDownloadMipMap(GR_TMU0, 0x1000, 0, &info);
   grTexSource(GR_TMU0, 0x1000, 0, nullptr);
