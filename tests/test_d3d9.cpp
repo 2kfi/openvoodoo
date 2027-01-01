@@ -575,6 +575,8 @@ void testInjectedBackendInputMapping() {
   CHECK(method<SetRenderState>(device, 57)(device, 20, 6) == ov::S_OK);
   CHECK(fakeBackend->savedState().blend == ov::BlendMode::Alpha);
   CHECK(method<SetStreamSource9>(device, 100)(device, 0, vb, 0, sizeof(ColoredVertex)) == ov::S_OK);
+  // Wrong-type object must not be accepted as an index buffer.
+  CHECK(method<SetIndices9>(device, 104)(device, texture) == ov::abi::D3DERR_INVALIDCALL);
   {
     void *got = nullptr;
     ov::UINT offset = 99;
