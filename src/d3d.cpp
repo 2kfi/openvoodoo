@@ -3746,7 +3746,15 @@ HRESULT OV_STDCALL deviceSetStreamSource9(void *face, UINT streamNumber, void *s
     device->stride = stride;
     return S_OK;
   }
+  if (static_cast<Face *>(stream)->vtbl != &BufferObject::vtbl89)
+    return abi::D3DERR_INVALIDCALL;
   BufferObject *buffer = asBuffer(stream);
+  if (buffer->version != 9 || buffer->format != 0)
+    return abi::D3DERR_INVALIDCALL;
+  device->stream.reset();
+  device->streamBuffer = 0;
+  device->streamVertexCount = 0;
+  device->stride = stride;
   std::vector<BackendVertex> decoded;
   input::Reason reason = input::Reason::None;
   const Status status = d3d9MapFvfVertices(buffer->bytes.data(), buffer->bytes.size(), stride,
