@@ -1307,6 +1307,12 @@ FxBool FX_CALL grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y,
   if (!s.initialized || !src_data || src_width == 0 || src_height == 0 ||
       (dst_buffer != GR_BUFFER_FRONTBUFFER && dst_buffer != GR_BUFFER_BACKBUFFER))
     return FXFALSE;
+  if (src_format != static_cast<GrLfbSrcFmt_t>(kLfbFmt565) &&
+      src_format != static_cast<GrLfbSrcFmt_t>(kLfbFmt555) &&
+      src_format != static_cast<GrLfbSrcFmt_t>(kLfbFmt1555) &&
+      src_format != static_cast<GrLfbSrcFmt_t>(kLfbFmt888) &&
+      src_format != static_cast<GrLfbSrcFmt_t>(kLfbFmt8888))
+    return FXFALSE;
   ov::Surface *surface = cpuSurface(s, dst_buffer);
   if (!surface)
     return FXFALSE;
@@ -1319,6 +1325,13 @@ FxBool FX_CALL grLfbWriteRegion(GrBuffer_t dst_buffer, FxU32 dst_x, FxU32 dst_y,
   if (src_stride < 0 || static_cast<FxU32>(src_stride) < src_width * static_cast<FxU32>(bpp))
     return FXFALSE;
   const auto *bytes = static_cast<const unsigned char *>(src_data);
+  if (static_cast<FxU32>(src_format) == kLfbFmt8888 && surface->format() == ov::PixelFormat::ARGB8888) {
+    const size_t rowBytes = static_cast<size_t>(src_width) * 4;
+    for (FxU32 y = 0; y < src_height; ++y)
+      std::memcpy(surface->row(static_cast<int>(dst_y + y)) + static_cast<size_t>(dst_x) * 4,
+                  bytes + static_cast<size_t>(y) * static_cast<FxU32>(src_stride), rowBytes);
+    return FXTRUE;
+  }
   for (FxU32 y = 0; y < src_height; ++y)
     for (FxU32 x = 0; x < src_width; ++x)
       surface->set(static_cast<int>(dst_x + x), static_cast<int>(dst_y + y),
