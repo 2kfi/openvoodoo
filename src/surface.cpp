@@ -184,8 +184,13 @@ bool Surface::blit(const Surface &src, const Rect &srcRect, const Rect &dstRect,
     x1 = std::min(x1, width_ - dstRect.left);
   }
 
-  const bool fastCopy = !flags.stretch && !flags.sourceColorKey && !flags.destColorKey &&
-                        !flags.alphaBlend && src.format() == format_;
+  // A fully clipped non-stretch blit is a successful no-op. Check before
+  // converting the clipped dimensions to size_t for memcpy.
+  if (!flags.stretch && (x0 >= x1 || y0 >= y1))
+    return true;
+
+  const bool fastCopy = &src != this && !flags.stretch && !flags.sourceColorKey &&
+                        !flags.destColorKey && !flags.alphaBlend && src.format() == format_;
   if (fastCopy) {
     const size_t rowBytes = static_cast<size_t>(x1 - x0) * bytesPerPixel(format_);
     for (int y = y0; y < y1; ++y) {

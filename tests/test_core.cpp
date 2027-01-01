@@ -90,6 +90,11 @@ void testSurface() {
   CHECK(dst.get(1, 1).b == 0xff);
   CHECK(dst.get(2, 2).r == 0xff);
 
+  // Fully clipped copies are successful no-ops, not huge unsigned memcpy sizes.
+  ov::BlitFlags copy;
+  CHECK(dst.blit(src, {0, 0, 2, 2}, {10, 0, 12, 2}, copy));
+  CHECK(dst.blit(src, {10, 0, 12, 2}, {0, 0, 2, 2}, copy));
+
   ov::BlitFlags stretch;
   stretch.stretch = true;
   CHECK(dst.blit(src, {0, 0, 2, 2}, {0, 0, 4, 4}, stretch));
