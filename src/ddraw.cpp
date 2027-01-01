@@ -266,28 +266,38 @@ void fillPixelFormat(abi::PixelFormat &format, PixelFormat pixelFormat) {
   }
 }
 
-void fillSurfaceDesc(abi::SurfaceDesc2 &desc, const Surface &surface, u32 extraCaps = 0) {
+void fillSurfaceDesc(abi::SurfaceDesc2 &desc, int width, int height, PixelFormat format,
+                      u32 extraCaps = 0) {
   std::memset(&desc, 0, sizeof(desc));
   desc.size = sizeof(desc);
   desc.flags = abi::DDSD_CAPS | abi::DDSD_HEIGHT | abi::DDSD_WIDTH | abi::DDSD_PITCH |
                abi::DDSD_PIXELFORMAT;
-  desc.width = static_cast<u32>(surface.width());
-  desc.height = static_cast<u32>(surface.height());
-  desc.pitch = static_cast<abi::LONG>(surface.pitch());
+  desc.width = static_cast<u32>(width);
+  desc.height = static_cast<u32>(height);
+  desc.pitch = static_cast<abi::LONG>(width * bytesPerPixel(format));
   desc.caps.caps = abi::DDSCAPS_OFFSCREENPLAIN | extraCaps;
-  fillPixelFormat(desc.pixelFormat, surface.format());
+  fillPixelFormat(desc.pixelFormat, format);
+}
+
+void fillSurfaceDesc(abi::SurfaceDesc2 &desc, const Surface &surface, u32 extraCaps = 0) {
+  fillSurfaceDesc(desc, surface.width(), surface.height(), surface.format(), extraCaps);
+}
+
+void fillSurfaceDesc1(abi::SurfaceDesc &desc, int width, int height, PixelFormat format,
+                       u32 extraCaps = 0) {
+  std::memset(&desc, 0, sizeof(desc));
+  desc.size = sizeof(desc);
+  desc.flags = abi::DDSD_CAPS | abi::DDSD_HEIGHT | abi::DDSD_WIDTH | abi::DDSD_PITCH |
+               abi::DDSD_PIXELFORMAT;
+  desc.width = static_cast<u32>(width);
+  desc.height = static_cast<u32>(height);
+  desc.pitch = static_cast<abi::LONG>(width * bytesPerPixel(format));
+  desc.caps = abi::DDSCAPS_OFFSCREENPLAIN | extraCaps;
+  fillPixelFormat(desc.pixelFormat, format);
 }
 
 void fillSurfaceDesc1(abi::SurfaceDesc &desc, const Surface &surface, u32 extraCaps = 0) {
-  std::memset(&desc, 0, sizeof(desc));
-  desc.size = sizeof(desc);
-  desc.flags = abi::DDSD_CAPS | abi::DDSD_HEIGHT | abi::DDSD_WIDTH | abi::DDSD_PITCH |
-               abi::DDSD_PIXELFORMAT;
-  desc.width = static_cast<u32>(surface.width());
-  desc.height = static_cast<u32>(surface.height());
-  desc.pitch = static_cast<abi::LONG>(surface.pitch());
-  desc.caps = abi::DDSCAPS_OFFSCREENPLAIN | extraCaps;
-  fillPixelFormat(desc.pixelFormat, surface.format());
+  fillSurfaceDesc1(desc, surface.width(), surface.height(), surface.format(), extraCaps);
 }
 
 u32 surfaceCaps(const SurfaceObject *surface) {
@@ -683,8 +693,8 @@ HRESULT OV_STDCALL drawGetDisplayMode(void *object, abi::SurfaceDesc2 *desc) {
   if (!desc || desc->size < sizeof(*desc))
     return E_INVALIDARG;
   DrawObject *draw = drawFace(object)->object;
-  Surface dummy(draw->state->width, draw->state->height, displayFormat(draw->state->bpp));
-  fillSurfaceDesc(*desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+  fillSurfaceDesc(*desc, draw->state->width, draw->state->height,
+                  displayFormat(draw->state->bpp), abi::DDSCAPS_PRIMARYSURFACE);
   desc->flags |= abi::DDSD_REFRESHRATE;
   desc->refreshRate = draw->state->refreshRate;
   return S_OK;
@@ -814,9 +824,9 @@ HRESULT OV_STDCALL drawEnumDisplayModes(void *object, u32 flags, abi::SurfaceDes
           !modeFormatMatches(desc->pixelFormat.bitCount, format))
         continue;
     }
-    Surface dummy(static_cast<int>(mode.width), static_cast<int>(mode.height), format);
     abi::SurfaceDesc2 result{};
-    fillSurfaceDesc(result, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+    fillSurfaceDesc(result, static_cast<int>(mode.width), static_cast<int>(mode.height), format,
+                    abi::DDSCAPS_PRIMARYSURFACE);
     if (flags & abi::DDEDM_REFRESHRATES) {
       result.flags |= abi::DDSD_REFRESHRATE;
       result.refreshRate = draw->state->refreshRate;
@@ -1144,7 +1154,7 @@ HRESULT OV_STDCALL surfaceSetPalette(void *object, void *paletteObject) {
 }
 
 HRESULT OV_STDCALL surfaceGetPixelFormat(void *object, abi::PixelFormat *format) {
-  if (!format)
+  if (!format || format->size < sizeof(*format))
     return E_INVALIDARG;
   fillPixelFormat(*format, surfaceFace(object)->object->surface.format());
   return S_OK;
@@ -1540,9 +1550,9 @@ HRESULT OV_STDCALL drawEnumDisplayModes1(void *object, u32 flags, abi::SurfaceDe
           !modeFormatMatches(filter->pixelFormat.bitCount, format))
         continue;
     }
-    Surface dummy(static_cast<int>(mode.width), static_cast<int>(mode.height), format);
     abi::SurfaceDesc desc{};
-    fillSurfaceDesc1(desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+    fillSurfaceDesc1(desc, static_cast<int>(mode.width), static_cast<int>(mode.height), format,
+                     abi::DDSCAPS_PRIMARYSURFACE);
     if (flags & abi::DDEDM_REFRESHRATES) {
       desc.flags |= abi::DDSD_REFRESHRATE;
       desc.refreshRate = draw->state->refreshRate;
@@ -1591,8 +1601,8 @@ HRESULT OV_STDCALL drawGetDisplayMode1(void *object, abi::SurfaceDesc *desc) {
     return E_INVALIDARG;
   const u32 size = desc->size;
   DrawObject *draw = drawFace(object)->object;
-  Surface dummy(draw->state->width, draw->state->height, displayFormat(draw->state->bpp));
-  fillSurfaceDesc1(*desc, dummy, abi::DDSCAPS_PRIMARYSURFACE);
+  fillSurfaceDesc1(*desc, draw->state->width, draw->state->height,
+                   displayFormat(draw->state->bpp), abi::DDSCAPS_PRIMARYSURFACE);
   desc->size = size;
   return S_OK;
 }
