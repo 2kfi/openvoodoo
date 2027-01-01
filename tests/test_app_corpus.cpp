@@ -199,7 +199,7 @@ void testGlideFrame() {
                                     255, 0,   0,   255, 255, 255, 0,   255};
   GrTexInfo info{};
   info.smallLod = 0; info.largeLod = 1; info.aspectRatio = 0; info.format = 5; info.data = const_cast<unsigned char *>(texels);
-  assert(grTexCalcMemRequired(0, 1, 0, 5) == 16);
+  assert(grTexCalcMemRequired(0, 1, 0, 5) == 20);
   grTexFilterMode(GR_TMU0, GR_TEXTUREFILTER_POINT_SAMPLED, GR_TEXTUREFILTER_POINT_SAMPLED);
   grTexDownloadMipMap(GR_TMU0, 0x1000, 0, &info);
   grTexSource(GR_TMU0, 0x1000, 0, nullptr);

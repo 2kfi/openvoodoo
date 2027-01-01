@@ -753,9 +753,13 @@ void resetEffectsLocked(GlideState &s) {
 FxU32 textureBytes(FxU8 smallLod, FxU8 largeLod, FxU8 aspect, FxU8 format) {
   if (largeLod > 13 || smallLod > largeLod || aspect > 7)
     return 0;
-  const FxU32 width = 1u << largeLod;
-  const FxU32 height = std::max(1u, width >> std::min<unsigned>(aspect, 4));
-  return width * height * static_cast<FxU32>(bytesPerTexel(format));
+  FxU32 total = 0;
+  for (int lod = static_cast<int>(largeLod); lod >= static_cast<int>(smallLod); --lod) {
+    const FxU32 width = 1u << lod;
+    const FxU32 height = std::max(1u, width >> std::min<unsigned>(aspect, 4));
+    total += width * height * static_cast<FxU32>(bytesPerTexel(format));
+  }
+  return total;
 }
 
 } // namespace
