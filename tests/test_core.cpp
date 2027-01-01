@@ -212,6 +212,26 @@ void testConfig() {
   CHECK(reloaded.getInt("directx.scale", 0) == 2);
   std::filesystem::remove(orderPath, ec);
 
+  // C API null guards: null path/key/value must not crash.
+  CHECK(ov_config_load(nullptr) == nullptr);
+  CHECK(ov_config_save(nullptr, path.c_str()) == 0);
+  ov::Config tmp;
+  tmp.set("general.backend", std::string("software"));
+  CHECK(tmp.save(path));
+  OVConfig *guard = ov_config_load(path.c_str());
+  CHECK(guard != nullptr);
+  CHECK(ov_config_save(guard, nullptr) == 0);
+  CHECK(ov_config_get_int(guard, nullptr, 42) == 42);
+  CHECK(ov_config_get_bool(guard, nullptr, 1) == 1);
+  CHECK(std::strcmp(ov_config_get_string(guard, nullptr, "fallback"), "fallback") == 0);
+  ov_config_set_int(guard, nullptr, 1);
+  ov_config_set_bool(guard, nullptr, 1);
+  ov_config_set_string(guard, nullptr, "x");
+  ov_config_set_string(guard, "general.backend", nullptr);
+  CHECK(ov_config_get_string(guard, "general.backend", "missing")[0] == '\0');
+  ov_config_free(guard);
+  std::filesystem::remove(path, ec);
+
   // load() replaces prior contents (no stale keys from previous loads/sets).
   const std::string pathA = tempTestPath("ov_test_config_a").string() + ".ini";
   const std::string pathB = tempTestPath("ov_test_config_b").string() + ".ini";

@@ -194,6 +194,8 @@ extern "C" void ov_rasterizer_draw_lines(OVRasterizer *rasterizer, const float *
 extern "C" OVConfig *ov_config_new(void) { return new OVConfig(); }
 
 extern "C" OVConfig *ov_config_load(const char *path) {
+  if (!path)
+    return nullptr;
   auto *result = new OVConfig();
   if (!result->config.load(path)) {
     delete result;
@@ -211,32 +213,48 @@ extern "C" int ov_config_has(const OVConfig *config, const char *key) {
 }
 
 extern "C" int ov_config_get_int(const OVConfig *config, const char *key, int fallback) {
+  if (!config || !key)
+    return fallback;
   return config->config.getInt(key, fallback);
 }
 
 extern "C" int ov_config_get_bool(const OVConfig *config, const char *key, int fallback) {
+  if (!config || !key)
+    return fallback;
   return config->config.getBool(key, fallback != 0) ? 1 : 0;
 }
 
 extern "C" const char *ov_config_get_string(const OVConfig *config, const char *key,
                                            const char *fallback) {
   static thread_local std::string value;
-  value = config->config.getString(key, fallback);
+  if (!config || !key) {
+    value = fallback ? fallback : "";
+    return value.c_str();
+  }
+  value = config->config.getString(key, fallback ? fallback : "");
   return value.c_str();
 }
 
 extern "C" void ov_config_set_int(OVConfig *config, const char *key, int value) {
+  if (!config || !key)
+    return;
   config->config.set(key, value);
 }
 
 extern "C" void ov_config_set_bool(OVConfig *config, const char *key, int value) {
+  if (!config || !key)
+    return;
   config->config.set(key, value != 0);
 }
 
 extern "C" void ov_config_set_string(OVConfig *config, const char *key, const char *value) {
-  config->config.set(key, std::string(value));
+  if (!config || !key)
+    return;
+  config->config.set(key, std::string(value ? value : ""));
 }
 
 extern "C" int ov_config_save(const OVConfig *config, const char *path) {
+  if (!config || !path)
+    return 0;
   return config->config.save(path) ? 1 : 0;
 }
