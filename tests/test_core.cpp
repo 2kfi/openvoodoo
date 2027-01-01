@@ -366,11 +366,18 @@ void testCapiBreadth() {
   CHECK(sized != nullptr);
   CHECK(ov_surface_width(sized) == 7);
   CHECK(ov_surface_height(sized) == 5);
+  CHECK(ov_surface_format(sized) == OV_FORMAT_ARGB8888);
   ov_surface_clear(sized, 0xff000000);
   ov_surface_set(sized, 2, 1, 0xff00aabb);
   CHECK(ov_surface_pixel(sized, 2, 1) == 0xff00aabb);
   CHECK(ov_surface_pixel(sized, 3, 1) == 0xff000000);
   ov_surface_destroy(sized);
+
+  CHECK(ov_surface_create(4, 4, 999) == nullptr);
+  OVSurface *rgb565 = ov_surface_create(2, 2, OV_FORMAT_RGB565);
+  CHECK(rgb565 != nullptr);
+  CHECK(ov_surface_format(rgb565) == OV_FORMAT_RGB565);
+  ov_surface_destroy(rgb565);
 
   OVSurface *src = ov_surface_create(2, 2, OV_FORMAT_ARGB8888);
   OVSurface *dst = ov_surface_create(4, 4, OV_FORMAT_ARGB8888);
