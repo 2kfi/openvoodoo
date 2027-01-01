@@ -3715,7 +3715,9 @@ HRESULT setStreamSource(void *face, void *stream, UINT stride) {
   return S_OK;
 }
 
-HRESULT OV_STDCALL deviceSetStreamSource(void *face, UINT, void *stream, UINT stride) {
+HRESULT OV_STDCALL deviceSetStreamSource(void *face, UINT streamNumber, void *stream, UINT stride) {
+  if (streamNumber != 0)
+    return abi::D3DERR_INVALIDCALL;
   return setStreamSource(face, stream, stride);
 }
 
@@ -3789,9 +3791,11 @@ HRESULT OV_STDCALL bufferUnlock9(void *face) {
   return S_OK;
 }
 
-HRESULT OV_STDCALL deviceGetStreamSource8(void *face, UINT, void **result, UINT *stride) {
+HRESULT OV_STDCALL deviceGetStreamSource8(void *face, UINT streamNumber, void **result, UINT *stride) {
   if (!result || !stride)
     return E_INVALIDARG;
+  if (streamNumber != 0)
+    return abi::D3DERR_INVALIDCALL;
   DeviceObject *device = asDevice(face);
   *result = nullptr;
   *stride = device->stride;

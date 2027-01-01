@@ -650,6 +650,10 @@ void testStateBlocks(void *device) {
   assert(method<GetStream>(device, 84)(device, 0, &boundStream, &stride) == ov::S_OK);
   assert(boundStream == vb && stride == sizeof(Vertex));
   assert(method<Release>(boundStream, 2)(boundStream) == 2);
+  void *badStream = reinterpret_cast<void *>(1);
+  ov::UINT badStride = 123;
+  assert(method<GetStream>(device, 84)(device, 1, &badStream, &badStride) == ov::abi::D3DERR_INVALIDCALL);
+  assert(method<SetStream>(device, 83)(device, 1, vb, sizeof(Vertex)) == ov::abi::D3DERR_INVALIDCALL);
 
   ov::BackendState backendState{};
   assert(ov::d3d::d3d8Backend(device)->saveState(&backendState) == ov::Status::Ok);
