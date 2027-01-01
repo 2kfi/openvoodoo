@@ -38,7 +38,9 @@ OpenVoodoo currently belongs to the personal account `2kfi`, not an organization
 ## Limits and controls
 
 - Aggregate clone counts are not an identity list. No client-side or repository-side setting can turn public Git clones into a reliable per-person log on a standard personal repository.
-- GitHub's repository setting `allow_forking` controls whether GitHub permits forks. It is currently enabled for this repository. Disabling it would block GitHub's built-in fork action, but would not stop public cloning, manual copies, or mirrors elsewhere.
+- GitHub states that **any public repository can be forked**. A public repository cannot be made non-forkable through the repository's `allow_forking` setting.
+- The `allow_forking` setting currently reads `true` for this repository, but that setting governs private-repository forking; it does not disable public forks. See [GitHub's fork policy](https://docs.github.com/en/pull-requests/reference/forks).
+- To restrict who can access the source and create private forks, the repository would need to be private, with access granted to named collaborators. Owners can disallow forking of private repositories. Changing a public repository to private does not make existing public forks private; GitHub detaches those forks and they remain public. See [GitHub's visibility-change guidance](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility).
 - A private repository with named collaborators gives control over who can access the source. It still should not be described as a complete per-clone audit system.
 - This project does not embed hidden telemetry, tracking beacons, or code that reports a user's local clone activity.
 
